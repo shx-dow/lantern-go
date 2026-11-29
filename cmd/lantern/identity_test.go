@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -82,12 +83,16 @@ func TestIdentityExportAndImportThroughTheCLI(t *testing.T) {
 	if !strings.Contains(out.String(), "wrote "+archive) {
 		t.Fatalf("export output: %q", out.String())
 	}
-	fi, err := os.Stat(archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("archive permissions %o, want 600", perm)
+	// Windows has no POSIX mode, so the archive there reports 0666 whatever
+	// was requested; the owner-only write is still the same call.
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("archive permissions %o, want 600", perm)
+		}
 	}
 
 	dst := t.TempDir()

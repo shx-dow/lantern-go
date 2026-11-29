@@ -5,6 +5,7 @@ package daemon
 // comes back with a fresh key is a stranger, even on the same address.
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -12,6 +13,17 @@ import (
 	"github.com/shx-dow/lantern-go/internal/p2p"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 )
+
+// readCtx gives one read its own deadline. A context shared across the whole
+// test expires during the archive round trip: two scrypt derivations take tens
+// of seconds on a loaded -race runner, and the read then fails on a deadline
+// that has nothing to do with the pairing it is checking.
+func readCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testDialTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
 
 func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	root := t.TempDir()
@@ -63,9 +75,8 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	_ = store.UpdateAddrs(clientID, addrStrings(clientNode))
 	client.WithKnownAddrs(func(string) []string { return addrStrings(serverNode) })
 
-	ctx := pushCtx()
 	note := filepath.Join(root, "notes.txt")
-	got, err := client.ReadRemote(ctx, serverID, note, 0, 0)
+	got, err := client.ReadRemote(readCtx(t), serverID, note, 0, 0)
 	if err != nil {
 		t.Fatalf("the paired client cannot read: %v", err)
 	}
@@ -102,7 +113,7 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	}
 	restored.WithKnownAddrs(func(string) []string { return addrStrings(serverNode) })
 
-	got, err = restored.ReadRemote(ctx, serverID, note, 0, 0)
+	got, err = restored.ReadRemote(readCtx(t), serverID, note, 0, 0)
 	if err != nil {
 		t.Fatalf("the device it is paired with refused the restored identity: %v", err)
 	}
@@ -123,7 +134,7 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	}
 	t.Cleanup(func() { fresh.Close() })
 	fresh.WithKnownAddrs(func(string) []string { return addrStrings(serverNode) })
-	if _, err := fresh.ReadRemote(ctx, serverID, note, 0, 0); err == nil {
+	if _, err := fresh.ReadRemote(readCtx(t), serverID, note, 0, 0); err == nil {
 		t.Fatal("a new identity read from a device that never paired with it")
 	}
 	if store.Trusted(fresh.Node().Host.ID().String()) {

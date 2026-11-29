@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -110,7 +111,31 @@ func TestExportThenImportRestoresTheIdentityAndPairings(t *testing.T) {
 	if !bytes.Equal(gotTrust, trustRaw) {
 		t.Fatalf("restored pairings differ:\n%s", gotTrust)
 	}
+}
 
+// posixOnly skips a test that asserts Unix permission bits. Windows has no
+// POSIX mode, so os.Stat reports 0666 regardless of what was written.
+func posixOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not meaningful on Windows")
+	}
+}
+
+// The mode is the only part that is meaningless on Windows, so it gets its own
+// test rather than switching the round-trip off with it.
+func TestRestoredIdentityKeyIsOwnerOnly(t *testing.T) {
+	posixOnly(t)
+
+	src, _, _, _ := newSeed(t)
+	archive, _, err := Export(src, "shx-lab", []byte(testPassphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if _, err := Import(dst, archive, []byte(testPassphrase), false); err != nil {
+		t.Fatal(err)
+	}
 	fi, err := os.Stat(filepath.Join(dst, paths.IdentityKeyFileName))
 	if err != nil {
 		t.Fatal(err)
