@@ -1,12 +1,16 @@
 package lanternclient
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func fakeDaemon() *httptest.Server {
@@ -309,5 +313,92 @@ func TestIsUnavailableOnlyCoversAMissingListing(t *testing.T) {
 				t.Errorf("IsUnavailable(%v) = %v, want %v", c.err, got, c.want)
 			}
 		})
+	}
+}
+
+// blockingDaemon serves one route that reports when it is entered and then
+// waits for release. It lets a test hold a response past a client deadline
+// without sleeping in the handler blindly.
+func blockingDaemon(t *testing.T, method, path string, body any) (srv *httptest.Server, started <-chan struct{}, release chan<- struct{}) {
+	t.Helper()
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	mux := http.NewServeMux()
+	mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, entered, gate
+}
+
+// A redeem is slow on the daemon's side on purpose: it discovers the other
+// device and then dials it under its own 30 second budget. The caller has to
+// wait for that, not for DefaultTimeout, or it reports a timeout while the
+// daemon is still pairing and the retry finds the invitation spent.
+func TestPairRedeemWaitsPastTheAPITimeout(t *testing.T) {
+	srv, started, release := blockingDaemon(t, http.MethodPost, "/v1/pairing/redeem",
+		PairResult{PeerID: "p1", DeviceName: "desktop", Tier: "read"})
+	c := New(srv.URL, "")
+	// The deadline an ordinary call gets. A redeem that used it would fail.
+	c.api.Timeout = 50 * time.Millisecond
+
+	type call struct {
+		res PairResult
+		err error
+	}
+	done := make(chan call, 1)
+	go func() {
+		res, err := c.PairRedeem("invitation")
+		done <- call{res, err}
+	}()
+
+	<-started
+	// Well past the api deadline, so a redeem still bounded by it has failed.
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("PairRedeem gave up before the daemon answered: %v", got.err)
+		}
+		if got.res.PeerID != "p1" {
+			t.Fatalf("PairRedeem returned %+v, want peer p1", got.res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("PairRedeem did not return")
+	}
+}
+
+// The test above must not pass because every call now waits two minutes: an
+// ordinary call still stops at the api deadline.
+func TestAnOrdinaryCallStillUsesTheAPITimeout(t *testing.T) {
+	srv, started, release := blockingDaemon(t, http.MethodGet, "/v1/status", Status{PeerID: "p1"})
+	defer close(release)
+	c := New(srv.URL, "")
+	c.api.Timeout = 50 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Status()
+		done <- err
+	}()
+
+	<-started
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Status error = %v, want a deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Status did not stop at the api deadline")
 	}
 }

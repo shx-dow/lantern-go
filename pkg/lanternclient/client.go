@@ -136,14 +136,26 @@ type Client struct {
 	token  string
 	api    *http.Client
 	stream *http.Client
+	// pair is api with a deadline wide enough for a redeem's discovery and
+	// dial. Only PairRedeem uses it.
+	pair *http.Client
 }
 
 // DefaultTimeout bounds a normal API call. A peer probe can outlast it, so
-// probes use ProbeTimeout instead.
+// probes use ProbeTimeout instead, and a pairing redeem can outlast it too;
+// see pairTimeout.
 const (
 	DefaultTimeout = 30 * time.Second
 	ProbeTimeout   = 12 * time.Second
 )
+
+// pairTimeout bounds a redeem on the caller's side. The daemon discovers the
+// other device and then dials it, and the dial alone has a 30 second budget
+// (fsiOTimeout in internal/p2p), so a DefaultTimeout deadline can fire while
+// the daemon is still inside its own budget. The caller then reports a timeout
+// for a redeem that was still running, and a retry arrives with the invitation
+// already spent.
+const pairTimeout = 2 * time.Minute
 
 // New builds a client for base with token.
 func New(base, token string) *Client {
@@ -152,6 +164,7 @@ func New(base, token string) *Client {
 		token:  token,
 		api:    &http.Client{Timeout: DefaultTimeout},
 		stream: &http.Client{Timeout: 0},
+		pair:   &http.Client{Timeout: pairTimeout},
 	}
 }
 
@@ -318,6 +331,10 @@ func apiError(path string, resp *http.Response) error {
 }
 
 func (c *Client) roundTrip(method, path string, body any, out any, ok ...int) error {
+	return c.roundTripWith(c.api, method, path, body, out, ok...)
+}
+
+func (c *Client) roundTripWith(hc *http.Client, method, path string, body any, out any, ok ...int) error {
 	var rdr io.Reader
 	if body != nil {
 		var buf bytes.Buffer
@@ -334,7 +351,7 @@ func (c *Client) roundTrip(method, path string, body any, out any, ok ...int) er
 		req.Header.Set("Content-Type", "application/json")
 	}
 	c.setAuth(req)
-	resp, err := c.api.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("daemon %s: %w (is lanternd running at %s?)", path, err, c.base)
 	}
@@ -542,10 +559,11 @@ func (c *Client) PairInvite(ttlSeconds int64) (PairInvitation, error) {
 	return inv, c.roundTrip(http.MethodPost, "/v1/pairing/invitations", body, &inv, http.StatusCreated)
 }
 
-// PairRedeem redeems an invitation, pairing both devices at read.
+// PairRedeem redeems an invitation, pairing both devices at read. It waits
+// under pairTimeout, not DefaultTimeout: see the constant for why.
 func (c *Client) PairRedeem(invitation string) (PairResult, error) {
 	var res PairResult
-	return res, c.roundTrip(http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
+	return res, c.roundTripWith(c.pair, http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
 }
 
 // Files lists local shared-dir files.
