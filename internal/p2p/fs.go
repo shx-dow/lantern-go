@@ -935,6 +935,11 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
+	// The existence check above is a courtesy, not the guarantee: between it
+	// and the publish another writer can create the destination. A test uses
+	// this point to reproduce that window.
+	beforePlace(resolved)
+
 	var resp FSResponse
 	if req.Unpack {
 		// The archive's digest was verified against the bytes that arrived, so
@@ -947,11 +952,20 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		}
 		resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: hex.EncodeToString(hasher.Sum(nil))})
 	} else {
-		if err := os.Rename(tmpPath, resolved); err != nil {
-			_ = protocol.WriteMetadata(s, fail(err.Error()))
+		if req.Overwrite {
+			if err := os.Rename(tmpPath, resolved); err != nil {
+				_ = protocol.WriteMetadata(s, fail(err.Error()))
+				return
+			}
+			renamed = true
+		} else if err := publishNoReplace(tmpPath, resolved); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				reject("destination exists; set overwrite to replace it")
+			} else {
+				reject(err.Error())
+			}
 			return
 		}
-		renamed = true
 		fi, err := os.Stat(resolved)
 		if err != nil {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
@@ -960,6 +974,35 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		resp = stamped(FSResponse{Entry: entryFor(fi), Bytes: written, EOF: true, SHA256: hex.EncodeToString(hasher.Sum(nil))})
 	}
 	_ = protocol.WriteMetadata(s, resp)
+}
+
+// beforePlace runs between the digest check and the publish. It is a variable
+// so a test can create the destination in that window, which is the race an
+// overwrite:false write has to survive. Nothing sets it outside tests.
+var beforePlace = func(string) {}
+
+// publishNoReplace places src at dst without replacing a destination that
+// appeared in the meantime, and leaves the temporary name for the caller's
+// cleanup to remove.
+//
+// A hard link is what makes the "without replacing" atomic: link fails with
+// EEXIST if dst exists, and it appears only once the content is complete.
+// os.Rename replaces an existing file unconditionally, which is why the
+// existence check before the content arrived cannot be the guarantee.
+//
+// A volume that cannot hold hard links (FAT, some network shares) returns a
+// different error. There the rename fallback runs: the window returns, but
+// only on a filesystem that cannot express the stronger promise, and refusing
+// every push to a removable drive would cost more than the race it closes.
+func publishNoReplace(src, dst string) error {
+	err := os.Link(src, dst)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return os.Rename(src, dst)
 }
 
 // expandArchive expands the verified archive at zipPath into the directory
@@ -1008,15 +1051,23 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	// and a two-step swap would leave a window where dest does not exist. So an
 	// existing tree is moved aside first and only removed once the new one is
 	// in place, which keeps the old tree recoverable if the rename fails.
+	//
+	// Moving the destination aside is only for overwrite. With overwrite off a
+	// tree that appeared after the existence check was never seen by this push,
+	// and moving it aside would end in removing it. A plain rename is left to
+	// the platform: it refuses a non-empty destination on Unix and any
+	// existing one on Windows.
 	var replaced string
-	if _, err := os.Lstat(dest); err == nil {
-		replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
-		if err != nil {
-			return nil, err
-		}
-		_ = os.Remove(replaced)
-		if err := os.Rename(dest, replaced); err != nil {
-			return nil, fmt.Errorf("replace destination: %w", err)
+	if overwrite {
+		if _, err := os.Lstat(dest); err == nil {
+			replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
+			if err != nil {
+				return nil, err
+			}
+			_ = os.Remove(replaced)
+			if err := os.Rename(dest, replaced); err != nil {
+				return nil, fmt.Errorf("replace destination: %w", err)
+			}
 		}
 	}
 	// Describe the staged tree before it is placed. The rename does not change
