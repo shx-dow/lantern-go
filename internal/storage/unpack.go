@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -71,6 +72,15 @@ func UnpackZip(srcZip, dstDir string, perm ExtractPerm) error {
 		target, err := safeJoin(dstDir, f.Name)
 		if err != nil {
 			return fmt.Errorf("archive entry %q: %w", f.Name, err)
+		}
+		// A name Windows would resolve to a device, a stream, or a different
+		// file than it names is refused here rather than at creation, where it
+		// would either succeed somewhere else or fail with a bare OS error.
+		// The check is Windows-only because these are ordinary names on Unix.
+		if runtime.GOOS == "windows" {
+			if err := CheckWindowsName(f.Name); err != nil {
+				return fmt.Errorf("archive entry %q: %w", f.Name, err)
+			}
 		}
 		mode := f.Mode()
 		switch {

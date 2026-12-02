@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -365,5 +366,32 @@ func TestWithinRejectsSharedPrefix(t *testing.T) {
 		if got := within(path, root); got != want {
 			t.Errorf("within(%q, %q) = %v, want %v", path, root, got, want)
 		}
+	}
+}
+
+// An archive entry named after a Windows device, or carrying a stream
+// separator, must be refused on Windows. On Unix those names are ordinary, so
+// the refusal is scoped there and this test only runs there.
+func TestUnpackZipRefusesWindowsDeviceNames(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("device names are only refused on Windows")
+	}
+	for name, entry := range map[string]string{
+		"device":       "NUL",
+		"device ext":   "sub/CON.txt",
+		"stream":       "report.txt:hidden",
+		"trailing dot": "notes.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			zipPath := filepath.Join(t.TempDir(), "w.zip")
+			buildZip(t, zipPath, map[string]string{"ok.txt": "fine", entry: "content"})
+			dst := filepath.Join(t.TempDir(), "out")
+			if err := UnpackZip(zipPath, dst, testPerm); err == nil {
+				t.Fatalf("entry %q must be refused on Windows", entry)
+			}
+			if _, err := os.Stat(dst); !os.IsNotExist(err) {
+				t.Fatalf("a refused archive created the destination: %v", err)
+			}
+		})
 	}
 }
