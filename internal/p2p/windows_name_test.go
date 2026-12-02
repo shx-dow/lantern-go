@@ -38,7 +38,15 @@ func TestFSWriteRefusesWindowsDeviceNames(t *testing.T) {
 			if !strings.Contains(out.refused(), "Windows") {
 				t.Errorf("the refusal should name the platform rule, got: %v", out.refused())
 			}
-			if _, err := os.Stat(dest); !os.IsNotExist(err) {
+			if name == "device" {
+				// Windows resolves "NUL" to the device, so a stat on it
+				// succeeds whether or not a file was written. The refusal above
+				// is the evidence; here, check that the root stayed empty.
+				entries, err := os.ReadDir(root)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("a refused write left %v in the root (err %v)", entries, err)
+				}
+			} else if _, err := os.Stat(dest); !os.IsNotExist(err) {
 				t.Errorf("a refused write left something at %q: %v", dest, err)
 			}
 			assertNoDebris(t, root)
