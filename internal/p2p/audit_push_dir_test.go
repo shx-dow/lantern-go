@@ -10,6 +10,7 @@ package p2p
 
 import (
 	"archive/zip"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -351,5 +352,33 @@ func TestFSDirWriteRespectsSizeCap(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "tree")); !os.IsNotExist(err) {
 		t.Error("a refused push created the destination")
+	}
+}
+
+// A tree that landed but could not be described used to be reported as a
+// failure: the listing ran after the rename, so the sender saw "failed" for a
+// push that was already at the destination, and a retry then met "destination
+// exists". The listing now runs on the staged tree, so its failure means
+// nothing was placed and the failure is true.
+func TestFSDirWriteLeavesNothingWhenTheListingFails(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	dest := filepath.Join(root, "inbox", "photos")
+	old := listTree
+	listTree = func(string) ([]FSEntry, error) { return nil, errors.New("walk failed") }
+	t.Cleanup(func() { listTree = old })
+
+	_, _, err := pushDirOver(t, requester, pi, dest, false)
+	if err == nil {
+		t.Fatal("a listing that fails must fail the push")
+	}
+	if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+		t.Fatalf("the tree was placed even though describing it failed: %v", statErr)
+	}
+	// The staging directory is removed too, so a failed push leaves no debris.
+	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".lantern-unpack-*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("a failed listing left staging directories behind: %v", leftovers)
 	}
 }

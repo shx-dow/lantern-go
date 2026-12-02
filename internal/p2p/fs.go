@@ -1019,6 +1019,17 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 			return nil, fmt.Errorf("replace destination: %w", err)
 		}
 	}
+	// Describe the staged tree before it is placed. The rename does not change
+	// a name, so this is the same listing the sender would receive afterwards,
+	// but a walk that fails now leaves the destination untouched, and the
+	// failure it reports is true. Listing after the rename reported a failure
+	// for a tree that was already in place, so a sender saw "failed" for a
+	// push that had landed and a retry then met "destination exists".
+	entries, err := listTree(stage)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := os.Rename(stage, dest); err != nil {
 		if replaced != "" {
 			// Put the old tree back; a failed push must not cost the
@@ -1033,18 +1044,17 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 		_ = os.RemoveAll(replaced)
 	}
 
-	// Report what landed, so the sender can describe the tree rather than just
-	// the archive that produced it.
-	entries, err := listTree(dest)
-	if err != nil {
-		return nil, err
-	}
 	return entries, nil
 }
 
-// listTree walks the directory a push just created and describes each entry.
+// listTree describes the tree under root, relative to it. It is a variable so a
+// test can fail the walk and prove that a tree which cannot be described is not
+// placed.
+var listTree = walkTree
+
+// walkTree walks the directory a push just created and describes each entry.
 // It is bounded by the extraction caps, so the walk cannot run away.
-func listTree(root string) ([]FSEntry, error) {
+func walkTree(root string) ([]FSEntry, error) {
 	var entries []FSEntry
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
