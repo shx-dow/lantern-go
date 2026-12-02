@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -777,6 +778,18 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	// push a payload that was never going to be stored.
 	reject := func(msg string) {
 		_ = protocol.WriteMetadata(s, fail(msg))
+	}
+
+	// Windows resolves device names, treats ':' as the start of a stream, and
+	// strips trailing dots and spaces, so a peer-supplied name can land
+	// somewhere other than it says. Refuse on the platform that does that; the
+	// same name is ordinary on Unix, where refusing it would break a push that
+	// works.
+	if runtime.GOOS == "windows" {
+		if err := storage.CheckWindowsName(req.Path); err != nil {
+			reject(err.Error())
+			return
+		}
 	}
 
 	resolved, err := resolveWritePath(*pol, req.Path)
