@@ -21,7 +21,10 @@ func TestFSWriteWithoutOverwriteDoesNotReplaceARacedFile(t *testing.T) {
 
 	old := beforePlace
 	beforePlace = func(path string) {
-		if path != dst {
+		// The receiver resolves the parent through symlinks, so on macOS the
+		// path is under /private/var while dst is under /var. The base name is
+		// what identifies this test's destination.
+		if filepath.Base(path) != filepath.Base(dst) {
 			return
 		}
 		if err := os.WriteFile(dst, []byte("created concurrently"), 0o600); err != nil {
@@ -55,7 +58,7 @@ func TestFSDirWriteWithoutOverwriteDoesNotDeleteARacedTree(t *testing.T) {
 
 	old := beforePlace
 	beforePlace = func(path string) {
-		if path != dst {
+		if filepath.Base(path) != filepath.Base(dst) {
 			return
 		}
 		if err := os.MkdirAll(dst, 0o755); err != nil {
