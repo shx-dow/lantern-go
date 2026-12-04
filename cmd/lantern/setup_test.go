@@ -197,6 +197,57 @@ func TestSetupForceReplacesTheConfig(t *testing.T) {
 	}
 }
 
+func TestSetupForceKeepsOtherSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lanternd.json")
+	share := t.TempDir()
+	lanOnly := false
+	existing := daemon.ConfigFile{
+		DeviceName:        "keep",
+		SharedDirs:        []string{share},
+		P2PPort:           41002,
+		LANOnly:           &lanOnly,
+		BootstrapPeers:    []string{"/ip4/9.9.9.9/tcp/4001/p2p/QmZ"},
+		PeerAddrs:         []string{"/ip4/10.0.0.2/tcp/41002/p2p/QmY"},
+		DefaultTTLSeconds: 3600,
+	}
+	if err := daemon.WriteConfigFile(path, existing); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := runSetup([]string{"--config", path, "--force"}, strings.NewReader("\n\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	// The prompts offer the stored values, not the host defaults.
+	if !strings.Contains(out.String(), "Device name [keep]") {
+		t.Errorf("the device name prompt did not offer the stored name:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Shared directories ["+share+"]") {
+		t.Errorf("the shared-dir prompt did not offer the stored directories:\n%s", out.String())
+	}
+
+	cfg := loadSetupConfig(t, path)
+	if cfg.DeviceName != "keep" || !slices.Equal(cfg.SharedDirs, []string{share}) {
+		t.Errorf("setup changed the values it was only asked to confirm: %+v", cfg)
+	}
+	if cfg.P2PPort != existing.P2PPort {
+		t.Errorf("p2p_port = %d after a rerun, want %d", cfg.P2PPort, existing.P2PPort)
+	}
+	if cfg.LANOnly == nil || *cfg.LANOnly != lanOnly {
+		t.Errorf("lan_only = %v after a rerun, want %v", cfg.LANOnly, lanOnly)
+	}
+	if !slices.Equal(cfg.BootstrapPeers, existing.BootstrapPeers) {
+		t.Errorf("bootstrap_peers = %v after a rerun", cfg.BootstrapPeers)
+	}
+	if !slices.Equal(cfg.PeerAddrs, existing.PeerAddrs) {
+		t.Errorf("peer_addrs = %v after a rerun", cfg.PeerAddrs)
+	}
+	if cfg.DefaultTTLSeconds != existing.DefaultTTLSeconds {
+		t.Errorf("default_ttl_seconds = %d after a rerun", cfg.DefaultTTLSeconds)
+	}
+}
+
 func TestSetupUsesTheDefaultConfigPath(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)

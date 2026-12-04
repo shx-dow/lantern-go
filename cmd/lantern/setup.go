@@ -30,7 +30,8 @@ Flags:
   --config FILE        config file to write (default: the per-user lanternd.json)
   --device-name NAME   name other devices see (default: this machine's hostname)
   --shared-dirs DIRS   comma-separated directories to share (default: ~/Share)
-  --force              replace an existing config file
+  --force              replace the name and shared directories of an
+                       existing config, keeping its other settings
 
 Afterwards:
   lantern service install
@@ -66,10 +67,22 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 	if !*force {
 		if _, err := os.Stat(path); err == nil {
 			return fmt.Errorf("config already exists at %s\n"+
-				"  re-run with --force to replace it, or edit it directly", path)
+				"  re-run with --force to change the name or shared directories, or edit it directly", path)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+
+	// --force changes the name and shared directories; every other setting in
+	// the existing file (fixed p2p port, static peers, LAN mode, and so on) is
+	// preserved. Replacing the whole file would silently drop them.
+	cfg := daemon.ConfigFile{}
+	if *force {
+		existing, err := daemon.LoadConfigFile(path)
+		if err != nil {
+			return fmt.Errorf("%w\n  fix or delete %s, then re-run", err, path)
+		}
+		cfg = existing
 	}
 
 	reader := bufio.NewReader(in)
@@ -77,6 +90,9 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 	name := strings.TrimSpace(*deviceName)
 	if name == "" {
 		def := defaultDeviceName()
+		if cfg.DeviceName != "" {
+			def = cfg.DeviceName
+		}
 		answer, err := ask(reader, out, fmt.Sprintf("Device name [%s]: ", def))
 		if err != nil {
 			return err
@@ -92,6 +108,9 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 		def, err := defaultSharedDir()
 		if err != nil {
 			return err
+		}
+		if len(cfg.SharedDirs) > 0 {
+			def = strings.Join(cfg.SharedDirs, ",")
 		}
 		answer, err := ask(reader, out, fmt.Sprintf("Shared directories [%s]: ", def))
 		if err != nil {
@@ -109,10 +128,9 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 
-	if err := daemon.WriteConfigFile(path, daemon.ConfigFile{
-		DeviceName: name,
-		SharedDirs: dirs,
-	}); err != nil {
+	cfg.DeviceName = name
+	cfg.SharedDirs = dirs
+	if err := daemon.WriteConfigFile(path, cfg); err != nil {
 		return err
 	}
 
