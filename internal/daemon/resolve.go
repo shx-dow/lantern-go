@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"os"
 	"strings"
 	"time"
@@ -49,12 +50,12 @@ type Resolved struct {
 // flags and serves; all precedence lives here.
 func Resolve(file ConfigFile, f Flags) Resolved {
 	var r Resolved
-	r.Addr = firstNonEmptyStr(f.Addr, file.Addr, DefaultAddr)
+	r.Addr = cmp.Or(f.Addr, file.Addr, DefaultAddr)
 	r.P2PPort = f.P2PPort
 	if r.P2PPort < 0 {
 		r.P2PPort = file.P2PPort
 	}
-	r.DataDir = firstNonEmptyStr(f.DataDir, file.DataDir)
+	r.DataDir = cmp.Or(f.DataDir, file.DataDir)
 
 	r.LANOnly = f.LAN && !f.LANNeg
 	if file.LANOnly != nil && !f.LANSet && !f.LANNeg {
@@ -94,14 +95,14 @@ func Resolve(file ConfigFile, f Flags) Resolved {
 		r.SharedDirs = SplitCSV(f.SharedDirs)
 	}
 
-	r.DeviceName = firstNonEmptyStr(f.DeviceName, file.DeviceName)
+	r.DeviceName = cmp.Or(f.DeviceName, file.DeviceName)
 	if r.DeviceName == "" {
 		if hn, err := os.Hostname(); err == nil {
 			r.DeviceName = hn
 		}
 	}
 
-	r.TokenSeed = firstNonEmptyStr(f.Token, os.Getenv("LANTERND_TOKEN"))
+	r.TokenSeed = cmp.Or(f.Token, os.Getenv("LANTERND_TOKEN"))
 	return r
 }
 
@@ -114,13 +115,4 @@ func SplitCSV(s string) []string {
 		}
 	}
 	return out
-}
-
-func firstNonEmptyStr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

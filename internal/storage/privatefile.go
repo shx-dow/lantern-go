@@ -15,7 +15,7 @@ import (
 // file would look like a damaged identity rather than a missing one.
 func WritePrivateFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
+	tmp, err := os.CreateTemp(dir, ".lantern-private-*")
 	if err != nil {
 		return fmt.Errorf("create temporary file: %w", err)
 	}

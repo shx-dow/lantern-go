@@ -17,12 +17,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
+	"github.com/shx-dow/lantern-go/internal/storage"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
@@ -55,14 +54,10 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 	if err != nil {
 		return Result{}, err
 	}
-	occupied := false
 	if _, err := os.Lstat(final); err == nil {
-		occupied = true
+		return Result{}, occupiedDestination(final)
 	} else if !os.IsNotExist(err) {
 		return Result{}, fmt.Errorf("check destination %s: %w", final, err)
-	}
-	if occupied {
-		return Result{}, fmt.Errorf("%s already exists; move it aside or choose a different destination, then run the command again", final)
 	}
 
 	parent := filepath.Dir(final)
@@ -100,10 +95,7 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 	var written int64
 	total := int64(-1)
 	for {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		chunk, err := c.Read(peer, path, written, ChunkSize)
+		chunk, err := c.ReadContext(ctx, peer, path, written, ChunkSize)
 		if err != nil {
 			return Result{}, err
 		}
@@ -142,7 +134,10 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 	if err := tmp.Close(); err != nil {
 		return Result{}, fmt.Errorf("finish the staging file: %w", err)
 	}
-	if err := publishIfAbsent(tmpName, final); err != nil {
+	if err := storage.PublishFileIfAbsent(tmpName, final); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return Result{}, occupiedDestination(final)
+		}
 		return Result{}, err
 	}
 	published = true
@@ -191,48 +186,6 @@ func inheritedFilePerm(dir os.FileMode) os.FileMode {
 	return dir&^0o111 | 0o400
 }
 
-// publishIfAbsent moves src to dst only if dst does not exist.
-//
-// os.Rename replaces dst unconditionally, so checking first and renaming second
-// leaves a window in which anything that creates dst is silently overwritten.
-// A hard link is the portable atomic form of "create if absent": link(2)
-// either creates dst or fails with EEXIST, with no gap between. This is the
-// same rule the transfer path applies to a fetched file.
-func publishIfAbsent(src, dst string) error {
-	err := os.Link(src, dst)
-	if err == nil {
-		if rmErr := os.Remove(src); rmErr != nil {
-			return fmt.Errorf("file landed at %s but the staged copy %s could not be removed: %w", dst, src, rmErr)
-		}
-		return nil
-	}
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("%s already exists; move it aside or choose a different destination, then run the command again", dst)
-	}
-	if !linkUnsupported(err) {
-		return fmt.Errorf("publish %s: %w", dst, err)
-	}
-
-	// No hard links on this filesystem. Fall back, and accept that the check
-	// and the rename are no longer atomic against each other.
-	if _, statErr := os.Lstat(dst); statErr == nil {
-		return fmt.Errorf("%s already exists; move it aside or choose a different destination, then run the command again", dst)
-	} else if !os.IsNotExist(statErr) {
-		return fmt.Errorf("check destination %s: %w", dst, statErr)
-	}
-	if rerr := os.Rename(src, dst); rerr != nil {
-		return fmt.Errorf("finalize %s: %w", dst, rerr)
-	}
-	return nil
-}
-
-// linkUnsupported reports whether err means "this filesystem cannot make hard
-// links" rather than a real failure. FAT, some network mounts, and Windows
-// without the hard-link privilege refuse link(2); those fall back to a
-// check-then-rename.
-func linkUnsupported(err error) bool {
-	return errors.Is(err, syscall.EPERM) ||
-		errors.Is(err, syscall.ENOSYS) ||
-		errors.Is(err, syscall.EOPNOTSUPP) ||
-		errors.Is(err, syscall.EXDEV)
+func occupiedDestination(path string) error {
+	return fmt.Errorf("%s already exists; move it aside or choose a different destination, then run the command again", path)
 }

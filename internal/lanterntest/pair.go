@@ -1,23 +1,6 @@
-// Package lanterntest brings up real Lantern devices that can reach one
-// another, for the tests that need a connection rather than a fake.
-//
-// Most of this repository is tested against doubles: an httptest server, a
-// hand-written request, a stub session. That is the right default — it is fast,
-// and it says precisely which behaviour is under test. But some of what Lantern
-// does only exists between two devices. A share code is minted by one and
-// redeemed by the other; pairing means a trust store; a file arrives because a
-// stream was negotiated. None of that is reachable with a double, and none of
-// it was covered until this package existed.
-//
-// Two real nodes wired so each can dial the other before discovery runs. That
-// last part matters: without it a test depends on mDNS or the DHT finding a
-// peer, which is slow, flaky, and tests a different thing.
-//
-// What the nodes are NOT is loopback-only. NewNode listens on 0.0.0.0 and
-// offers no way to narrow it, so each device here is a listener on every
-// interface of the machine running the tests. What can be narrowed is
-// discovery, and is: these devices select LAN-only mode, so they join no
-// public bootstrap and never reach the public DHT. mDNS still runs.
+// Package lanterntest starts real Lantern devices for integration tests.
+// The devices listen on all interfaces but disable public bootstrapping and
+// mDNS. Tests connect them using known addresses or a local advertisement.
 package lanterntest
 
 import (
@@ -61,18 +44,6 @@ type Device struct {
 type Pair struct {
 	// Sender serves content; Receiver asks for it.
 	Sender, Receiver *Device
-}
-
-// Close tears both devices down. New already registers each one, so a test
-// does not need to call this; it exists for a caller that wants the pair shut
-// down before the test ends.
-func (p Pair) Close() {
-	if p.Receiver != nil && p.Receiver.Lantern != nil {
-		p.Receiver.Lantern.Close()
-	}
-	if p.Sender != nil && p.Sender.Lantern != nil {
-		p.Sender.Lantern.Close()
-	}
 }
 
 // New brings up one device serving roots.
@@ -154,9 +125,6 @@ func NewPair(t *testing.T, senderRoots ...string) Pair {
 		return nil
 	})
 
-	// Each device already closed itself through New's own cleanup; this only
-	// has to run first if anything below panics, which the deferred Close in
-	// New already covers. Kept for the direct callers who use Close themselves.
 	return Pair{Sender: sender, Receiver: receiver}
 }
 
@@ -172,23 +140,8 @@ func Ctx(t *testing.T) context.Context {
 	return ctx
 }
 
-// BridgeDiscovery copies the sender's local advertisement for code into the
-// receiver's directory, so the receiver finds it without a DHT round trip.
-//
-// Share codes are resolved by rendezvous, not by address: the sender publishes
-// under the code and the receiver looks it up. This module advertises locally,
-// into the node's own data directory, and looks there too — so a test with two
-// separate data directories cannot resolve a code at all, and Discover falls
-// through to the DHT, which in a unit test means a timeout rather than a peer.
-//
-// Note what this implies beyond the test. The local advertisement only helps
-// when two devices share a rendezvous directory, and each device uses its own
-// data directory, so in ordinary use it never fires: the comment on
-// AdvertiseLocal calls it same-machine discovery, and two Lanterns on one
-// machine do not look there. Bridging it in a test makes the share-code route
-// reachable, but the route it reaches is not the one two real same-machine
-// devices would take. Whether that is a real gap in the product or only in the
-// comment is a question for the maintainer, not for this helper.
+// BridgeDiscovery copies a local advertisement between the devices' separate
+// data directories so a test can resolve the code without the DHT.
 func (p Pair) BridgeDiscovery(t *testing.T, code string) {
 	t.Helper()
 

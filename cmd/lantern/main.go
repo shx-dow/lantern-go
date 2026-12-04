@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/daemonapp"
 	"github.com/shx-dow/lantern-go/internal/format"
 	"github.com/shx-dow/lantern-go/internal/mcpserver"
@@ -459,7 +460,7 @@ func parseArgs(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.dataDir, "data-dir", opts.dataDir, "in-process local advertisement directory")
 	fs.StringVar(&opts.tier, "tier", opts.tier, "access tier for trust add")
 	setRoots := func(v string) error {
-		opts.writableRoots = splitRoots(v)
+		opts.writableRoots = daemon.SplitCSV(v)
 		return nil
 	}
 	fs.Func("writable-roots", "directories a paired device may write", setRoots)
@@ -567,18 +568,6 @@ func truthyFlag(v string) bool {
 		return true
 	}
 	return false
-}
-
-// splitRoots parses a comma-separated root list, so a shell never has to be
-// trusted with quoting a single directory that contains a space.
-func splitRoots(v string) []string {
-	var out []string
-	for _, p := range strings.Split(v, ",") {
-		if t := strings.TrimSpace(p); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
 }
 
 // rootSummary renders a peer's writable roots for the list line.
@@ -1008,7 +997,7 @@ const maxPollErrors = 60
 // reports whether the transfer failed.
 func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
 	// Fast path: already terminal before SSE connects.
-	if rec, err := daemonGet(c, id); err == nil {
+	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
 			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
 		}
@@ -1041,7 +1030,7 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 			}
 			return true
 		case <-ticker.C:
-			rec, err := daemonGet(c, id)
+			rec, err := c.Get(id)
 			if err != nil {
 				var apiErr *lanternclient.APIError
 				if errors.As(err, &apiErr) {
@@ -1079,10 +1068,6 @@ func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string) bool {
 	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "")
 }
 
-func daemonGet(c *daemonClient, id string) (daemonRecord, error) {
-	return c.Get(id)
-}
-
 func isTerminal(state string) bool {
 	return state == "done" || state == "failed" || state == "canceled"
 }
@@ -1105,7 +1090,7 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 	// between the caller's first read and this subscription, and the daemon
 	// does not replay events. Reading the record now catches that ending;
 	// anything that ends later is already being queued for this subscriber.
-	if rec, err := daemonGet(c, id); err == nil {
+	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
 			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName), nil
 		}
@@ -1121,12 +1106,12 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	var eventName, data string
+	var data string
 	// flush reports (ended, failed). A frame that ends the transfer is an
 	// answer already emitted above, so it returns a nil error and the caller
 	// stops. Only the stream closing without an ending is a non-nil error.
 	flush := func() (bool, bool) {
-		defer func() { eventName, data = "", "" }()
+		defer func() { data = "" }()
 		if data == "" {
 			return false, false
 		}
@@ -1146,33 +1131,18 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 				fmt.Fprintf(os.Stderr, "\rprogress: %.1f%% (%s / %s)", pct, format.Bytes(e.Bytes), format.Bytes(e.Total))
 			}
 			return false, false
-		case "done":
-			name := doneName
-			if name == "" {
-				name = e.FileName
+		case "done", "error", "cancelled":
+			rec := daemonRecord{ID: e.ID, FileName: e.FileName, Bytes: e.Bytes, Total: e.Total, Error: e.Error}
+			switch e.Type {
+			case "done":
+				rec.State = "done"
+			case "error":
+				rec.State = "failed"
+			case "cancelled":
+				rec.State = "canceled"
 			}
-			if jsonOut {
-				enc.Encode(map[string]any{"type": "done", "id": e.ID, "file_name": name, "bytes": e.Bytes, "total": e.Total})
-			} else {
-				fmt.Fprintf(os.Stderr, "\n%s %s\n", doneVerb, name)
-			}
-			return true, false
-		case "error":
-			if jsonOut {
-				enc.Encode(map[string]any{"type": "error", "id": e.ID, "error": e.Error})
-			} else {
-				fmt.Fprintf(os.Stderr, "\nerror: %s\n", e.Error)
-			}
-			return true, true
-		case "cancelled":
-			if jsonOut {
-				enc.Encode(map[string]any{"type": "cancelled", "id": e.ID})
-			} else {
-				fmt.Fprintln(os.Stderr, "\ncancelled")
-			}
-			return true, true
+			return true, emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
 		default:
-			_ = eventName
 			return false, false
 		}
 	}
@@ -1183,13 +1153,6 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 			if ended, failed := flush(); ended {
 				return failed, nil
 			}
-			continue
-		}
-		if strings.HasPrefix(line, ":") {
-			continue
-		}
-		if v, ok := strings.CutPrefix(line, "event:"); ok {
-			eventName = strings.TrimSpace(v)
 			continue
 		}
 		if v, ok := strings.CutPrefix(line, "data:"); ok {

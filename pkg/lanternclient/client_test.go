@@ -402,3 +402,35 @@ func TestAnOrdinaryCallStillUsesTheAPITimeout(t *testing.T) {
 		t.Fatal("Status did not stop at the api deadline")
 	}
 }
+
+func TestReadContextCancelsAnInFlightRequest(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := New(srv.URL, "").ReadContext(ctx, "laptop", "notes.txt", 0, 0)
+		result <- err
+	}()
+
+	select {
+	case <-started:
+		cancel()
+	case <-ctx.Done():
+		t.Fatal("read request did not reach the handler")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("read returned %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("read did not return after cancellation")
+	}
+}

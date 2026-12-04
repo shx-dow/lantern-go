@@ -27,25 +27,9 @@ func (n *Node) peerFilePath(code string) (string, error) {
 	return filepath.Join(dir, "lantern-"+code+".peer"), nil
 }
 
-// AdvertiseLocal publishes this node's addresses for code into this node's own
-// data directory, and DiscoverLocal looks in that same directory.
-//
-// It therefore only helps a lookup that reads the same directory, which in
-// ordinary use is this node's own -- and a device is not looking up its own
-// share. Two lantern processes on one machine, each with its own data
-// directory, do not resolve a code through this file; Verified 2026-10-20,
-// two daemons, separate --data-dir: the disconnected receiver times out in
-// Discover, and once the two are connected the lookup succeeds through the
-// DHT, because a direct connection makes both nodes members of each other's
-// routing table. internal/lanterntest bridges the advertisement across to
-// reach this route deterministically instead of depending on that.
-//
-// So the resolution paths, in the order Discover tries them: a peer that
-// shares this daemon's rendezvous directory (tests), or a peer reachable
-// through the DHT -- which includes a peer this daemon is already connected
-// to, the same-machine case. Discovery of the connection itself is mDNS on a
-// LAN or --peer; the daemon's startup output prints the second-device
-// command for the one-machine case.
+// AdvertiseLocal stores the device's addresses under its rendezvous code.
+// DiscoverLocal reads the same directory, so devices with separate data
+// directories use the DHT to resolve the code.
 func (n *Node) AdvertiseLocal(code string) error {
 	info := peer.AddrInfo{
 		ID:    n.Host.ID(),
@@ -62,25 +46,8 @@ func (n *Node) AdvertiseLocal(code string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(destination), ".lantern-peer-*")
-	if err != nil {
-		return fmt.Errorf("create local advertisement: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(storage.PrivateFilePerm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("protect local advertisement: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+	if err := storage.WritePrivateFile(destination, data); err != nil {
 		return fmt.Errorf("write local advertisement: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close local advertisement: %w", err)
-	}
-	if err := os.Rename(tmpPath, destination); err != nil {
-		return fmt.Errorf("publish local advertisement: %w", err)
 	}
 	return nil
 }

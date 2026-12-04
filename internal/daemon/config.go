@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/shx-dow/lantern-go/internal/paths"
+	"github.com/shx-dow/lantern-go/internal/storage"
 )
 
 // ConfigFile holds lanternd file configuration. Flags always override
@@ -66,25 +67,7 @@ func WriteConfigFile(path string, cfg ConfigFile) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".lanternd-*.json")
-	if err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	name := tmp.Name()
-	defer os.Remove(name) // a no-op once the rename succeeds
-
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write config: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := os.Rename(name, path); err != nil {
+	if err := storage.WritePrivateFile(path, data); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
 	return nil

@@ -62,8 +62,10 @@ func TestSetupWritesConfigFromFlags(t *testing.T) {
 		t.Errorf("output does not say where the config went:\n%s", out.String())
 	}
 	// A custom path has to appear in the command that reads it back.
-	if !strings.Contains(out.String(), "--config") || !strings.Contains(out.String(), path) {
-		t.Errorf("output does not show a daemon command that reads this config:\n%s", out.String())
+	for _, command := range []string{"lantern service install --config ", "lantern daemon --config "} {
+		if !strings.Contains(out.String(), command) {
+			t.Errorf("output is missing %q:\n%s", command, out.String())
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -199,7 +201,7 @@ func TestSetupForceReplacesTheConfig(t *testing.T) {
 
 func TestSetupForceKeepsOtherSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
-	share := t.TempDir()
+	share := filepath.Join(t.TempDir(), "shared, archive")
 	lanOnly := false
 	existing := daemon.ConfigFile{
 		DeviceName:        "keep",

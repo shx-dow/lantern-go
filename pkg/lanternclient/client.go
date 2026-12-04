@@ -5,6 +5,7 @@ package lanternclient
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -204,11 +205,11 @@ func NewFromEnvChecked() (*Client, error) {
 }
 
 func envBase() string {
-	return strings.TrimSuffix(firstNonEmpty(os.Getenv("LANTERND_URL"), DefaultURL), "/")
+	return strings.TrimSuffix(cmp.Or(os.Getenv("LANTERND_URL"), DefaultURL), "/")
 }
 
 func envToken() string {
-	return firstNonEmpty(os.Getenv("LANTERN_DAEMON_TOKEN"), os.Getenv("LANTERND_TOKEN"))
+	return cmp.Or(os.Getenv("LANTERN_DAEMON_TOKEN"), os.Getenv("LANTERND_TOKEN"))
 }
 
 // BaseURL reports the daemon address this client talks to.
@@ -308,15 +309,6 @@ func readTokenFile(path string) (string, error) {
 	return tok, nil
 }
 
-func firstNonEmpty(v ...string) string {
-	for _, s := range v {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func (c *Client) setAuth(req *http.Request) {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
@@ -336,10 +328,10 @@ func apiError(path string, resp *http.Response) error {
 }
 
 func (c *Client) roundTrip(method, path string, body any, out any, ok ...int) error {
-	return c.roundTripWith(c.api, method, path, body, out, ok...)
+	return c.roundTripWith(context.Background(), c.api, method, path, body, out, ok...)
 }
 
-func (c *Client) roundTripWith(hc *http.Client, method, path string, body any, out any, ok ...int) error {
+func (c *Client) roundTripWith(ctx context.Context, hc *http.Client, method, path string, body any, out any, ok ...int) error {
 	var rdr io.Reader
 	if body != nil {
 		var buf bytes.Buffer
@@ -348,7 +340,7 @@ func (c *Client) roundTripWith(hc *http.Client, method, path string, body any, o
 		}
 		rdr = &buf
 	}
-	req, err := http.NewRequest(method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
 	if err != nil {
 		return err
 	}
@@ -568,7 +560,7 @@ func (c *Client) PairInvite(ttlSeconds int64) (PairInvitation, error) {
 // under pairTimeout, not DefaultTimeout: see the constant for why.
 func (c *Client) PairRedeem(invitation string) (PairResult, error) {
 	var res PairResult
-	return res, c.roundTripWith(c.pair, http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
+	return res, c.roundTripWith(context.Background(), c.pair, http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
 }
 
 // Files lists local shared-dir files.
@@ -669,6 +661,11 @@ type ReadChunk struct {
 // asks for the daemon's default, and both zero means the start of the file.
 // peer is a paired alias or a peer ID.
 func (c *Client) Read(peer, path string, offset, length int64) (ReadChunk, error) {
+	return c.ReadContext(context.Background(), peer, path, offset, length)
+}
+
+// ReadContext is Read with cancellation for the HTTP request and response.
+func (c *Client) ReadContext(ctx context.Context, peer, path string, offset, length int64) (ReadChunk, error) {
 	q := url.Values{}
 	q.Set("path", path)
 	q.Set("offset", strconv.FormatInt(offset, 10))
@@ -676,7 +673,7 @@ func (c *Client) Read(peer, path string, offset, length int64) (ReadChunk, error
 		q.Set("length", strconv.FormatInt(length, 10))
 	}
 	var chunk ReadChunk
-	err := c.roundTrip(http.MethodGet,
+	err := c.roundTripWith(ctx, c.api, http.MethodGet,
 		"/v1/peers/"+url.PathEscape(peer)+"/read?"+q.Encode(), nil, &chunk)
 	if err != nil {
 		return ReadChunk{}, err

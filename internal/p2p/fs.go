@@ -958,7 +958,7 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 				return
 			}
 			renamed = true
-		} else if err := publishNoReplace(tmpPath, resolved); err != nil {
+		} else if err := storage.PublishFileIfAbsent(tmpPath, resolved); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				reject("destination exists; set overwrite to replace it")
 			} else {
@@ -980,30 +980,6 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 // so a test can create the destination in that window, which is the race an
 // overwrite:false write has to survive. Nothing sets it outside tests.
 var beforePlace = func(string) {}
-
-// publishNoReplace places src at dst without replacing a destination that
-// appeared in the meantime, and leaves the temporary name for the caller's
-// cleanup to remove.
-//
-// A hard link is what makes the "without replacing" atomic: link fails with
-// EEXIST if dst exists, and it appears only once the content is complete.
-// os.Rename replaces an existing file unconditionally, which is why the
-// existence check before the content arrived cannot be the guarantee.
-//
-// A volume that cannot hold hard links (FAT, some network shares) returns a
-// different error. There the rename fallback runs: the window returns, but
-// only on a filesystem that cannot express the stronger promise, and refusing
-// every push to a removable drive would cost more than the race it closes.
-func publishNoReplace(src, dst string) error {
-	err := os.Link(src, dst)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return os.Rename(src, dst)
-}
 
 // expandArchive expands the verified archive at zipPath into the directory
 // dest, and returns what landed.

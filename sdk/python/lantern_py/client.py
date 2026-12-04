@@ -106,8 +106,8 @@ class Client:
 
     # -- inspection -----------------------------------------------------
 
-    def get(self, id: str) -> Record:
-        return Record.from_dict(self._request("GET", "/v1/transfers/" + id))
+    def get(self, id: str, *, timeout: Optional[float] = None) -> Record:
+        return Record.from_dict(self._request("GET", "/v1/transfers/" + id, timeout=timeout))
 
     def list(self, kind: str = "") -> List[Record]:
         if kind and kind not in ("share", "fetch"):
@@ -165,10 +165,13 @@ class Client:
 
     # -- waiting ----------------------------------------------------------
 
-    def events(self, timeout: Optional[float] = None) -> Iterator[Event]:
+    def events(
+        self, timeout: Optional[float] = None, *, deadline: Optional[float] = None
+    ) -> Iterator[Event]:
         """Yield SSE events for all transfers (filter by `event.id`).
 
-        Reconnects are left to the caller; see wait() for the robust loop.
+        Reconnects are left to the caller. A monotonic deadline stops the
+        iterator even if only heartbeats are arriving.
         """
         req = urllib.request.Request(
             self.base_url + "/v1/events",
@@ -197,7 +200,12 @@ class Client:
                     del data_lines[:]
 
             while True:
-                raw = resp.readline()
+                try:
+                    raw = resp.readline()
+                except OSError as e:
+                    raise LanternError(f"could not read events from lanternd: {e}") from None
+                if deadline is not None and time.monotonic() >= deadline:
+                    return
                 if not raw:
                     yield from flush()  # server closed the stream
                     return
@@ -223,13 +231,33 @@ class Client:
         Raises TransferFailed on failed/canceled, TimeoutError on timeout.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
-        rec = self.get(id)
+
+        def remaining() -> float:
+            if deadline is None:
+                return float("inf")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"timed out waiting for transfer {id}")
+            return left
+
+        def get_record() -> Record:
+            if deadline is None:
+                return self.get(id)
+            budget = min(self.timeout, remaining())
+            try:
+                return self.get(id, timeout=budget)
+            finally:
+                remaining()
+
+        rec = get_record()
         if rec.terminal:
             return self._terminal_or_raise(rec)
         try:
             for event in self.events(
-                timeout=None if deadline is None else max(1.0, deadline - time.monotonic())
+                timeout=None if deadline is None else remaining(), deadline=deadline
             ):
+                if deadline is not None:
+                    remaining()
                 if event.id and event.id != id:
                     continue
                 if event.type == "progress":
@@ -238,22 +266,19 @@ class Client:
                 elif event.terminal:
                     # Re-read: the event may win a race with the record
                     # update. Only settle on a terminal record.
-                    try:
-                        rec = self.get(id)
-                    except LanternError:
-                        continue
+                    rec = get_record()
                     if rec.terminal:
                         return self._terminal_or_raise(rec)
-                if deadline is not None and time.monotonic() >= deadline:
-                    raise TimeoutError(f"timed out waiting for transfer {id}")
+        except (AuthError, NotFoundError, TransferFailed):
+            raise
         except LanternError:
             pass  # stream dropped: fall through to polling
         while True:
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for transfer {id}")
-            time.sleep(poll_interval)
+            time.sleep(poll_interval if deadline is None else min(poll_interval, remaining()))
             try:
-                rec = self.get(id)
+                rec = get_record()
+            except (AuthError, NotFoundError):
+                raise
             except LanternError:
                 continue
             if rec.terminal:
