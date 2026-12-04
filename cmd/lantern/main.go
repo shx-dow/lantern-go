@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -992,13 +993,27 @@ type sseEvent struct {
 	Error    string `json:"error"`
 }
 
+// missingTransfer is the outcome for a record the daemon no longer has. It
+// cannot become terminal by waiting: the record is gone because the daemon
+// restarted or the terminal record aged out of its bounded map.
+const missingTransfer = "the daemon no longer has this transfer; it restarted or the record aged out"
+
+// maxPollErrors bounds how long the fallback poll retries a daemon it cannot
+// reach. A restart is worth waiting for; a daemon that stays gone is not, and
+// an unattended caller must not wait forever.
+const maxPollErrors = 60
+
 // runDaemonTransfer streams SSE events for id until terminal, falling back
 // to polling when the stream drops. It mirrors runTransfer output and
 // reports whether the transfer failed.
 func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
 	// Fast path: already terminal before SSE connects.
-	if rec, err := daemonGet(c, id); err == nil && isTerminal(rec.State) {
-		return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+	if rec, err := daemonGet(c, id); err == nil {
+		if isTerminal(rec.State) {
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+		}
+	} else if isMissingRecord(err) {
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
 	}
 	// A frame that says the transfer ended IS the ending. The stream reports
 	// the outcome as it reads it, so the only case worth polling is a stream
@@ -1015,6 +1030,7 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 	// Stream closed without terminal: poll until terminal or ctx done.
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	unreachable := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -1027,14 +1043,40 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 		case <-ticker.C:
 			rec, err := daemonGet(c, id)
 			if err != nil {
+				var apiErr *lanternclient.APIError
+				if errors.As(err, &apiErr) {
+					if apiErr.Code == http.StatusNotFound {
+						return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
+					}
+					// The daemon answered, and the answer will not change by
+					// waiting: a bad token or a broken daemon is not a
+					// transfer that is still moving.
+					return emitDaemonFailure(enc, jsonOut, id, err.Error())
+				}
+				unreachable++
+				if unreachable >= maxPollErrors {
+					return emitDaemonFailure(enc, jsonOut, id, "lost contact with the daemon: "+err.Error())
+				}
 				continue
 			}
+			unreachable = 0
 			emitDaemonProgress(enc, jsonOut, rec)
 			if isTerminal(rec.State) {
 				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
 			}
 		}
 	}
+}
+
+// isMissingRecord reports whether err says the daemon has no such transfer.
+func isMissingRecord(err error) bool {
+	var apiErr *lanternclient.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound
+}
+
+// emitDaemonFailure reports a failure the CLI knows about without a record.
+func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string) bool {
+	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "")
 }
 
 func daemonGet(c *daemonClient, id string) (daemonRecord, error) {
@@ -1058,6 +1100,24 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 		return false, err
 	}
 	defer resp.Body.Close()
+
+	// Reconcile after subscribing. A transfer can reach a terminal state
+	// between the caller's first read and this subscription, and the daemon
+	// does not replay events. Reading the record now catches that ending;
+	// anything that ends later is already being queued for this subscriber.
+	if rec, err := daemonGet(c, id); err == nil {
+		if isTerminal(rec.State) {
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName), nil
+		}
+	} else if isMissingRecord(err) {
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer), nil
+	} else {
+		// The reconcile read failed. This stream may already be past the
+		// ending it was meant to observe, and it will never replay one, so
+		// waiting on it could last forever. Close it and let the caller's
+		// bounded polling path answer instead.
+		return false, err
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)

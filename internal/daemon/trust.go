@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,11 +136,12 @@ func (s *TrustStore) UpdateAddrs(peerID string, addrs []string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, ok := s.byID[peerID]
+	prev, ok := s.byID[peerID]
 	if !ok {
 		// Not a paired device; do not start tracking strangers.
 		return nil
 	}
+	e := prev
 	merged := make([]string, 0, MaxTrackedAddrs)
 	// Filter the combined list, not just the new addresses, so an entry
 	// stored before this rule existed is cleaned up on the next update.
@@ -154,7 +156,11 @@ func (s *TrustStore) UpdateAddrs(peerID string, addrs []string) error {
 	e.Addrs = merged
 	e.SeenAt = time.Now().UTC().Format(time.RFC3339)
 	s.byID[peerID] = e
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.byID[peerID] = prev
+		return fmt.Errorf("%w: %v", ErrNotPersisted, err)
+	}
+	return nil
 }
 
 // usableAddrs keeps addresses worth dialling on another machine.
@@ -277,6 +283,11 @@ type TrustSpec struct {
 	DeviceRoots []string
 }
 
+// ErrNotPersisted marks a pairing change that was refused because it could not
+// be written to disk. The store is left exactly as it was, so what a caller is
+// told and what the next restart loads agree.
+var ErrNotPersisted = errors.New("pairing change could not be saved")
+
 // Add pairs peerID, validating the tier and confining the writable roots.
 func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
 	peerID := strings.TrimSpace(spec.PeerID)
@@ -304,13 +315,47 @@ func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
 	}
 	// Re-pairing an existing device keeps its added date and cached addresses,
 	// so granting a tier back does not read as a brand new pairing.
-	if prev, ok := s.byID[peerID]; ok {
+	prev, existed := s.byID[peerID]
+	if existed {
 		e.AddedAt = prev.AddedAt
 		e.Addrs = prev.Addrs
 		e.SeenAt = prev.SeenAt
 	}
 	s.byID[peerID] = e
-	return e, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		// A pairing that was not written would vanish at restart, so do not
+		// let it take effect now either.
+		if existed {
+			s.byID[peerID] = prev
+		} else {
+			delete(s.byID, peerID)
+		}
+		return TrustEntry{}, fmt.Errorf("%w: %v", ErrNotPersisted, err)
+	}
+	return e, nil
+}
+
+// mutate applies change to one pairing under the store lock and writes the
+// result as a single operation. If the write fails the previous entry is put
+// back, so a failed change cannot linger in memory until the next restart.
+func (s *TrustStore) mutate(peerID string, change func(*TrustEntry) error) (TrustEntry, error) {
+	peerID = peerIDOf(peerID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, ok := s.byID[peerID]
+	if !ok {
+		return TrustEntry{}, fmt.Errorf("peer not found")
+	}
+	next := prev
+	if err := change(&next); err != nil {
+		return TrustEntry{}, err
+	}
+	s.byID[peerID] = next
+	if err := s.saveLocked(); err != nil {
+		s.byID[peerID] = prev
+		return TrustEntry{}, fmt.Errorf("%w: %v", ErrNotPersisted, err)
+	}
+	return next, nil
 }
 
 // SetTier changes one paired device's tier, leaving everything else alone.
@@ -319,31 +364,19 @@ func (s *TrustStore) SetTier(peerID, tier string) (TrustEntry, error) {
 	if err != nil {
 		return TrustEntry{}, err
 	}
-	peerID = peerIDOf(peerID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.byID[peerID]
-	if !ok {
-		return TrustEntry{}, fmt.Errorf("peer not found")
-	}
-	e.Tier = t
-	s.byID[peerID] = e
-	return e, s.saveLocked()
+	return s.mutate(peerID, func(e *TrustEntry) error {
+		e.Tier = t
+		return nil
+	})
 }
 
 // SetAlias renames one paired device, leaving its tier, roots, and cached
 // addresses alone.
 func (s *TrustStore) SetAlias(peerID, alias string) (TrustEntry, error) {
-	peerID = peerIDOf(peerID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.byID[peerID]
-	if !ok {
-		return TrustEntry{}, fmt.Errorf("peer not found")
-	}
-	e.Alias = strings.TrimSpace(alias)
-	s.byID[peerID] = e
-	return e, s.saveLocked()
+	return s.mutate(peerID, func(e *TrustEntry) error {
+		e.Alias = strings.TrimSpace(alias)
+		return nil
+	})
 }
 
 // SetWritableRoots confines one paired device to a subset of this device's
@@ -354,16 +387,52 @@ func (s *TrustStore) SetWritableRoots(peerID string, roots, deviceRoots []string
 	if err != nil {
 		return TrustEntry{}, err
 	}
-	peerID = peerIDOf(peerID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.byID[peerID]
-	if !ok {
-		return TrustEntry{}, fmt.Errorf("peer not found")
+	return s.mutate(peerID, func(e *TrustEntry) error {
+		e.WritableRoots = confined
+		return nil
+	})
+}
+
+// TrustPatch describes a change to an existing pairing. A nil field is left
+// alone. Every field is validated before anything is applied, and the result is
+// persisted in one write, so a request that names several fields cannot
+// half-succeed.
+type TrustPatch struct {
+	Alias         *string
+	Tier          *string
+	WritableRoots []string
+}
+
+// Patch applies a validated, atomic change to one pairing.
+func (s *TrustStore) Patch(peerID string, patch TrustPatch, deviceRoots []string) (TrustEntry, error) {
+	var tier AccessTier
+	if patch.Tier != nil {
+		t, err := ParseTier(*patch.Tier)
+		if err != nil {
+			return TrustEntry{}, err
+		}
+		tier = t
 	}
-	e.WritableRoots = confined
-	s.byID[peerID] = e
-	return e, s.saveLocked()
+	var roots []string
+	if patch.WritableRoots != nil {
+		confined, err := confineRoots(patch.WritableRoots, deviceRoots)
+		if err != nil {
+			return TrustEntry{}, err
+		}
+		roots = confined
+	}
+	return s.mutate(peerID, func(e *TrustEntry) error {
+		if patch.Alias != nil {
+			e.Alias = strings.TrimSpace(*patch.Alias)
+		}
+		if patch.Tier != nil {
+			e.Tier = tier
+		}
+		if patch.WritableRoots != nil {
+			e.WritableRoots = roots
+		}
+		return nil
+	})
 }
 
 // confineRoots keeps only roots that sit inside one of the device's own
@@ -387,7 +456,11 @@ func confineRoots(wanted, deviceRoots []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("resolve writable root: %w", err)
 		}
-		resolved = append(resolved, abs)
+		// Compare canonical paths, not the names the caller typed. A wanted
+		// root that is a symlink to somewhere outside the device's writable
+		// dirs would otherwise pass a lexical check and hand the peer the
+		// link's target.
+		resolved = append(resolved, canonicalPath(abs))
 	}
 	var kept []string
 	for _, w := range wanted {
@@ -395,10 +468,14 @@ func confineRoots(wanted, deviceRoots []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("resolve writable root: %w", err)
 		}
+		canonical := canonicalPath(abs)
 		ok := false
 		for _, r := range resolved {
-			if pathInside(abs, r) {
+			if pathInside(canonical, r) {
 				ok = true
+				// Keep the path the caller named. It is the one the fs
+				// resolver will see, and it is proven to resolve inside a
+				// device root.
 				kept = append(kept, abs)
 				break
 			}
@@ -411,22 +488,40 @@ func confineRoots(wanted, deviceRoots []string) ([]string, error) {
 	return kept, nil
 }
 
+// canonicalPath returns p with every symlink on its longest existing prefix
+// evaluated. A path that does not exist yet is still checked against where it
+// would land once created, which is what a lexical comparison misses.
+func canonicalPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	var missing []string
+	probe := abs
+	for i := 0; i < 64; i++ {
+		resolved, err := filepath.EvalSymlinks(probe)
+		if err == nil {
+			for j := len(missing) - 1; j >= 0; j-- {
+				resolved = filepath.Join(resolved, missing[j])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return abs
+		}
+		missing = append(missing, filepath.Base(probe))
+		probe = parent
+	}
+	return abs
+}
+
 // pathInside reports whether path is root or sits beneath it. Per-peer roots
 // are compared the same way the fs resolver compares destinations, so a peer
 // cannot use a shared prefix to escape: /srv/inbox-evil does not sit inside
-// /srv/inbox.
+// /srv/inbox. Case is decided per component by the filesystem that holds it.
 func pathInside(path, root string) bool {
-	if path == root {
-		return true
-	}
-	sep := string(os.PathSeparator)
-	if strings.HasSuffix(root, sep) {
-		return len(path) > len(root) && strings.EqualFold(path[:len(root)], root)
-	}
-	if len(path) <= len(root)+len(sep) {
-		return false
-	}
-	return strings.EqualFold(path[:len(root)+len(sep)], root+sep)
+	return paths.Within(path, root)
 }
 
 func splitNonEmpty(in []string) []string {

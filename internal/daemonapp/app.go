@@ -304,12 +304,17 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 	// port is the resolved --p2p-port: 0 means random, and reporting that is
 	// what lets `lantern doctor` warn that --peer addresses go stale on
 	// restart rather than leaving it to be discovered the hard way.
-	daemon.NewHandler(d, peerID, addrs, lanOnly, ttl, dir).
+	handler := daemon.NewHandler(d, peerID, addrs, lanOnly, ttl, dir).
 		WithDeviceName(name).
 		WithP2PPort(port).
 		WithHTTPAddr(httpAddr).
-		WithStateDir(stateDir).
-		Routes(mux)
+		WithStateDir(stateDir)
+	// Uploads are only useful while their share exists. Remove any that a
+	// previous run left behind before serving new ones, and keep sweeping so
+	// an idle daemon cannot hold one past its retention window.
+	handler.SweepUploads()
+	handler.StartUploadSweeper(ctx)
+	handler.Routes(mux)
 
 	// The UI page is public (it holds no secrets; API calls carry the token
 	// from browser storage). Everything under /v1/ stays authed.

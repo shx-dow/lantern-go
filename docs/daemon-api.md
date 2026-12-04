@@ -68,6 +68,20 @@ anything, so the bytes it keeps are the bytes the serving device hashed. A
 response with no digest cannot be verified and a download refuses it; that
 happens when the serving device predates fs protocol revision 3.
 
+## Fetch by share code
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $LANTERN_DAEMON_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"6c41ebc5ced9c01d4a42e7a8674779e0","out_dir":"/home/you/inbox"}' \
+  http://127.0.0.1:43782/v1/fetches
+```
+
+`out_dir` is where the file lands. Leave it out and the daemon writes to
+`~/Downloads`, creating it if needed; the response's `out_dir` is the resolved
+directory. A completed fetch reports the file's full path in `out_path`.
+Relative destinations are resolved against the daemon's working directory.
+
 ## Push a file
 
 The receiving device must be started with `--allow-writes`, and it must have

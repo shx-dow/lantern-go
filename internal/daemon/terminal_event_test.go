@@ -32,6 +32,28 @@ func TestBroadcastKeepsTerminalEventForSlowConsumer(t *testing.T) {
 	}
 }
 
+// TestBroadcastClosesAFullTerminalBuffer pins the other half of the same
+// promise: when a subscriber's buffer is already full of endings, a new ending
+// cannot be queued. The stream is closed instead of dropping one, so the client
+// reconnects and reconciles through GET.
+func TestBroadcastClosesAFullTerminalBuffer(t *testing.T) {
+	d := New(nil)
+	ch, unsub := d.Subscribe(1)
+	defer unsub()
+
+	d.broadcast(EventDTO{Type: "done", ID: "a"})
+	d.broadcast(EventDTO{Type: "done", ID: "b"})
+
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Error("an ending was delivered after the buffer was already full of endings")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the stream was left open after an ending could not be delivered")
+	}
+}
+
 // TestWatchEmitsTerminalWhenSessionCloses pins that a session closing without
 // a terminal event still ends the transfer for a subscriber.
 //

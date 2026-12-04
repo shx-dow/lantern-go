@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/shx-dow/lantern-go/internal/paths"
 )
 
 // ExtractPerm is the set of modes a pushed tree is written with. It is passed
@@ -216,18 +218,9 @@ func safeJoin(root, name string) (string, error) {
 	return joined, nil
 }
 
-// within reports whether path is root or sits beneath it, comparing root plus a
-// separator so a shared string prefix cannot pass as containment.
+// within reports whether path is root or sits beneath it. It compares path
+// components, so a shared string prefix cannot pass as containment, and asks
+// the filesystem holding each component whether case matters.
 func within(path, root string) bool {
-	if path == root {
-		return true
-	}
-	sep := string(os.PathSeparator)
-	if strings.HasSuffix(root, sep) {
-		return len(path) > len(root) && strings.EqualFold(path[:len(root)], root)
-	}
-	if len(path) <= len(root)+len(sep) {
-		return false
-	}
-	return strings.EqualFold(path[:len(root)+len(sep)], root+sep)
+	return paths.Within(path, root)
 }

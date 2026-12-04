@@ -3,9 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -24,6 +28,11 @@ type Handler struct {
 	p2pPort    int
 	httpAddr   string
 	stateDir   string
+	// uploads tracks the browser uploads this daemon created, so cleanup and
+	// sweeping act on identities this process owns rather than on a path from
+	// a request.
+	uploadsMu sync.Mutex
+	uploads   *uploadRegistry
 	// probeDevice is the reachability probe behind GET /v1/devices. It is a
 	// field so a test can count dials without a network; NewHandler binds it
 	// to the daemon's real probe.
@@ -69,6 +78,17 @@ func (h *Handler) WithHTTPAddr(addr string) *Handler {
 func (h *Handler) WithStateDir(dir string) *Handler {
 	h.stateDir = dir
 	return h
+}
+
+// registry returns the upload registry, creating it on first use so a Handler
+// built directly still works.
+func (h *Handler) registry() *uploadRegistry {
+	h.uploadsMu.Lock()
+	defer h.uploadsMu.Unlock()
+	if h.uploads == nil {
+		h.uploads = newUploadRegistry()
+	}
+	return h.uploads
 }
 
 // Route is one method and path pattern the daemon serves.
@@ -172,10 +192,35 @@ func (h *Handler) postShares(w http.ResponseWriter, r *http.Request) {
 	if ttl == 0 {
 		ttl = h.defaultTTL
 	}
-	rec, err := h.daemon.Share(req.Path, ttl)
+	// Claim the upload before starting the share. If the share terminates while
+	// this call is still in flight, the claim is already held, so a sweep
+	// cannot remove the source out from under it.
+	uploadPath := uploadKey(req.Path)
+	claimed := h.registry().claim(uploadPath)
+	if !claimed && h.isManagedUpload(uploadPath) {
+		// The registry does not own this path: the sweep took it, or this
+		// daemon restarted before recovering it. Sharing it would race the
+		// deletion, so refuse instead of handing out a file that may vanish.
+		writeError(w, http.StatusConflict, fmt.Errorf("this upload is no longer available; upload the file again"))
+		return
+	}
+	sharePath := req.Path
+	if claimed {
+		sharePath = uploadPath
+	}
+	rec, err := h.daemon.Share(sharePath, ttl)
 	if err != nil {
+		// A browser upload whose share was never created has no purpose left.
+		if claimed {
+			h.registry().release(uploadPath)
+		}
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	// A browser upload lives only for the share it was made for. Registering
+	// it here means revoking, expiry, completion, and failure all release it.
+	if claimed {
+		h.daemon.RemoveWhenDone(rec.ID, func() { h.registry().release(uploadPath) })
 	}
 	snap := mustGet(h, rec.ID)
 	writeJSON(w, http.StatusCreated, snap)
@@ -196,13 +241,30 @@ func (h *Handler) postFetches(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
 		return
 	}
-	rec, err := h.daemon.Fetch(req.Code, req.OutDir)
+	outDir := strings.TrimSpace(req.OutDir)
+	if outDir == "" {
+		outDir = h.defaultDownloadDir()
+	}
+	rec, err := h.daemon.Fetch(req.Code, outDir)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	snap := mustGet(h, rec.ID)
 	writeJSON(w, http.StatusCreated, snap)
+}
+
+// defaultDownloadDir is where a fetch lands when the caller does not name a
+// destination. It is a per-user directory rather than the daemon's working
+// directory, which a service may set somewhere unexpected or unwritable.
+func (h *Handler) defaultDownloadDir() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, "Downloads")
+	}
+	if h.stateDir != "" {
+		return filepath.Join(h.stateDir, "downloads")
+	}
+	return "downloads"
 }
 
 func (h *Handler) getTransfers(w http.ResponseWriter, r *http.Request) {
@@ -282,15 +344,19 @@ func (h *Handler) getEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, fmt.Errorf("streaming unsupported"))
 		return
 	}
+	// Subscribe before the response headers go out. A client treats the first
+	// bytes as proof that it is listening, and a terminal event broadcast
+	// between that point and the subscription would otherwise be lost, leaving
+	// the client on a stream that will never carry the ending it waits for.
+	events, unsub := h.daemon.Subscribe(64)
+	defer unsub()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprintf(w, ": connected\n\n")
 	flusher.Flush()
-
-	events, unsub := h.daemon.Subscribe(64)
-	defer unsub()
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -345,6 +411,17 @@ func (h *Handler) getTrust(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"trusted": store.List()})
 }
 
+// trustPatchRequest is the PATCH body. Unlike trustRequest, every field is a
+// pointer or slice so an omitted field (nil) is distinguishable from one
+// explicitly set to empty: {"alias":""} clears the alias, while omitting
+// "alias" leaves it alone. A tier must not be empty, because an empty tier is
+// not a revocation — use "none".
+type trustPatchRequest struct {
+	Alias         *string     `json:"alias"`
+	Tier          *AccessTier `json:"tier"`
+	WritableRoots []string    `json:"writable_roots"`
+}
+
 // PATCH /v1/trust/{id} changes an existing pairing without re-adding it, so
 // granting or revoking a tier is one call and cannot clobber the alias or the
 // cached addresses.
@@ -359,42 +436,51 @@ func (h *Handler) patchTrust(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
-	var req trustRequest
+	var req trustPatchRequest
 	if err := readJSONBody(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
 		return
 	}
 
-	entry, found := store.Get(peerID)
+	_, found := store.Get(peerID)
 	if !found {
 		writeError(w, http.StatusNotFound, fmt.Errorf("peer not found"))
 		return
 	}
 	// Only the fields present in the request change. An absent tier or root
 	// list leaves the existing one alone, so a caller cannot revoke a tier by
-	// forgetting to resend it.
-	if req.Tier != "" {
-		entry, err = store.SetTier(peerID, string(req.Tier))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
+	// forgetting to resend it. The whole request is validated and saved as one
+	// change, so a later invalid field cannot leave an earlier one applied.
+	patch := TrustPatch{WritableRoots: req.WritableRoots}
+	if req.Tier != nil {
+		tier := strings.TrimSpace(string(*req.Tier))
+		if tier == "" {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("tier must not be empty; use %q to revoke access", TierNone))
 			return
 		}
+		patch.Tier = &tier
 	}
-	if req.WritableRoots != nil {
-		entry, err = store.SetWritableRoots(peerID, req.WritableRoots, h.daemon.WritableRoots)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
+	if req.Alias != nil {
+		alias := *req.Alias
+		patch.Alias = &alias
 	}
-	if req.Alias != "" {
-		entry, err = store.SetAlias(peerID, req.Alias)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
+	entry, err := store.Patch(peerID, patch, h.daemon.WritableRoots)
+	if err != nil {
+		writeTrustError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, entry)
+}
+
+// writeTrustError separates a change the caller got wrong (400) from one the
+// daemon could not persist (500). Reporting a disk failure as a bad request
+// hides an operational problem behind a message about the request body.
+func writeTrustError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrNotPersisted) {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeError(w, http.StatusBadRequest, err)
 }
 
 func (h *Handler) postTrust(w http.ResponseWriter, r *http.Request) {
@@ -431,7 +517,7 @@ func (h *Handler) postTrust(w http.ResponseWriter, r *http.Request) {
 		DeviceRoots:   h.daemon.WritableRoots,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		writeTrustError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, entry)

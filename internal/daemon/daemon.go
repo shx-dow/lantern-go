@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,16 +39,21 @@ const (
 // Record is the daemon's view of one transfer. ID is the share code,
 // matching Session.ID().
 type Record struct {
-	ID        string     `json:"id"`
-	Kind      Kind       `json:"kind"`
-	Code      string     `json:"code"`
-	FileName  string     `json:"file_name"`
-	FileSize  int64      `json:"file_size"`
-	Bytes     int64      `json:"bytes"`
-	Total     int64      `json:"total"`
-	State     State      `json:"state"`
-	Error     string     `json:"error,omitempty"`
-	PeerID    string     `json:"peer_id,omitempty"`
+	ID       string `json:"id"`
+	Kind     Kind   `json:"kind"`
+	Code     string `json:"code"`
+	FileName string `json:"file_name"`
+	FileSize int64  `json:"file_size"`
+	Bytes    int64  `json:"bytes"`
+	Total    int64  `json:"total"`
+	State    State  `json:"state"`
+	Error    string `json:"error,omitempty"`
+	PeerID   string `json:"peer_id,omitempty"`
+	// OutDir is the resolved directory a fetch writes into. It is reported so
+	// the caller can see where the file will land instead of guessing at the
+	// daemon's working directory.
+	OutDir    string     `json:"out_dir,omitempty"`
+	OutPath   string     `json:"out_path,omitempty"`
 	StartedAt time.Time  `json:"started_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -55,6 +61,10 @@ type Record struct {
 	session  *lantern.Session
 	cancel   context.CancelFunc
 	ttlTimer *time.Timer
+	// cleanup, when set, releases the browser upload this share was created
+	// from. A terminal transition takes it under the lock and clears the field,
+	// so a share that both ends and is cancelled runs it at most once.
+	cleanup func()
 }
 
 // snapshot returns a copy without internal handles.
@@ -62,6 +72,7 @@ func (r *Record) snapshot() Record {
 	c := *r
 	c.session = nil
 	c.cancel = nil
+	c.cleanup = nil
 	return c
 }
 
@@ -77,6 +88,12 @@ type EventDTO struct {
 }
 
 const maxHistory = 50
+
+// maxTerminalRecords bounds how many finished transfers stay in the records
+// map. History is the recent list clients read; records is what
+// /v1/transfers serializes, so leaving every finished transfer there makes
+// both memory and response size grow with uptime.
+const maxTerminalRecords = 100
 
 // Daemon owns the Lantern node and all transfer records. It is the single
 // source of truth that the CLI, GUI, and future MCP shim share.
@@ -179,6 +196,13 @@ func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 	if strings.TrimSpace(outDir) == "" {
 		outDir = "."
 	}
+	// Resolve once, so the record reports the directory the daemon actually
+	// writes into rather than a relative path whose meaning depends on how the
+	// process was started.
+	outDir, err := filepath.Abs(outDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve output directory: %w", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session, peer, err := d.ln.ReceiveSession(ctx, code, outDir)
 	if err != nil {
@@ -191,6 +215,7 @@ func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 		Kind:      KindFetch,
 		Code:      peer.Code,
 		PeerID:    peer.ID,
+		OutDir:    outDir,
 		State:     StateRunning,
 		StartedAt: now,
 		UpdatedAt: now,
@@ -202,6 +227,45 @@ func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 	d.mu.Unlock()
 	go d.watch(session.Events(), rec.ID)
 	return rec, nil
+}
+
+// RemoveWhenDone arranges for cleanup to run when transfer id ends. A browser
+// upload exists to feed one share; keeping it after the share is done, revoked,
+// or expired leaves a sensitive copy behind with nothing that points at it.
+func (d *Daemon) RemoveWhenDone(id string, cleanup func()) {
+	if cleanup == nil {
+		return
+	}
+	d.mu.Lock()
+	rec, ok := d.records[id]
+	if !ok {
+		// Records are pruned only after a terminal state, so the share is over
+		// and the upload is no longer needed.
+		d.mu.Unlock()
+		cleanup()
+		return
+	}
+	rec.cleanup = cleanup
+	if rec.State == StateRunning {
+		d.mu.Unlock()
+		return
+	}
+	// The transfer finished between Share returning and this call, so the
+	// watch goroutine already passed its terminal branch. Take the cleanup
+	// back and run it here.
+	f := rec.takeCleanupLocked()
+	d.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// takeCleanupLocked returns the cleanup function and clears it. Callers hold
+// d.mu, so exactly one of the terminal paths can win the function.
+func (r *Record) takeCleanupLocked() func() {
+	f := r.cleanup
+	r.cleanup = nil
+	return f
 }
 
 // RememberPeer notes where a paired device is, so a later restart can reach
@@ -325,25 +389,41 @@ func (d *Daemon) Cancel(id string) bool {
 	if rec.ttlTimer != nil {
 		rec.ttlTimer.Stop()
 	}
+	cleanup := rec.takeCleanupLocked()
 	d.mu.Unlock()
 	if terminal {
+		if cleanup != nil {
+			cleanup()
+		}
 		return true
 	}
 	rec.session.Close()
 	rec.cancel()
+	changed := false
 	d.mu.Lock()
 	if rec.State == StateRunning {
 		rec.State = StateCanceled
 		rec.UpdatedAt = time.Now()
+		changed = true
 	}
 	d.mu.Unlock()
-	d.broadcast(EventDTO{Type: "cancelled", ID: id})
+	if cleanup != nil {
+		cleanup()
+	}
+	// Only announce a cancellation that actually happened. The transfer can
+	// finish between the check above and this point; broadcasting "cancelled"
+	// then would tell a client the opposite of the terminal event it already
+	// received.
+	if changed {
+		d.broadcast(EventDTO{Type: "cancelled", ID: id})
+	}
 	return true
 }
 
 // Subscribe returns a buffered event channel; call the returned func to
-// unsubscribe. Slow consumers drop progress but always see terminal events
-// for transfers they watch via Get/polling.
+// unsubscribe. A slow consumer loses progress, never a state it needs to
+// finish: if the buffer is full of terminal events, the channel is closed so
+// the client reconnects and reconciles through GET.
 func (d *Daemon) Subscribe(buffer int) (<-chan EventDTO, func()) {
 	if buffer < 1 {
 		buffer = 1
@@ -374,7 +454,7 @@ func (d *Daemon) broadcast(e EventDTO) {
 	// disconnect.
 	d.subsMu.Lock()
 	defer d.subsMu.Unlock()
-	for _, ch := range d.subs {
+	for id, ch := range d.subs {
 		select {
 		case ch <- e:
 			continue
@@ -383,23 +463,38 @@ func (d *Daemon) broadcast(e EventDTO) {
 		if !isTerminalEvent(e.Type) {
 			continue
 		}
-		// A terminal event must not be lost behind a full buffer. Drop the
-		// oldest queued event, which is at worst progress for a client that is
-		// already behind, and make room for the ending.
+		// A terminal event must not be lost behind a full buffer. Drop one
+		// queued event to make room, but only if it is progress: dropping
+		// another ending would trade one lost terminal event for another.
 		select {
-		case <-ch:
+		case old := <-ch:
+			if !isTerminalEvent(old.Type) {
+				select {
+				case ch <- e:
+					continue
+				default:
+				}
+			}
 		default:
+			// A concurrent consumer drained the buffer between the failed
+			// send and here, so try once more before giving up.
+			select {
+			case ch <- e:
+				continue
+			default:
+			}
 		}
-		select {
-		case ch <- e:
-		default:
-		}
+		// The buffer is full of endings, or making room failed. Close the
+		// stream instead of dropping an ending: the client sees the stream
+		// end and reconciles through GET, which delivers every terminal state.
+		delete(d.subs, id)
+		close(ch)
 	}
 }
 
-// isTerminalEvent reports whether an event ends its transfer. These events are
-// exempt from the drop-on-backpressure rule: a client that misses one waits on
-// a stream that is still open, so it never reaches the polling fallback.
+// isTerminalEvent reports whether an event ends its transfer. A terminal event
+// is never silently discarded: broadcast makes room for it by dropping
+// progress, and closes the stream rather than dropping another ending.
 func isTerminalEvent(t string) bool {
 	return t == "done" || t == "error" || t == "cancelled"
 }
@@ -431,15 +526,22 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 			if e.Total > 0 {
 				rec.Total = e.Total
 			}
+			if rec.Kind == KindFetch && rec.FileName != "" {
+				rec.OutPath = filepath.Join(rec.OutDir, filepath.Base(rec.FileName))
+			}
 			rec.State = StateDone
 			rec.UpdatedAt = time.Now()
 			if rec.ttlTimer != nil {
 				rec.ttlTimer.Stop()
 			}
 			done := rec.snapshot()
+			cleanup := rec.takeCleanupLocked()
 			d.pushHistoryLocked(done)
 			recorded = true
 			d.mu.Unlock()
+			if cleanup != nil {
+				cleanup()
+			}
 			d.broadcast(EventDTO{Type: "done", ID: id, FileName: done.FileName, Bytes: done.Bytes, Total: done.Total})
 			return
 		case lantern.EventError:
@@ -454,9 +556,13 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 				rec.ttlTimer.Stop()
 			}
 			failed := rec.snapshot()
+			cleanup := rec.takeCleanupLocked()
 			d.pushHistoryLocked(failed)
 			recorded = true
 			d.mu.Unlock()
+			if cleanup != nil {
+				cleanup()
+			}
 			d.broadcast(EventDTO{Type: "error", ID: id, Error: failed.Error})
 			return
 		default:
@@ -478,8 +584,12 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 		rec.UpdatedAt = time.Now()
 		ending = "cancelled"
 	}
+	cleanup := rec.takeCleanupLocked()
 	d.pushHistoryLocked(rec.snapshot())
 	d.mu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
 	// A session can close without ever sending a terminal event of its own.
 	// The record flipped to its terminal state above, but until this broadcast
 	// existed nothing told a subscriber: the SSE stream stayed open, so the
@@ -495,6 +605,28 @@ func (d *Daemon) pushHistoryLocked(rec Record) {
 	d.history = append(d.history, rec)
 	if len(d.history) > maxHistory {
 		d.history = d.history[len(d.history)-maxHistory:]
+	}
+	d.pruneTerminalLocked()
+}
+
+// pruneTerminalLocked drops the oldest finished records once the map holds
+// more than maxTerminalRecords of them. Running transfers are never dropped:
+// only a terminal record is safe to forget, and its snapshot is in history.
+func (d *Daemon) pruneTerminalLocked() {
+	var terminal []*Record
+	for _, rec := range d.records {
+		if rec.State != StateRunning {
+			terminal = append(terminal, rec)
+		}
+	}
+	if len(terminal) <= maxTerminalRecords {
+		return
+	}
+	sort.Slice(terminal, func(i, j int) bool {
+		return terminal[i].UpdatedAt.Before(terminal[j].UpdatedAt)
+	})
+	for _, rec := range terminal[:len(terminal)-maxTerminalRecords] {
+		delete(d.records, rec.ID)
 	}
 }
 

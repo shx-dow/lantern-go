@@ -12,7 +12,8 @@ h1 { font-size: 1.4em; margin: 0 0 4px; }
 h2 { font-size: 1.05em; margin: 20px 0 8px; border-bottom: 1px solid #ccc3; padding-bottom: 4px; }
 .muted { color: var(--muted); font-size: .85em; }
 .card { border: 1px solid #ccc5; border-radius: 8px; padding: 12px; margin: 8px 0; }
-#drop { border: 2px dashed var(--accent); border-radius: 8px; padding: 28px; text-align: center; cursor: pointer; }
+#drop { display: block; width: 100%; background: transparent; color: inherit; border: 2px dashed var(--accent); border-radius: 8px; padding: 28px; text-align: center; cursor: pointer; }
+#drop:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 #drop.over { background: #7b56db22; }
 code.big { display: block; font-size: 1.15em; font-weight: bold; word-break: break-all; background: #8882; padding: 8px; border-radius: 6px; margin: 8px 0; user-select: all; }
 button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-size: .95em; }
@@ -25,25 +26,32 @@ input[type=text] { width: 100%; padding: 8px; border-radius: 6px; border: 1px so
 .bar > div { height: 100%; background: var(--accent); width: 0%; transition: width .2s; }
 .done { color: var(--ok); } .err { color: var(--err); }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 8px; display: none; max-width: 90vw; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 </style>
 </head>
 <body>
 <h1>Lantern</h1>
-<div class="muted" id="status">connecting…</div>
+<p class="muted">Share-code utility. Paired devices are managed from the CLI or an agent.</p>
+<div class="muted" id="status" role="status" aria-live="polite">connecting…</div>
 <div class="card" id="tokenCard">
   <label class="muted" for="token">Daemon token (stored only in this browser)</label>
   <div class="row"><input type="text" id="token" placeholder="from <data-dir>/.lanternd-token" autocomplete="off"><button class="ghost" id="saveToken">Save</button></div>
 </div>
 
 <h2>Send</h2>
-<div id="drop">Drop a file here or click to choose<input type="file" id="file" hidden></div>
-<div id="shareOut"></div>
+<button type="button" id="drop">Drop a file here or choose a file</button>
+<input type="file" id="file" hidden>
+<p class="muted">The uploaded copy is removed when the share ends, or within about a day if it never becomes one.</p>
+<div id="shareOut" role="status" aria-live="polite"></div>
 
 <h2>Receive</h2>
 <div class="card">
+  <label class="muted" for="code">Share code</label>
   <input type="text" id="code" placeholder="share code" autocomplete="off" spellcheck="false">
+  <label class="muted" for="outDir">Save to</label>
+  <input type="text" id="outDir" placeholder="default: ~/Downloads" autocomplete="off" spellcheck="false">
   <div class="row"><button id="recvBtn">Fetch</button></div>
-  <div id="recvOut"></div>
+  <div id="recvStatus" class="muted" role="status" aria-live="polite"></div>
 </div>
 
 <h2>Live</h2>
@@ -55,7 +63,8 @@ input[type=text] { width: 100%; padding: 8px; border-radius: 6px; border: 1px so
 <h2>Peers</h2>
 <div id="peers" class="muted">—</div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="announce" class="sr-only" role="status" aria-live="polite"></div>
 <script type="module">
 "use strict";
 const $ = id => document.getElementById(id);
@@ -63,9 +72,9 @@ const $ = id => document.getElementById(id);
 // same-origin HTTP. The token comes from this browser's storage.
 const token = () => localStorage.getItem("lantern.token") || "";
 function toast(msg, isErr) {
-  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  const t = $("toast"); t.textContent = msg;
   t.style.background = isErr ? "var(--err)" : "#222";
-  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 4000);
+  clearTimeout(t._h); t._h = setTimeout(() => t.textContent = "", 4000);
 }
 async function api(path, opts) {
   opts = opts || {};
@@ -80,12 +89,11 @@ async function api(path, opts) {
 // Backend ops.
 const getStatus = () => api("/v1/status");
 const getTransfers = () => api("/v1/transfers");
-const getTransfer = id => api("/v1/transfers/" + id);
 const cancelTransfer = id => api("/v1/transfers/" + id, { method: "DELETE" });
 const getHistory = () => api("/v1/history");
 const getPeers = () => api("/v1/peers");
 const sharePath = path => api("/v1/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: path }) });
-const fetchCode = code => api("/v1/fetches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code, out_dir: "." }) });
+const fetchCode = (code, outDir) => api("/v1/fetches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code, out_dir: outDir }) });
 function fmtBytes(n) {
   if (n < 1024) return n + " B";
   const u = ["KB", "MB", "GB", "TB"]; let i = -1, v = n;
@@ -97,7 +105,9 @@ function barHTML(r) {
   const state = r.state === "done" ? '<span class="done">done</span>'
     : r.state === "failed" ? '<span class="err">failed: ' + esc(r.error) + "</span>"
     : r.state;
-  return `<div><b>${esc(r.file_name || r.id.slice(0, 8))}</b> <span class="muted">${r.kind} · ${fmtBytes(r.bytes)} / ${fmtBytes(r.total)} · ${state}</span>` +
+  const location = r.out_path || r.out_dir;
+  const destination = location ? `<div class="muted">${esc(location)}</div>` : "";
+  return `<div><b>${esc(r.file_name || r.id.slice(0, 8))}</b> <span class="muted">${r.kind} · ${fmtBytes(r.bytes)} / ${fmtBytes(r.total)} · ${state}</span>` + destination +
     `<div class="bar"><div style="width:${pct}%"></div></div></div>`;
 }
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
@@ -111,13 +121,59 @@ async function refreshLists() {
   try {
     const t = await getTransfers();
     $("live").innerHTML = t.transfers.length ? t.transfers.map(barHTML).join("") : "nothing running";
+    announceTerminal(t.transfers);
     const h = await getHistory();
     const items = h.history.slice(-10).reverse();
     $("history").innerHTML = items.length ? items.map(r =>
-      `<div>${esc(r.file_name)} <span class="muted">${r.kind} · ${r.state}</span></div>`).join("") : "—";
+      `<div>${esc(r.file_name)} <span class="muted">${r.kind} · ${r.state}</span>${r.out_path ? `<div class="muted">${esc(r.out_path)}</div>` : ""}</div>`).join("") : "—";
     const p = await getPeers();
     $("peers").innerHTML = p.peers.length ? p.peers.map(x => `<div>${esc(x.id.slice(0, 20))}…</div>`).join("") : "alone";
   } catch (e) { /* status line already shows it */ }
+}
+// The live list changes every progress tick, so it is not itself a live region:
+// announcing it would read a new percentage every second. Terminal changes are
+// the part worth speaking. A record that was already terminal before this page
+// loaded is not announced, so opening the page does not read out history.
+const loadedAt = Date.now();
+const announced = new Map();
+const maxAnnounced = 500;
+let announceSeq = 0;
+// The daemon sends RFC3339 with nanoseconds. Some browsers accept only three
+// fractional digits, and a rejected timestamp would make every historical
+// ending look new, so trim the fraction before parsing.
+function parsedTime(s) {
+  return Date.parse((s || "").replace(/(\.\d{3})\d+/, "$1"));
+}
+function announceTerminal(transfers) {
+  const fresh = [];
+  for (const r of transfers) {
+    if (r.state !== "done" && r.state !== "failed" && r.state !== "canceled") continue;
+    const key = r.id + ":" + r.state;
+    if (announced.has(key)) continue;
+    const at = parsedTime(r.updated_at);
+    if (isNaN(at) || at >= loadedAt) fresh.push(r);
+    announced.set(key, true);
+  }
+  if (announced.size > maxAnnounced) {
+    // Map preserves insertion order, so the first key is the oldest.
+    for (const k of announced.keys()) {
+      if (announced.size <= maxAnnounced) break;
+      announced.delete(k);
+    }
+  }
+  if (!fresh.length) return;
+  // One live-region update carries every ending that arrived in this refresh;
+  // setting it once per record would leave only the last one spoken.
+  const msg = fresh.map(r => {
+    let s = `${r.file_name || r.id.slice(0, 8)} ${r.state}`;
+    if (r.state === "done" && r.kind === "fetch" && (r.out_path || r.out_dir)) s += ` at ${r.out_path || r.out_dir}`;
+    return s;
+  }).join("; ");
+  // Two transfers with the same name and state produce the same text. A live
+  // region only speaks when its content changes, so alternate an invisible
+  // zero-width space; the second ending is then announced too.
+  announceSeq++;
+  $("announce").textContent = msg + (announceSeq % 2 ? "\u200B" : "");
 }
 // Live progress via streaming fetch (EventSource can't send headers).
 async function streamEvents() {
@@ -159,6 +215,16 @@ async function refreshLiveBar(e) {
 }
 $("saveToken").onclick = () => { localStorage.setItem("lantern.token", $("token").value.trim()); toast("token saved"); refreshAll(); };
 $("token").value = token();
+// Keep the chosen destination across reloads; an empty value means the
+// daemon's per-user download directory.
+$("outDir").value = localStorage.getItem("lantern.outDir") || "";
+// Persist as soon as the field is edited, not only when Fetch is pressed, so a
+// reload does not lose a destination the person just typed.
+$("outDir").addEventListener("change", () => {
+  const v = $("outDir").value.trim();
+  if (v) localStorage.setItem("lantern.outDir", v);
+  else localStorage.removeItem("lantern.outDir");
+});
 const drop = $("drop"), fileInput = $("file");
 drop.onclick = () => fileInput.click();
 ["dragover", "dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
@@ -183,22 +249,18 @@ async function uploadAndShare(file) {
 }
 $("recvBtn").onclick = async () => {
   const code = $("code").value.trim();
+  const outDir = $("outDir").value.trim();
   if (!code) { toast("enter a share code first", true); return; }
-  const out = $("recvOut"); out.innerHTML = '<div class="muted">fetching…</div>';
+  const status = $("recvStatus");
+  status.textContent = "fetching…";
   $("recvBtn").disabled = true;
+  if (outDir) localStorage.setItem("lantern.outDir", outDir);
+  else localStorage.removeItem("lantern.outDir");
   try {
-    const rec = await fetchCode(code);
-    out.innerHTML = `<div id="recvBar"></div>`;
-    const id = rec.id;
-    const poll = setInterval(async () => {
-      try {
-        const cur = await getTransfer(id);
-        $("recvBar").innerHTML = barHTML(cur);
-        if (cur.state !== "running") { clearInterval(poll); refreshLists(); }
-      } catch (e) { clearInterval(poll); toast(e.message, true); }
-    }, 500);
+    const rec = await fetchCode(code, outDir);
+    status.textContent = "Receive started. Saving to " + (rec.out_dir || "the daemon's download folder");
     refreshLists();
-  } catch (e) { out.innerHTML = ""; toast(e.message, true); }
+  } catch (e) { status.textContent = e.message; }
   finally { $("recvBtn").disabled = false; }
 };
 async function refreshAll() { await refreshStatus(); await refreshLists(); }

@@ -369,6 +369,25 @@ func TestWithinRejectsSharedPrefix(t *testing.T) {
 	}
 }
 
+// Case follows the destination filesystem, not the operating system's usual
+// default. A case-sensitive macOS volume must not accept /dest/inbox as inside
+// /dest/Inbox.
+func TestWithinUsesFilesystemCaseRules(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Inbox")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(filepath.Dir(root), "inbox")
+	got := within(filepath.Join(sibling, "file"), root)
+	if _, err := os.Stat(sibling); err == nil {
+		if !got {
+			t.Error("a case-insensitive filesystem should accept the differently-cased path")
+		}
+	} else if got {
+		t.Error("a case-sensitive filesystem accepted a differently-cased sibling")
+	}
+}
+
 // An archive entry named after a Windows device, or carrying a stream
 // separator, must be refused on Windows. On Unix those names are ordinary, so
 // the refusal is scoped there and this test only runs there.

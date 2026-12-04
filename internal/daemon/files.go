@@ -47,7 +47,7 @@ func ListSharedFiles(roots []string, dir string) ([]FileEntry, error) {
 			// Unresolvable root (missing dir): compare against abs path.
 			rres = rabs
 		}
-		if resolved == rres || strings.HasPrefix(resolved, rres+string(os.PathSeparator)) {
+		if pathInside(resolved, rres) {
 			allowed = true
 			break
 		}
