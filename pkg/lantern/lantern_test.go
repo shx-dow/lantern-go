@@ -10,8 +10,11 @@ import (
 	"time"
 
 	libpcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	mocknet "github.com/libp2p/go-libp2p/p2p/net/mock"
 	"github.com/multiformats/go-multiaddr"
+	"github.com/shx-dow/lantern-go/internal/p2p"
 )
 
 var errTest = errors.New("test error")
@@ -286,32 +289,36 @@ func checkPairedLookup(t *testing.T, stale bool) {
 	}
 }
 
-// The fallback is last: a fresher address from the peerstore must win, and the
-// lookup must not run at all.
+// A successful dial through a known address avoids a discovery lookup.
 func TestResolvePeerPrefersAKnownAddressOverThePairedLookup(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
+	net := mocknet.New()
+	t.Cleanup(func() { _ = net.Close() })
+
+	caller, err := net.GenPeer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
-
-	other, err := New(Config{DataDir: t.TempDir()})
+	other, err := net.GenPeer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { other.Close() })
+	if err := net.LinkAll(); err != nil {
+		t.Fatal(err)
+	}
 
-	ln.Node().Host.Peerstore().AddAddrs(other.Node().Host.ID(), other.Node().Host.Addrs(), time.Minute)
+	target := other.ID()
+	caller.Peerstore().AddAddrs(target, other.Addrs(), time.Minute)
+	ln := &Lantern{node: &p2p.Node{Host: caller}}
 	ln.WithPairedLookup(func(context.Context, peer.ID) (peer.AddrInfo, error) {
-		t.Error("the paired lookup ran even though a peerstore address was known")
+		t.Fatal("the paired lookup ran before the known address connected")
 		return peer.AddrInfo{}, nil
 	})
 
-	info, err := ln.resolvePeer(context.Background(), other.Node().Host.ID().String())
+	info, err := ln.resolvePeer(context.Background(), target.String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(info.Addrs) == 0 {
-		t.Fatal("resolved the peer with no address")
+	if info.ID != target || caller.Network().Connectedness(target) != network.Connected {
+		t.Fatalf("did not connect to %s through a known address: %+v", target, info)
 	}
 }
