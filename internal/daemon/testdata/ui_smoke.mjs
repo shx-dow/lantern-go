@@ -143,6 +143,41 @@ try {
       throw new Error(`the page reached a removed desktop binding: ${req.path}`);
     }
   }
+  // Terminal announcements: one update may carry several endings, a record
+  // that ended before the page loaded is silent, and two endings with the same
+  // text must still change the live region so the second is spoken.
+  if (typeof context.announceTerminal !== "function") {
+    throw new Error("the page did not expose announceTerminal");
+  }
+  const now = new Date(Date.now() + 1000).toISOString();
+  context.announceTerminal([
+    { id: "a1", state: "done", kind: "fetch", file_name: "same.txt", out_path: "/tmp/one/same.txt", updated_at: now },
+    { id: "a2", state: "failed", kind: "send", file_name: "two.txt", updated_at: now },
+  ]);
+  const first = elements.get("announce").textContent;
+  if (!first.includes("same.txt done at /tmp/one/same.txt") || !first.includes("two.txt failed")) {
+    throw new Error(`batched announcement = ${JSON.stringify(first)}`);
+  }
+  context.announceTerminal([
+    { id: "c1", state: "done", kind: "send", file_name: "dup.txt", updated_at: now },
+  ]);
+  const dup1 = elements.get("announce").textContent;
+  context.announceTerminal([
+    { id: "c2", state: "done", kind: "send", file_name: "dup.txt", updated_at: now },
+  ]);
+  const dup2 = elements.get("announce").textContent;
+  if (dup1 === dup2) {
+    throw new Error("a repeated ending did not change the live region");
+  }
+  if (dup1.replace(/\u200B/g, "") !== dup2.replace(/\u200B/g, "")) {
+    throw new Error("the two endings should read the same apart from the invisible marker");
+  }
+  context.announceTerminal([
+    { id: "old", state: "done", kind: "send", file_name: "history.txt", updated_at: "2000-01-01T00:00:00Z" },
+  ]);
+  if (elements.get("announce").textContent !== dup2) {
+    throw new Error("an ending from before the page loaded was announced");
+  }
   console.log("ui smoke: the page loaded and used the HTTP API");
   process.exitCode = 0;
 } catch (err) {

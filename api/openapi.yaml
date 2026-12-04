@@ -57,6 +57,11 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |-
+            The path is a browser upload the daemon no longer owns (it was
+            swept, or the daemon restarted before recovering it). Upload the
+            file again instead of sharing a copy that may be deleted.
     get:
       summary: List live shares
       responses:
@@ -257,6 +262,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/PersistenceFailed'
         '503':
           description: Pairing is not configured on this daemon.
   /v1/trust/{id}:
@@ -279,7 +286,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TrustRequest'
+              $ref: '#/components/schemas/TrustPatch'
       responses:
         '200':
           description: The updated pairing.
@@ -293,6 +300,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: Not paired.
+        '500':
+          $ref: '#/components/responses/PersistenceFailed'
         '503':
           description: Pairing is not configured on this daemon.
     delete:
@@ -778,6 +787,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    PersistenceFailed:
+      description: The change could not be saved, so the pairing was left as it was.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   schemas:
     Record:
       type: object
@@ -814,6 +829,12 @@ components:
         peer_id:
           type: string
           description: Counterparty peer ID once known.
+        out_dir:
+          type: string
+          description: Resolved directory a fetch writes into; set on fetches.
+        out_path:
+          type: string
+          description: Resolved path of the received file, set after a successful fetch.
         started_at:
           type: string
           format: date-time
@@ -845,7 +866,7 @@ components:
           description: Share code (case/dash/space tolerant).
         out_dir:
           type: string
-          description: Destination directory; defaults to ".".
+          description: Destination directory. Omitted or empty means the daemon's per-user download directory (`~/Downloads`); a relative path is resolved against the daemon's working directory.
     Upload:
       type: object
       required: [path, file_name, size]
@@ -969,6 +990,26 @@ components:
             Restricts this device to a subset of the daemon's writable dirs.
             Only meaningful with tier `read-write`. Each root must sit inside
             the daemon's own writable dirs; anything else is a 400.
+    TrustPatch:
+      type: object
+      description: |-
+        Fields to change on an existing pairing. Omit a field to leave it
+        alone. `alias: ""` clears the alias and `writable_roots: []` clears the
+        per-peer restriction; an explicitly empty `tier` is refused because it
+        is not a revocation. Use `none` for that.
+      properties:
+        alias:
+          type: string
+        tier:
+          type: string
+          enum: [none, read, read-write]
+        writable_roots:
+          type: array
+          items:
+            type: string
+          description: |-
+            Restricts this device to a subset of the daemon's writable dirs.
+            Each root must sit inside the daemon's own writable dirs.
     PairInvitation:
       type: object
       required: [invitation, expires_at]

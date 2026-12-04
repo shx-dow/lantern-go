@@ -29,6 +29,16 @@ type eventDaemon struct {
 	records  []daemonRecord
 	polls    int
 	streamed int
+	// missing makes every record read a 404. missingAfter, when positive,
+	// makes reads from that zero-based poll index on a 404. recordStatus, when
+	// non-zero, is returned instead of a record. dropAt, when positive, closes
+	// the connection for that zero-based poll index without a response.
+	// hold keeps the event stream open until the client goes away.
+	missing      bool
+	missingAfter int
+	recordStatus int
+	dropAt       int
+	hold         bool
 }
 
 // dial builds a client pointed at this daemon.
@@ -49,18 +59,45 @@ func (e *eventDaemon) start(t *testing.T) {
 		if flusher != nil {
 			flusher.Flush()
 		}
+		if e.hold {
+			<-r.Context().Done()
+		}
 	})
 	mux.HandleFunc("/v1/transfers/", func(w http.ResponseWriter, r *http.Request) {
 		idx := e.polls
 		e.polls++
-		if idx >= len(e.records) {
-			idx = len(e.records) - 1
+		if e.dropAt > 0 && idx == e.dropAt {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			http.Error(w, "dropped", http.StatusBadGateway)
+			return
 		}
-		if idx < 0 {
+		if e.recordStatus != 0 {
+			http.Error(w, `{"error":"unauthorized"}`, e.recordStatus)
+			return
+		}
+		if e.missing || (e.missingAfter > 0 && idx >= e.missingAfter) {
 			http.Error(w, `{"error":"no record"}`, http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if len(e.records) == 0 {
+			// The CLI only calls this after starting a transfer, so a record
+			// exists unless a test says otherwise. A running record keeps the
+			// stream tests focused on the stream.
+			_ = json.NewEncoder(w).Encode(daemonRecord{
+				ID:    strings.TrimPrefix(r.URL.Path, "/v1/transfers/"),
+				State: "running",
+			})
+			return
+		}
+		if idx >= len(e.records) {
+			idx = len(e.records) - 1
+		}
 		_ = json.NewEncoder(w).Encode(e.records[idx])
 	})
 	e.Server = httptest.NewServer(mux)
@@ -150,12 +187,12 @@ func TestStreamReportsDoneAndReportsItOnce(t *testing.T) {
 	if events[1]["type"] != "done" || events[1]["bytes"].(float64) != 10 {
 		t.Errorf("last event is not the completion: %v", events[1])
 	}
-	// One read of the record, and it is the up-front check for a transfer that
-	// is already terminal. The stream then reached a terminal frame, so there
-	// was nothing to fall back to: a second read would mean the stream was
-	// ignored and the answer came from the slower path instead.
-	if d.polls != 1 {
-		t.Errorf("the command read the transfer %d times; expected only the up-front check", d.polls)
+	// Two reads: the up-front check for a transfer that is already terminal,
+	// then the reconcile read after subscribing, which catches a transfer that
+	// ended in between. The stream then reached a terminal frame, so there was
+	// nothing to fall back to.
+	if d.polls != 2 {
+		t.Errorf("the command read the transfer %d times; expected the up-front check and the reconcile", d.polls)
 	}
 }
 
@@ -256,6 +293,7 @@ func TestStreamFallsBackToPollingWhenItDropsEarly(t *testing.T) {
 	d := &eventDaemon{
 		events: sse(frame("progress", map[string]any{"id": "t1", "bytes": 2, "total": 4})),
 		records: []daemonRecord{
+			{ID: "t1", State: "running", Bytes: 2, Total: 4},
 			{ID: "t1", State: "running", Bytes: 2, Total: 4},
 			{ID: "t1", State: "done", FileName: "a.txt", Bytes: 4, Total: 4},
 		},
@@ -499,7 +537,7 @@ func TestAFailedTransferIsNotPolledForAfterTheStreamSaysSo(t *testing.T) {
 	if !failed {
 		t.Error("a failed transfer was reported as successful")
 	}
-	if d.polls > 1 {
+	if d.polls > 2 {
 		t.Errorf("the stream reported a terminal failure, yet the command read the transfer %d times", d.polls)
 	}
 
@@ -529,7 +567,7 @@ func TestACancelledTransferIsNotPolledForAfterTheStreamSaysSo(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatalf("the command kept polling after the stream reported a cancellation:\n%s", out.String())
 	}
-	if d.polls > 1 {
+	if d.polls > 2 {
 		t.Errorf("the stream reported a terminal cancellation, yet the record was read %d times", d.polls)
 	}
 	events := recordsOf(t, out.String())
@@ -537,6 +575,122 @@ func TestACancelledTransferIsNotPolledForAfterTheStreamSaysSo(t *testing.T) {
 		t.Errorf("the last event is %v, want a cancellation", last)
 	}
 }
+
+// A record the daemon no longer has cannot become terminal by waiting. The
+// command used to open an event stream that never ends and wait forever.
+func TestAMissingRecordIsReportedInsteadOfWaiting(t *testing.T) {
+	d := &eventDaemon{
+		events:  sse(frame("progress", map[string]any{"id": "t1"})),
+		missing: true,
+	}
+	d.start(t)
+
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	failed := runDaemonTransfer(bounded(t), d.dial(t), enc, true, "t1", "sent", "")
+
+	if !failed {
+		t.Error("a missing record was reported as success")
+	}
+	events := recordsOf(t, out.String())
+	last := events[len(events)-1]
+	if last["type"] != "error" {
+		t.Fatalf("a missing record was reported as %v", last)
+	}
+	if msg, _ := last["error"].(string); !strings.Contains(msg, "no longer has") {
+		t.Errorf("the missing-record message is not actionable: %q", msg)
+	}
+	if d.streamed != 0 {
+		t.Errorf("opened the event stream for a record the daemon does not have (%d times)", d.streamed)
+	}
+}
+
+// A transfer can end between the up-front read and the subscription. The
+// reconcile read after subscribing is what catches that ending; without it the
+// command waits on a stream that will never replay it.
+func TestATransferThatEndsBeforeSubscriptionIsReconciled(t *testing.T) {
+	d := &eventDaemon{
+		events:       sse(frame("progress", map[string]any{"id": "t1"})),
+		missingAfter: 1,
+	}
+	d.start(t)
+
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	failed := runDaemonTransfer(bounded(t), d.dial(t), enc, true, "t1", "sent", "")
+
+	if !failed {
+		t.Error("a transfer that aged out before subscription was reported as success")
+	}
+	if d.polls != 2 {
+		t.Errorf("the command read the transfer %d times, want the up-front read and the reconcile", d.polls)
+	}
+	events := recordsOf(t, out.String())
+	if last := events[len(events)-1]; last["type"] != "error" {
+		t.Errorf("the reconciled ending was reported as %v", last)
+	}
+}
+
+// A reconcile read that fails is not a reason to wait on a stream that may
+// already have missed the ending. The command closes the stream and falls back
+// to polling, which is bounded and can observe the record directly.
+func TestReconcileFailureFallsBackToPolling(t *testing.T) {
+	d := &eventDaemon{
+		events: sse(frame("progress", map[string]any{"id": "t1"})),
+		hold:   true,
+		dropAt: 1,
+		records: []daemonRecord{
+			{ID: "t1", State: "running"},
+			{ID: "t1", State: "running"},
+			{ID: "t1", State: "done", FileName: "a.txt", Bytes: 1, Total: 1},
+		},
+	}
+	d.start(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	failed := runDaemonTransfer(ctx, d.dial(t), enc, true, "t1", "sent", "")
+
+	if failed {
+		t.Error("a transfer that completed was reported as failure")
+	}
+	events := recordsOf(t, out.String())
+	if last := events[len(events)-1]; last["type"] != "done" {
+		t.Errorf("the polled ending was reported as %v", last)
+	}
+	if d.polls < 3 {
+		t.Errorf("the command read the transfer %d times; expected the up-front read, the failed reconcile, and a poll", d.polls)
+	}
+}
+
+// An error the daemon returns is an answer, not a dropped stream. Polling on a
+// 401 forever is the hang an unattended caller hits with a stale token.
+func TestPollingStopsOnAnErrorTheDaemonReports(t *testing.T) {
+	d := &eventDaemon{
+		events:       sse(frame("progress", map[string]any{"id": "t1"})),
+		recordStatus: http.StatusUnauthorized,
+	}
+	d.start(t)
+
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	failed := runDaemonTransfer(bounded(t), d.dial(t), enc, true, "t1", "sent", "")
+
+	if !failed {
+		t.Error("an authentication failure was reported as success")
+	}
+	events := recordsOf(t, out.String())
+	last := events[len(events)-1]
+	if last["type"] != "error" {
+		t.Fatalf("the daemon's error was reported as %v", last)
+	}
+	if msg, _ := last["error"].(string); !strings.Contains(msg, "401") {
+		t.Errorf("the error does not name the daemon's status: %q", msg)
+	}
+}
+
 func TestProgressPercentHandlesAnUnknownTotal(t *testing.T) {
 	for _, tc := range []struct {
 		bytes, total int64

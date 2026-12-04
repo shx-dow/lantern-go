@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/shx-dow/lantern-go/internal/p2p"
@@ -35,8 +36,9 @@ func (d *Daemon) WriteScopeFor(peerID string) []string {
 //     words agents already match on
 //   - a paired device below TierReadWrite is refused, and the message names the
 //     tier and the command that would change it
-//   - the returned roots are the peer's own, already confined to this device's
-//     writable dirs when they were stored
+//   - the returned roots are the peer's own, re-confined to this device's
+//     writable dirs on every call, so a path that has since become a symlink
+//     out of them cannot widen access
 //
 // Returning an error refuses. Returning nil refuses too, so a caller cannot
 // accidentally treat "no opinion" as permission.
@@ -59,7 +61,7 @@ func (d *Daemon) WritePolicyFor(peerID string) (*p2p.WritePolicy, error) {
 	if !tier.CanWrite() {
 		return nil, fmt.Errorf("this device is paired at tier %q, which does not allow writes (it must be %q)", tier, TierReadWrite)
 	}
-	roots := entry.WriteScope(d.WritableRoots)
+	roots := confineToDeviceRoots(entry.WriteScope(d.WritableRoots), d.WritableRoots)
 	if len(roots) == 0 {
 		return nil, fmt.Errorf("no writable roots are configured on this device")
 	}
@@ -68,6 +70,34 @@ func (d *Daemon) WritePolicyFor(peerID string) (*p2p.WritePolicy, error) {
 		max = p2p.DefaultMaxWriteBytes
 	}
 	return &p2p.WritePolicy{Mode: p2p.WriteSharedRoots, Roots: roots, MaxBytes: max}, nil
+}
+
+// confineToDeviceRoots keeps only roots that still resolve inside one of the
+// device's writable roots. Confinement is re-checked on every policy decision
+// because a path that was lexically inside when it was stored can later become
+// a symlink to somewhere else.
+func confineToDeviceRoots(roots, deviceRoots []string) []string {
+	allowed := make([]string, 0, len(deviceRoots))
+	for _, r := range deviceRoots {
+		if abs, err := filepath.Abs(r); err == nil {
+			allowed = append(allowed, canonicalPath(abs))
+		}
+	}
+	var kept []string
+	for _, r := range roots {
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			continue
+		}
+		canonical := canonicalPath(abs)
+		for _, a := range allowed {
+			if pathInside(canonical, a) {
+				kept = append(kept, abs)
+				break
+			}
+		}
+	}
+	return kept
 }
 
 // ReadableRootsFor reports the shared roots one peer may read, or nil if it may

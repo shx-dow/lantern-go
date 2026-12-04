@@ -241,6 +241,44 @@ func TestPerPeerRootsRejectSharedPrefix(t *testing.T) {
 	}
 }
 
+// A root that is a symlink out of the device's writable dirs must be refused.
+// A lexical check accepts the link's name and hands the peer its target.
+func TestPerPeerRootsRejectSymlinkEscape(t *testing.T) {
+	deviceRoot := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(deviceRoot, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	s, _ := NewTrustStore(t.TempDir())
+	if _, err := s.Add(TrustSpec{
+		PeerID: "peer-1", WritableRoots: []string{link}, DeviceRoots: []string{deviceRoot},
+	}); err == nil {
+		t.Fatal("a symlink out of the writable dirs must be refused")
+	}
+}
+
+// Confinement is re-checked when a policy is built, not only when it is
+// stored: a root can be replaced by a symlink after the pairing was accepted.
+func TestConfineToDeviceRootsDropsASymlinkEscape(t *testing.T) {
+	deviceRoot := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(deviceRoot, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got := confineToDeviceRoots([]string{link}, []string{deviceRoot}); len(got) != 0 {
+		t.Fatalf("a root that resolves outside the device dirs was kept: %v", got)
+	}
+	inside := filepath.Join(deviceRoot, "inbox")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := confineToDeviceRoots([]string{inside}, []string{deviceRoot}); len(got) != 1 {
+		t.Fatalf("a root inside the device dirs was dropped: %v", got)
+	}
+}
+
 func TestPerPeerRootsRefusedWhenDeviceHasNone(t *testing.T) {
 	s, _ := NewTrustStore(t.TempDir())
 	_, err := s.Add(TrustSpec{

@@ -78,7 +78,7 @@ func tools() []toolDef {
 	}
 	return []toolDef{
 		{"share", "Advertise a local file and return its share code", obj(map[string]any{"path": str("Local file path to share"), "ttl_seconds": num("Auto-cancel after N seconds (0 = daemon default)")}, "path")},
-		{"fetch", "Fetch a share code into out_dir", obj(map[string]any{"code": str("Share code"), "out_dir": str("Destination directory (default .)")}, "code")},
+		{"fetch", "Fetch a share code into out_dir", obj(map[string]any{"code": str("Share code"), "out_dir": str("Destination directory (default: the daemon's ~/Downloads)")}, "code")},
 		{"status", "Daemon and device status (peer ID, device name, LAN mode)", obj(map[string]any{})},
 		{"discover", "Self status, paired devices (listed even when not connected), and connected peers", obj(map[string]any{})},
 		{"transfers", "List live transfers", obj(map[string]any{"kind": str("Filter: share|fetch (omit for all)")})},
@@ -156,11 +156,13 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		if str("code") == "" {
 			return nil, fmt.Errorf("code is required")
 		}
-		out := str("out_dir")
-		if out == "" {
-			out = "."
+		body := map[string]any{"code": str("code")}
+		// Omit the field when the caller did not name a directory, so the
+		// daemon's per-user default applies instead of an empty path.
+		if out := str("out_dir"); out != "" {
+			body["out_dir"] = out
 		}
-		return c.Do(http.MethodPost, "/v1/fetches", map[string]any{"code": str("code"), "out_dir": out})
+		return c.Do(http.MethodPost, "/v1/fetches", body)
 	case "status":
 		return c.Do(http.MethodGet, "/v1/status", nil)
 	case "discover":

@@ -135,7 +135,8 @@ lantern service install  # register the service and start it now
 `lantern setup` writes the per-user `lanternd.json` and creates the shared
 directory if it is missing; the service runs `lantern daemon`, which reads that
 file on every start. To change the name or the directories later, edit the file
-or re-run `lantern setup --force`, then restart the service with your platform's
+or re-run `lantern setup --force`, which keeps every other setting (such as a
+fixed p2p port or static peers), then restart the service with your platform's
 service manager (for example `systemctl --user restart lanternd` on Linux).
 
 `lantern service install` writes a systemd user unit on Linux, a launchd user
@@ -321,6 +322,41 @@ normal.
 
 See [the daemon API](docs/daemon-api.md) for reading a file by path and for
 pushing.
+
+## Use it from an agent
+
+The MCP server is a stdio shim over the daemon API. It holds no transfer logic,
+so it needs the daemon running and the devices already paired. Print a client
+entry:
+
+```sh
+lantern mcp --print-config
+```
+
+Paste the JSON into your MCP client's server configuration (the file and key
+differ per client) and restart the client. The entry names this executable and
+the daemon URL; the bearer token stays in the daemon's data directory and is not
+copied into the config.
+
+Then ask the agent for a file by device and name:
+
+> Read notes.md from laptop.
+
+The agent calls `devices` to resolve the alias, then `read`. The same path from
+a terminal, for checking without an agent:
+
+```sh
+lantern trust list          # paired devices and their tiers
+lantern get laptop:notes.md # writes ./notes.md
+```
+
+If the agent says no device matches, run `lantern discover` and `lantern doctor`
+on both devices. The pairing or the daemon is usually what needs attention, not
+the MCP client.
+
+The browser page (`lantern ui`) is a share-code utility: it sends and receives
+codes, and has no pairing or named-device controls. Use the CLI or an agent for
+paired reads.
 
 Unpaired peers and whole directories use the share code:
 

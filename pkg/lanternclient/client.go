@@ -38,6 +38,11 @@ type Record struct {
 	State    string `json:"state"`
 	Error    string `json:"error"`
 	PeerID   string `json:"peer_id"`
+	// OutDir is the resolved destination of a fetch. Empty for shares and for
+	// daemons that predate the field.
+	OutDir string `json:"out_dir,omitempty"`
+	// OutPath is the path of the file written by a successful fetch.
+	OutPath string `json:"out_path,omitempty"`
 }
 
 // Status mirrors GET /v1/status. P2PPort is 0 when the daemon was started
