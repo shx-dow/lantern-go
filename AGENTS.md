@@ -28,13 +28,14 @@ root, Access tier). Use those words in code, docs, and commit messages.
 
 Run `lantern help <command>` for the full text. The main paths:
 
-- **First run.** `lantern setup` writes the per-user `lanternd.json` with a
-  device name and shared roots; `lantern service install` registers and starts
-  the daemon as a per-user service; `lantern daemon` still runs it in the
-  foreground; `lantern ui` opens the daemon's page at `<daemon-url>/ui`.
+- **First run.** `lantern setup` configures and starts the per-user daemon.
+  Fresh devices share only explicitly selected directories. Use `setup --json`
+  for automation or `setup --config-only` for interactive configuration.
+  `lantern daemon` runs in the foreground. `lantern ui` opens `<daemon-url>/ui`.
 - **Pairing.** `lantern pair` mints a one-use invitation; `lantern pair
   <invitation>` redeems it and pairs both directions at `read`. `lantern trust
-  add` is the manual fallback when discovery cannot reach the other device.
+  add` records trust manually when invitation discovery fails. Paired file
+  operations still need a reachable route.
 - **Paired reads.** `lantern get <device>:<path>` copies a file and verifies
   the digest the serving device reports. `lantern files` lists this device's
   shared roots; `lantern remote-files <device> [dir]` lists a peer's.
@@ -109,7 +110,8 @@ that is not obvious needs agreement before implementation.
   carries a secret and an expiry, is found through the DHT, and is burned by
   the first redemption that reaches the inviter. `trust add` remains the
   fallback when the two devices cannot discover each other.
-- `lantern setup` writes `lanternd.json` and keeps the daemon read-only.
+- `lantern setup` preserves existing daemon and service settings. Fresh setups
+  are read-only.
   `--allow-writes` and `--writable-dirs` are start-time flags and are
   deliberately not stored in that file. A service carries them instead:
   `lantern service install --allow-writes --writable-dirs DIR` writes them into

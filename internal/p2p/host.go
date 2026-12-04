@@ -22,6 +22,7 @@ import (
 	"github.com/multiformats/go-multiaddr"
 	"github.com/shx-dow/lantern-go/internal/paths"
 	"github.com/shx-dow/lantern-go/internal/storage"
+	"golang.org/x/sync/singleflight"
 )
 
 // ProtocolID is the libp2p stream protocol for transfers; bump it for
@@ -66,6 +67,8 @@ type Node struct {
 	// pair holds this node's outstanding invitations and its pairing decision.
 	// See pairing.go.
 	pair pairState
+
+	pairedLookups singleflight.Group
 }
 
 // NodeOption configures a Node at construction.

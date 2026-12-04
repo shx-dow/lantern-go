@@ -39,6 +39,9 @@ device flips to `true`.
 `?probe=1` dials every device and adds `reachable` plus a reason for any failure.
 `lantern doctor --probe-peers` and the MCP `devices` tool's `probe` argument do
 the same thing.
+Probes use the same connection recovery as paired file operations. If known
+addresses fail, the daemon looks up the paired device through its distributed
+discovery rendezvous before dialing again.
 
 ## Read a file
 

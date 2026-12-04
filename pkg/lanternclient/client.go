@@ -456,8 +456,13 @@ func (c *Client) History() ([]Record, error) {
 
 // Status returns daemon and node status.
 func (c *Client) Status() (Status, error) {
+	return c.StatusContext(context.Background())
+}
+
+// StatusContext returns daemon status within the caller's deadline.
+func (c *Client) StatusContext(ctx context.Context) (Status, error) {
 	var st Status
-	return st, c.roundTrip(http.MethodGet, "/v1/status", nil, &st)
+	return st, c.roundTripWith(ctx, c.api, http.MethodGet, "/v1/status", nil, &st)
 }
 
 // Peers lists connected peers.

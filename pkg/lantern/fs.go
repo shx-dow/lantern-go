@@ -2,10 +2,12 @@ package lantern
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
 	"github.com/shx-dow/lantern-go/internal/p2p"
@@ -25,11 +27,13 @@ type ReadResult struct {
 	SHA256 string
 }
 
-// resolvePeer turns a peer reference into a dialable address. It prefers a
-// live connection, then addresses learned from network discovery, then
-// addresses the caller supplies, then the pairing's DHT rendezvous. It never
-// fails merely because the peer is not connected yet: connecting is cheap and
-// the alternative is refusing work we could do.
+const (
+	knownDialTimeout    = 2 * time.Second
+	recoveryDialTimeout = 10 * time.Second
+)
+
+// resolvePeer establishes a connection before opening a filesystem stream.
+// Recovery can retry dialing without replaying any remote operation.
 func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, error) {
 	if l.node == nil || l.node.Host == nil {
 		return peer.AddrInfo{}, fmt.Errorf("node not ready")
@@ -39,33 +43,65 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 		return peer.AddrInfo{}, fmt.Errorf("invalid peer ID: %w", err)
 	}
 	host := l.node.Host
-	for _, p := range host.Network().Peers() {
-		if p == id {
-			return peer.AddrInfo{ID: p, Addrs: host.Peerstore().Addrs(p)}, nil
-		}
-	}
-	if addrs := host.Peerstore().Addrs(id); len(addrs) > 0 {
-		return peer.AddrInfo{ID: id, Addrs: addrs}, nil
+	known := host.Peerstore().PeerInfo(id)
+	if host.Network().Connectedness(id) == network.Connected {
+		return known, nil
 	}
 	if l.knownAddrs != nil {
-		if addrs := l.knownAddrs(id.String()); len(addrs) > 0 {
-			ma := make([]multiaddr.Multiaddr, 0, len(addrs))
-			for _, a := range addrs {
-				if m, err := multiaddr.NewMultiaddr(a); err == nil {
-					ma = append(ma, m)
-				}
-			}
-			if len(ma) > 0 {
-				return peer.AddrInfo{ID: id, Addrs: ma}, nil
+		for _, address := range l.knownAddrs(id.String()) {
+			if addr, err := multiaddr.NewMultiaddr(address); err == nil {
+				known.Addrs = append(known.Addrs, addr)
 			}
 		}
 	}
-	if l.pairedLookup != nil {
-		if pi, err := l.pairedLookup(ctx, id); err == nil && pi.ID == id && len(pi.Addrs) > 0 {
-			return pi, nil
+
+	var dialErr error
+	var fastDialTimedOut bool
+	if len(known.Addrs) > 0 {
+		if l.pairedLookup == nil {
+			dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return known, host.Connect(dialCtx, known)
+		}
+		fastCtx, cancel := context.WithTimeout(ctx, knownDialTimeout)
+		dialErr = host.Connect(fastCtx, known)
+		fastDialTimedOut = errors.Is(fastCtx.Err(), context.DeadlineExceeded)
+		cancel()
+		if dialErr == nil {
+			return host.Peerstore().PeerInfo(id), nil
 		}
 	}
-	return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; pair it, or make sure it is switched on", id)
+	if ctx.Err() != nil {
+		return peer.AddrInfo{}, ctx.Err()
+	}
+	if l.pairedLookup == nil {
+		return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; pair it, or make sure it is switched on", id)
+	}
+
+	fresh, lookupErr := l.pairedLookup(ctx, id)
+	if ctx.Err() != nil {
+		return peer.AddrInfo{}, ctx.Err()
+	}
+	if lookupErr == nil && (fresh.ID != id || len(fresh.Addrs) == 0) {
+		lookupErr = errors.New("lookup returned no address for the expected device")
+	}
+	if lookupErr != nil && !fastDialTimedOut {
+		if dialErr == nil {
+			return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; address lookup failed: %w", id, lookupErr)
+		}
+		return peer.AddrInfo{}, fmt.Errorf("could not dial known addresses or refresh them for %s: %w", id, errors.Join(dialErr, lookupErr))
+	}
+	if lookupErr != nil {
+		// A healthy but slow route can outlast the fast attempt. Give it
+		// the remaining dial budget even when discovery failed.
+		fresh = known
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, recoveryDialTimeout)
+	defer cancel()
+	if err := host.Connect(retryCtx, fresh); err != nil {
+		return peer.AddrInfo{}, fmt.Errorf("could not connect to %s after address lookup: %w", id, errors.Join(lookupErr, err))
+	}
+	return host.Peerstore().PeerInfo(id), nil
 }
 
 // ReadRemote pulls offset..offset+length from path on a paired device. A
@@ -97,19 +133,11 @@ func (l *Lantern) ReadRemote(ctx context.Context, ref, path string, offset, leng
 // every pair on demand, and it is bounded so one unreachable peer cannot hang
 // the caller.
 func (l *Lantern) ProbePeer(ctx context.Context, ref string) error {
-	pi, err := l.resolvePeer(ctx, ref)
-	if err != nil {
-		return err
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, probeDialTimeout)
+	dialCtx, cancel := context.WithTimeout(ctx, 28*time.Second)
 	defer cancel()
-	return l.node.Host.Connect(dialCtx, pi)
+	_, err := l.resolvePeer(dialCtx, ref)
+	return err
 }
-
-// probeDialTimeout bounds a reachability probe. Ten seconds is long enough to
-// open a connection over the DHT or a relay, short enough that doctor stays
-// responsive when a peer is genuinely gone.
-const probeDialTimeout = 10 * time.Second
 
 // StatRemote returns metadata for one path on a paired device.
 func (l *Lantern) StatRemote(ctx context.Context, ref, path string) (Entry, error) {

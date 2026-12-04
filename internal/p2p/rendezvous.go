@@ -259,24 +259,64 @@ func (n *Node) FindPaired(ctx context.Context, other peer.ID) (peer.AddrInfo, er
 	if n.DHT == nil {
 		return peer.AddrInfo{}, fmt.Errorf("DHT discovery is not available on this node")
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, pairedLookupTimeout)
-	defer cancel()
-	providers, err := n.DHT.FindProviders(lookupCtx, codeToCID(PairedLookupKey(n.Host.ID(), other)))
-	if err != nil {
-		return peer.AddrInfo{}, fmt.Errorf("look up paired device %s: %w", other, err)
+	// Waiters cancel independently. One canceled file request must not abort
+	// discovery for another operation headed to the same device.
+	result := n.pairedLookups.DoChan(other.String(), func() (any, error) {
+		lookupCtx, cancel := context.WithTimeout(n.ctx, pairedLookupTimeout)
+		defer cancel()
+		return n.findPaired(lookupCtx, other)
+	})
+	select {
+	case <-ctx.Done():
+		return peer.AddrInfo{}, ctx.Err()
+	case found := <-result:
+		if found.Err != nil {
+			return peer.AddrInfo{}, found.Err
+		}
+		return found.Val.(peer.AddrInfo), nil
 	}
-	for _, p := range providers {
+}
+
+func (n *Node) findPaired(ctx context.Context, other peer.ID) (peer.AddrInfo, error) {
+	store := n.Host.Peerstore()
+	known := make(map[string]bool)
+	for _, addr := range store.Addrs(other) {
+		known[string(addr.Bytes())] = true
+	}
+	providers := n.DHT.FindProvidersAsync(ctx, codeToCID(PairedLookupKey(n.Host.ID(), other)), 0)
+	found := false
+	for p := range providers {
 		if p.ID != other {
 			continue
 		}
-		if len(p.Addrs) > 0 {
-			return p, nil
+		found = true
+		for _, addr := range p.Addrs {
+			if !known[string(addr.Bytes())] {
+				return p, nil
+			}
 		}
-		// A provider record without addresses is legal in the DHT. Ask the
-		// node itself before giving up on the lookup.
-		if info, err := n.DHT.FindPeer(lookupCtx, other); err == nil && len(info.Addrs) > 0 {
+	}
+	if !found {
+		if err := ctx.Err(); err != nil {
+			return peer.AddrInfo{}, fmt.Errorf("look up paired device %s: %w", other, err)
+		}
+		return peer.AddrInfo{}, fmt.Errorf("paired device %s is not advertising an address", other)
+	}
+
+	// The DHT can emit a cached provider first and suppress later duplicates,
+	// but it still merges the later addresses into the peerstore. If the
+	// provider search found no new route, try routing by the verified peer ID.
+	info := store.PeerInfo(other)
+	for _, addr := range info.Addrs {
+		if !known[string(addr.Bytes())] {
 			return info, nil
 		}
+	}
+	if routed, err := n.DHT.FindPeer(ctx, other); err == nil && len(routed.Addrs) > 0 {
+		return routed, nil
+	}
+	if len(info.Addrs) > 0 {
+		return info, nil
 	}
 	return peer.AddrInfo{}, fmt.Errorf("paired device %s is not advertising an address", other)
 }

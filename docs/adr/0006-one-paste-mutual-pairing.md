@@ -2,6 +2,17 @@
 
 **Status:** accepted.
 
+## CLI and connection recovery
+
+Agents can redeem an invitation through stdin with `lantern pair -` and
+request a digest-verified read with `--verify-read PATH`. The JSON result
+reports whether pairing succeeded separately from whether the read succeeded.
+
+After pairing, file operations refresh peer addresses through the shared DHT
+rendezvous when the known routes fail. A manual trust entry can record a
+pairing when invitation discovery fails. Transfers still require a usable
+network route.
+
 Today pairing takes four commands and two hand-copied peer IDs:
 
 ```sh
@@ -143,10 +154,9 @@ peer ID (`lantern trust add`) remains the documented fallback.
   promoting a specific peer to `read-write` is still the explicit
   `lantern trust tier` step, and the device still has to be started with
   `--allow-writes`.
-- **Manual pairing remains.** Devices that cannot dial each other — separate
-  networks with no relay, or a firewall that blocks the connection — keep
-  using `lantern trust add` with a peer ID. `lantern pair` fails with a message
-  that says so rather than leaving a half-made pairing.
+- **Manual pairing remains.** Use `lantern trust add` with a peer ID to record
+  trust when invitation discovery fails. A firewall or network that blocks every
+  route still prevents file operations.
 - **No new infrastructure.** No account, no hosted relay, no long-lived
   invitation. A future hosted introduction would be a separate ADR.
 

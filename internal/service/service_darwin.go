@@ -225,3 +225,21 @@ func Inspect(ctx context.Context) (Status, error) {
 	}
 	return st, nil
 }
+
+// Start starts the installed registration with its existing daemon arguments.
+func Start(ctx context.Context) error {
+	domain := "gui/" + strconv.Itoa(os.Getuid())
+	target := domain + "/" + launchdLabel
+	if _, err := commandRunner(ctx, "launchctl", "print", target); err != nil {
+		out, err := commandRunner(ctx, "launchctl", "bootstrap", domain, plistPath())
+		if err != nil {
+			return fmt.Errorf("launchctl bootstrap: %w%s", err, outputSuffix(out))
+		}
+		return nil
+	}
+	out, err := commandRunner(ctx, "launchctl", "kickstart", target)
+	if err != nil {
+		return fmt.Errorf("launchctl kickstart: %w%s", err, outputSuffix(out))
+	}
+	return nil
+}

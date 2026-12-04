@@ -275,3 +275,12 @@ func lingerEnabled(ctx context.Context) (bool, bool) {
 	}
 	return strings.TrimSpace(string(out)) == "Linger=yes", true
 }
+
+// Start starts the installed registration with its existing daemon arguments.
+func Start(ctx context.Context) error {
+	out, err := commandRunner(ctx, "systemctl", "--user", "enable", "--now", systemdUnitName)
+	if err != nil {
+		return fmt.Errorf("start %s: %w%s", systemdUnitName, err, outputSuffix(out))
+	}
+	return nil
+}

@@ -194,6 +194,8 @@ type cliOptions struct {
 	tokenFile     string
 	probePeers    bool
 	pairTTL       time.Duration
+	pairCheckPeer string
+	pairReadPath  string
 	tier          string
 	writableRoots []string
 	overwrite     bool
@@ -252,7 +254,7 @@ func main() {
 				fmt.Fprint(os.Stderr, setupUsage)
 				return
 			}
-			runOrExit(runSetup(rest, os.Stdin, os.Stdout))
+			runOrExit(runSetupContext(ctx, rest, os.Stdin, os.Stdout))
 			return
 		case "identity":
 			if wantsHelp(rest) {
@@ -471,6 +473,8 @@ func parseArgs(args []string) (cliOptions, error) {
 		opts.probePeers = truthyFlag(v)
 		return nil
 	})
+	fs.StringVar(&opts.pairCheckPeer, "check-peer", "", "check an existing pairing by peer ID")
+	fs.StringVar(&opts.pairReadPath, "verify-read", "", "verify a read from a paired path")
 	fs.DurationVar(&opts.pairTTL, "ttl", 0, "lifetime of a lantern pair invitation (default 10m)")
 	fs.BoolVar(&opts.overwrite, "overwrite", false, "replace an existing destination on push")
 	var helpRequested bool
