@@ -14,19 +14,6 @@ import (
 // store says what a paired device is allowed, and the daemon says what this
 // device offers. The transport asks, per write.
 
-// WriteScopeFor reports the effective writable roots for one paired device: its
-// own narrowed set if it has one, otherwise this device's writable roots.
-func (d *Daemon) WriteScopeFor(peerID string) []string {
-	if d.Trust == nil {
-		return nil
-	}
-	e, ok := d.Trust.Get(peerID)
-	if !ok {
-		return nil
-	}
-	return e.WriteScope(d.WritableRoots)
-}
-
 // WritePolicyFor resolves what one peer may write on this device. It is the
 // per-peer decision the fs handler consults before it reads a single byte of
 // content, and it is deliberately conservative at every step:

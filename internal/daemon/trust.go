@@ -1,12 +1,13 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -149,7 +150,7 @@ func (s *TrustStore) UpdateAddrs(peerID string, addrs []string) error {
 		if len(merged) >= MaxTrackedAddrs {
 			break
 		}
-		if !contains(merged, a) {
+		if !slices.Contains(merged, a) {
 			merged = append(merged, a)
 		}
 	}
@@ -181,15 +182,6 @@ func usableAddrs(addrs []string) []string {
 		out = append(out, a)
 	}
 	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // TrustStore persists paired devices in <dataDir>/trusted_peers.json.
@@ -241,34 +233,11 @@ func (s *TrustStore) saveLocked() error {
 	if s.save != nil {
 		return s.save()
 	}
-	list := make([]TrustEntry, 0, len(s.byID))
-	for _, e := range s.byID {
-		list = append(list, e)
-	}
-	// A stable order keeps the file readable and its diffs meaningful.
-	sort.Slice(list, func(i, j int) bool { return list[i].PeerID < list[j].PeerID })
-	raw, err := json.MarshalIndent(list, "", "  ")
+	raw, err := json.MarshalIndent(s.listLocked(), "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".trusted-peers-*")
-	if err != nil {
-		return fmt.Errorf("create trust store: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(storage.PrivateFilePerm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("protect trust store: %w", err)
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write trust store: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close trust store: %w", err)
-	}
-	return os.Rename(tmpPath, s.path)
+	return storage.WritePrivateFile(s.path, raw)
 }
 
 // TrustSpec describes a pairing: who, what they are called, what they may do,
@@ -558,11 +527,15 @@ func (s *TrustStore) Remove(peerID string) (bool, error) {
 func (s *TrustStore) List() []TrustEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.listLocked()
+}
+
+func (s *TrustStore) listLocked() []TrustEntry {
 	out := make([]TrustEntry, 0, len(s.byID))
 	for _, e := range s.byID {
 		out = append(out, e)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].PeerID < out[j].PeerID })
+	slices.SortFunc(out, func(a, b TrustEntry) int { return cmp.Compare(a.PeerID, b.PeerID) })
 	return out
 }
 

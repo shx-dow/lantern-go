@@ -60,9 +60,14 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 		return errors.New("usage: lantern setup [--config FILE] [--device-name NAME] [--shared-dirs DIRS] [--force]")
 	}
 
-	path := *configPath
-	if path == "" {
-		path = daemon.DefaultConfigPath()
+	defaultPath := daemon.DefaultConfigPath()
+	path := defaultPath
+	if *configPath != "" {
+		abs, err := filepath.Abs(*configPath)
+		if err != nil {
+			return err
+		}
+		path = abs
 	}
 	if !*force {
 		if _, err := os.Stat(path); err == nil {
@@ -103,27 +108,26 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 		name = answer
 	}
 
-	dirsValue := strings.TrimSpace(*sharedDirs)
-	if dirsValue == "" {
-		def, err := defaultSharedDir()
-		if err != nil {
-			return err
+	roots := daemon.SplitCSV(*sharedDirs)
+	if strings.TrimSpace(*sharedDirs) == "" {
+		roots = cfg.SharedDirs
+		if len(roots) == 0 {
+			dir, err := defaultSharedDir()
+			if err != nil {
+				return err
+			}
+			roots = []string{dir}
 		}
-		if len(cfg.SharedDirs) > 0 {
-			def = strings.Join(cfg.SharedDirs, ",")
-		}
-		answer, err := ask(reader, out, fmt.Sprintf("Shared directories [%s]: ", def))
+		answer, err := ask(reader, out, fmt.Sprintf("Shared directories [%s]: ", strings.Join(roots, ",")))
 		if err != nil {
 			return err
 		}
 		if answer != "" {
-			dirsValue = answer
-		} else {
-			dirsValue = def
+			roots = daemon.SplitCSV(answer)
 		}
 	}
 
-	dirs, err := prepareSharedDirs(dirsValue)
+	dirs, err := prepareSharedDirs(roots)
 	if err != nil {
 		return err
 	}
@@ -136,23 +140,23 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 
 	fmt.Fprintf(out, "\nwrote %s\n  device name: %s\n  shared dirs: %s\n", path, name, strings.Join(dirs, ", "))
 
-	daemonCmd := "lantern daemon"
-	if path != daemon.DefaultConfigPath() {
-		daemonCmd += " --config " + daemonapp.ShellQuote(path)
+	var configArg string
+	if path != defaultPath {
+		configArg = " --config " + daemonapp.ShellQuote(path)
 	}
 	fmt.Fprintf(out, `
 Next:
-  lantern service install
+  lantern service install%s
       install and start the per-user service; it reads this config
   lantern doctor
       check the setup from another terminal
 
-For a one-off foreground run, use: %s
+For a one-off foreground run, use: lantern daemon%s
 
 Paired devices can read these directories. Writes stay off: start the daemon
 with --allow-writes and --writable-dirs DIR to allow them. Write access is
 deliberately not saved in the config file.
-`, daemonCmd)
+`, configArg, configArg)
 	return nil
 }
 
@@ -187,10 +191,10 @@ func defaultSharedDir() (string, error) {
 // prepareSharedDirs expands, cleans, de-duplicates, and creates the directories
 // the device will share. Absolute paths are written to the config because the
 // daemon does not expand "~" and may run from a different working directory.
-func prepareSharedDirs(value string) ([]string, error) {
+func prepareSharedDirs(roots []string) ([]string, error) {
 	var dirs []string
 	seen := map[string]bool{}
-	for _, raw := range strings.Split(value, ",") {
+	for _, raw := range roots {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue

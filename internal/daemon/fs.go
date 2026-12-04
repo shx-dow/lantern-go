@@ -35,6 +35,10 @@ func (e *unknownDeviceError) Error() string {
 // through would make the p2p layer answer with a peer ID parse error, which
 // blames the syntax for what is really an unpaired or mistyped name.
 func (h *Handler) resolveRef(ref string) (string, error) {
+	return h.resolveDeviceRef(ref, true)
+}
+
+func (h *Handler) resolveDeviceRef(ref string, allowUnpaired bool) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return "", fmt.Errorf("device must not be empty")
@@ -43,20 +47,23 @@ func (h *Handler) resolveRef(ref string) (string, error) {
 		return ref, nil
 	}
 	// A peer ID contains no spaces and is long; try it verbatim first.
-	for _, e := range h.daemon.Trust.List() {
+	entries := h.daemon.Trust.List()
+	for _, e := range entries {
 		if e.PeerID == ref {
 			return e.PeerID, nil
 		}
 	}
-	for _, e := range h.daemon.Trust.List() {
+	for _, e := range entries {
 		if e.Alias != "" && strings.EqualFold(e.Alias, ref) {
 			return e.PeerID, nil
 		}
 	}
 	// Not paired here, but syntactically a peer ID: the receiver decides
 	// whether the push is allowed, so let it be dialled.
-	if _, err := peer.Decode(ref); err == nil {
-		return ref, nil
+	if allowUnpaired {
+		if _, err := peer.Decode(ref); err == nil {
+			return ref, nil
+		}
 	}
 	return "", &unknownDeviceError{ref: ref}
 }

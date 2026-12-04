@@ -72,6 +72,7 @@ func (r *Record) snapshot() Record {
 	c := *r
 	c.session = nil
 	c.cancel = nil
+	c.ttlTimer = nil
 	c.cleanup = nil
 	return c
 }
@@ -500,7 +501,6 @@ func isTerminalEvent(t string) bool {
 }
 
 func (d *Daemon) watch(events <-chan lantern.Event, id string) {
-	recorded := false
 	for e := range events {
 		d.mu.Lock()
 		rec, ok := d.records[id]
@@ -508,6 +508,7 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 			d.mu.Unlock()
 			continue
 		}
+		event := EventDTO{ID: id}
 		switch e.Type {
 		case lantern.EventTransferProgress:
 			rec.Bytes = e.Bytes
@@ -516,8 +517,11 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 				rec.FileName = e.FileName
 			}
 			rec.UpdatedAt = time.Now()
+			event.Type = "progress"
+			event.FileName, event.Bytes, event.Total = rec.FileName, rec.Bytes, rec.Total
 			d.mu.Unlock()
-			d.broadcast(EventDTO{Type: "progress", ID: id, FileName: rec.FileName, Bytes: e.Bytes, Total: e.Total})
+			d.broadcast(event)
+			continue
 		case lantern.EventTransferDone:
 			if e.FileName != "" {
 				rec.FileName = e.FileName
@@ -530,75 +534,62 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 				rec.OutPath = filepath.Join(rec.OutDir, filepath.Base(rec.FileName))
 			}
 			rec.State = StateDone
-			rec.UpdatedAt = time.Now()
-			if rec.ttlTimer != nil {
-				rec.ttlTimer.Stop()
-			}
-			done := rec.snapshot()
-			cleanup := rec.takeCleanupLocked()
-			d.pushHistoryLocked(done)
-			recorded = true
-			d.mu.Unlock()
-			if cleanup != nil {
-				cleanup()
-			}
-			d.broadcast(EventDTO{Type: "done", ID: id, FileName: done.FileName, Bytes: done.Bytes, Total: done.Total})
-			return
+			event.Type = "done"
+			event.FileName, event.Bytes, event.Total = rec.FileName, rec.Bytes, rec.Total
 		case lantern.EventError:
 			rec.State = StateFailed
+			rec.Error = "transfer failed"
 			if e.Err != nil {
 				rec.Error = e.Err.Error()
-			} else {
-				rec.Error = "transfer failed"
 			}
-			rec.UpdatedAt = time.Now()
-			if rec.ttlTimer != nil {
-				rec.ttlTimer.Stop()
-			}
-			failed := rec.snapshot()
-			cleanup := rec.takeCleanupLocked()
-			d.pushHistoryLocked(failed)
-			recorded = true
-			d.mu.Unlock()
-			if cleanup != nil {
-				cleanup()
-			}
-			d.broadcast(EventDTO{Type: "error", ID: id, Error: failed.Error})
-			return
+			event.Type = "error"
+			event.Error = rec.Error
 		default:
 			d.mu.Unlock()
+			continue
 		}
+		rec.UpdatedAt = time.Now()
+		cleanup := d.finishRecordLocked(rec)
+		d.mu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+		d.broadcast(event)
+		return
 	}
-	// Channel closed without a terminal event (e.g. Cancel, which marks
-	// the record before the channel drains): record history unless a
-	// terminal branch above already did.
+
+	// Cancel may have set the state and broadcast before the channel closed.
+	// Otherwise this watcher is responsible for announcing the cancellation.
 	d.mu.Lock()
 	rec, ok := d.records[id]
-	if !ok || recorded {
+	if !ok {
 		d.mu.Unlock()
 		return
 	}
-	ending := ""
-	if rec.State == StateRunning {
+	cancelled := rec.State == StateRunning
+	if cancelled {
 		rec.State = StateCanceled
 		rec.UpdatedAt = time.Now()
-		ending = "cancelled"
 	}
-	cleanup := rec.takeCleanupLocked()
-	d.pushHistoryLocked(rec.snapshot())
+	cleanup := d.finishRecordLocked(rec)
 	d.mu.Unlock()
 	if cleanup != nil {
 		cleanup()
 	}
-	// A session can close without ever sending a terminal event of its own.
-	// The record flipped to its terminal state above, but until this broadcast
-	// existed nothing told a subscriber: the SSE stream stayed open, so the
-	// client never reached its polling fallback and waited forever. State that
-	// was already terminal (Cancel) broadcast its own event, so only the
-	// transition here needs one.
-	if ending != "" {
-		d.broadcast(EventDTO{Type: ending, ID: id})
+	if cancelled {
+		d.broadcast(EventDTO{Type: "cancelled", ID: id})
 	}
+}
+
+// finishRecordLocked records a terminal transfer and returns its cleanup for
+// the caller to run after releasing d.mu.
+func (d *Daemon) finishRecordLocked(rec *Record) func() {
+	if rec.ttlTimer != nil {
+		rec.ttlTimer.Stop()
+	}
+	cleanup := rec.takeCleanupLocked()
+	d.pushHistoryLocked(rec.snapshot())
+	return cleanup
 }
 
 func (d *Daemon) pushHistoryLocked(rec Record) {

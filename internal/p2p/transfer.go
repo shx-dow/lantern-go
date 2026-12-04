@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/network"
@@ -25,22 +23,9 @@ import (
 	"github.com/shx-dow/lantern-go/internal/storage"
 )
 
-// cleanupPartial removes the staged partial file and its resume checkpoint after
-// a transfer was refused, so a failed attempt leaves nothing behind that the
-// next attempt would resume into.
-//
-// It deliberately does not take the caller's *os.File. The caller owns that
-// handle and tracks it with its own `closed` flag; a helper that closed it
-// behind the caller's back would leave the two disagreeing about whether the
-// file is open, and the next use would be a use-after-close. Callers close
-// immediately before calling this, which is also where the Windows requirement
-// lives: unlinking an open file works on Unix but fails on Windows, and leaving
-// the file behind there would defeat the point.
-//
-// Callers must hold the download lock for partialPath (see claimDownload). The
-// partial path is derived from the code and file name, so it is shared between
-// two downloads of the same code into the same directory, and without exclusive
-// ownership one download's refusal deletes the other's in-flight work.
+// cleanupPartial removes a refused download's file and resume checkpoint.
+// The caller must hold the download lock and close the file first, since
+// Windows does not allow removing it while it is open.
 func cleanupPartial(partialPath, outputDir, code string) error {
 	var errs []error
 	if partialPath != "" {
@@ -91,17 +76,8 @@ func (n *Node) claimDownload(key string) (release func(), err error) {
 	}, nil
 }
 
-// destinationExists reports whether anything already sits at path.
-//
-// The rename that publishes a download will silently replace a regular file, so
-// a download has to ask before it lands rather than after. The push path has
-// always had this check, gated on the sender setting overwrite; the download
-// routes had none, so receiving a share named notes.md destroyed whatever
-// notes.md was already in the directory.
-//
-// A symlink counts as occupied. Replacing it would either clobber the file it
-// points at or write through it to somewhere outside the output directory,
-// depending on the platform.
+// destinationExists treats every directory entry, including a symlink with
+// a missing target, as an occupied destination.
 func destinationExists(path string) (bool, error) {
 	_, err := os.Lstat(path)
 	switch {
@@ -122,63 +98,12 @@ func errDestinationExists(path string) error {
 	return fmt.Errorf("%s already exists; remove or rename it, or fetch into a different directory", path)
 }
 
-// linkUnsupported reports whether err means "this filesystem cannot make hard
-// links" rather than a real failure.
-//
-// FAT, some network mounts, and Windows without the SeCreateHardlink privilege
-// refuse link(2). For those the caller falls back to a check-then-rename, which
-// is racy but still better than replacing unconditionally.
-func linkUnsupported(err error) bool {
-	return errors.Is(err, syscall.EPERM) ||
-		errors.Is(err, syscall.ENOSYS) ||
-		errors.Is(err, syscall.EOPNOTSUPP) ||
-		errors.Is(err, syscall.EXDEV)
-}
-
-// publishIfAbsent moves src to dst only if dst does not exist.
-//
-// os.Rename replaces dst unconditionally, so checking first and renaming second
-// leaves a window: anything that creates dst between the two is silently
-// overwritten. That is not hypothetical here. The per-download claim is keyed on
-// the code, so two downloads with *different* codes into one directory may
-// overlap — and two peers sharing a file called report.txt both target
-// outputDir/report.txt. Both pass the check, both rename, and the second replaces
-// the first.
-//
-// A hard link is the portable atomic form of "create if absent": link(2) either
-// creates dst or fails with EEXIST, with no gap between. The staged file keeps
-// its own name until the link has succeeded, so a reader never sees a partial —
-// dst appears pointing at complete content, or not at all.
 func publishIfAbsent(src, dst string) error {
-	err := os.Link(src, dst)
-	if err == nil {
-		// dst now names the same inode as src. Dropping src leaves exactly one
-		// name for the content, which is what a rename would have produced.
-		if rmErr := os.Remove(src); rmErr != nil {
-			return fmt.Errorf("file landed at %s but the staged copy %s could not be removed: %w", dst, src, rmErr)
-		}
-		return nil
-	}
-	if errors.Is(err, fs.ErrExist) {
+	err := storage.PublishFileIfAbsent(src, dst)
+	if errors.Is(err, os.ErrExist) {
 		return errDestinationExists(dst)
 	}
-	if !linkUnsupported(err) {
-		return fmt.Errorf("publish %s: %w", dst, err)
-	}
-
-	// No hard links on this filesystem. Fall back, and accept that the check and
-	// the rename are no longer atomic against each other.
-	occupied, cerr := destinationExists(dst)
-	if cerr != nil {
-		return cerr
-	}
-	if occupied {
-		return errDestinationExists(dst)
-	}
-	if rerr := os.Rename(src, dst); rerr != nil {
-		return fmt.Errorf("finalize output file: %w", rerr)
-	}
-	return nil
+	return err
 }
 
 // noDigestRefusal is the error both download routes return when a sender offers

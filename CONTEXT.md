@@ -116,7 +116,9 @@ caller does not have to reason about which one they used:
 A **download** is a landing route like any other, so it holds to the same list.
 It has no overwrite request to offer and therefore refuses an occupied
 destination outright rather than replacing it, on both the read path and the
-share-code transfer path.
+share-code transfer path. Regular-file
+placement without overwrite requires hard-link support on the destination
+filesystem. File pushes with explicit overwrite use rename.
 
 A **digest** is the sender's hash of what it sent, compared against the
 receiver's hash of what it stored. A mismatch is reported as a failure, never

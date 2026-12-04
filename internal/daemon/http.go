@@ -552,24 +552,7 @@ func (h *Handler) deleteTrust(w http.ResponseWriter, r *http.Request) {
 // matches neither is an unknown device, so the handler can answer 404 with the
 // name that was actually typed rather than a bare "peer not found".
 func (h *Handler) resolveTrustRef(ref string) (string, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return "", fmt.Errorf("device must not be empty")
-	}
-	if h.daemon.Trust == nil {
-		return ref, nil
-	}
-	for _, e := range h.daemon.Trust.List() {
-		if e.PeerID == ref {
-			return e.PeerID, nil
-		}
-	}
-	for _, e := range h.daemon.Trust.List() {
-		if e.Alias != "" && strings.EqualFold(e.Alias, ref) {
-			return e.PeerID, nil
-		}
-	}
-	return "", &unknownDeviceError{ref: ref}
+	return h.resolveDeviceRef(ref, false)
 }
 
 func (h *Handler) getFiles(w http.ResponseWriter, r *http.Request) {

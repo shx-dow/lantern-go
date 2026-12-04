@@ -1,9 +1,11 @@
 """Unit tests for lantern_py against an in-process fake lanternd."""
 
+import io
 import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 
 import sys
 import os
@@ -222,6 +224,39 @@ class ClientTest(unittest.TestCase):
             self.assertGreaterEqual(len(progress), 1)
         finally:
             FakeDaemon.mode = "ok"
+
+    def test_wait_stops_when_the_transfer_record_disappears(self):
+        from lantern_py.models import Record
+
+        c = self.client()
+        running = Record.from_dict(dict(REC, state="running"))
+        with patch.object(c, "events", return_value=iter(())), patch.object(
+            c, "get", side_effect=[running, NotFoundError("transfer not found", status=404)]
+        ):
+            with self.assertRaises(NotFoundError):
+                c.wait("abc123", poll_interval=0)
+
+    def test_wait_deadline_applies_during_heartbeats(self):
+        from lantern_py.models import Record
+
+        now = 0.0
+
+        class HeartbeatStream(io.BytesIO):
+            def readline(self):
+                nonlocal now
+                now += 0.5
+                return super().readline()
+
+        stream = HeartbeatStream((": ping\n\n" + SSE_FRAMES[-1]).encode())
+        c = self.client()
+        running = Record.from_dict(dict(REC, state="running"))
+        done = Record.from_dict(REC)
+        with patch.object(c, "get", side_effect=[running, done]), patch(
+            "lantern_py.client.urllib.request.urlopen", return_value=stream
+        ), patch("lantern_py.client.time.monotonic", side_effect=lambda: now):
+            with self.assertRaises(TimeoutError):
+                c.wait("abc123", timeout=1)
+        self.assertTrue(stream.closed)
 
     def test_wait_timeout_and_failed(self):
         c = self.client()

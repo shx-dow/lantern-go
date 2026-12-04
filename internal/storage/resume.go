@@ -78,7 +78,8 @@ func LoadResume(outputDir, code string) (ResumeState, bool, error) {
 // SaveResume atomically replaces the checkpoint via temp file + rename so
 // crashes never leave a half-written state.
 func SaveResume(outputDir string, state ResumeState) error {
-	if _, err := safeCode(state.Code); err != nil {
+	dest, err := statePath(outputDir, state.Code)
+	if err != nil {
 		return err
 	}
 	if !validState(state, state.Code) {
@@ -89,34 +90,8 @@ func SaveResume(outputDir string, state ResumeState) error {
 		return fmt.Errorf("marshal resume state: %w", err)
 	}
 
-	tmp, err := os.CreateTemp(outputDir, ".lantern-state-*")
-	if err != nil {
-		return fmt.Errorf("create temporary resume state: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-
-	if err := tmp.Chmod(PrivateFilePerm); err != nil {
-		tmp.Close()
-		return fmt.Errorf("protect temporary resume state: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+	if err := WritePrivateFile(dest, data); err != nil {
 		return fmt.Errorf("write resume state: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("sync resume state: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close resume state: %w", err)
-	}
-	dest, err := statePath(outputDir, state.Code)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		return fmt.Errorf("replace resume state: %w", err)
 	}
 	return nil
 }
