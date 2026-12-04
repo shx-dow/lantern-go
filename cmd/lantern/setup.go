@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,51 +14,47 @@ import (
 
 	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/daemonapp"
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 // setupUsage is the help text for `lantern setup`.
 const setupUsage = `lantern setup [flags]
 
-Writes the daemon's config file for this device, so the directories to share
-and the name other devices see do not have to be typed on every start.
-
-It asks for a device name and the directories to share, creates the shared
-directories if they do not exist, and writes the config to the platform's
-per-user config directory. It neither starts the daemon nor changes what a
-paired device may do.
+Configures this device, starts its per-user daemon, and checks that the local
+API is ready. A fresh setup uses the hostname and shares only the directories
+you explicitly choose. Existing configuration and service settings are reused.
 
 Flags:
-  --config FILE        config file to write (default: the per-user lanternd.json)
+  --config FILE        config file (default: the per-user lanternd.json)
   --device-name NAME   name other devices see (default: this machine's hostname)
-  --shared-dirs DIRS   comma-separated directories to share (default: ~/Share)
-  --force              replace the name and shared directories of an
-                       existing config, keeping its other settings
+  --shared-dirs DIRS   comma-separated directories to share
+  --json               machine-readable readiness result
+  --config-only        prompt and write config without starting the daemon
+  --force              update the name and shared directories with --config-only
 
-Afterwards:
-  lantern service install
-      install and start the per-user service; it reads this config
-  lantern doctor
-      check the setup from another terminal
-
-For a one-off foreground run, use "lantern daemon".
-
-Writes stay off. A pairing is not permission to write, so the daemon is
-read-only unless started with --allow-writes and --writable-dirs DIR. Those are
-deliberately not stored in the config file.
+With --config-only, the default shared directory is ~/Share. Run
+"lantern service install" separately to register and start the daemon.
 `
 
 func runSetup(args []string, in io.Reader, out io.Writer) error {
+	return runSetupContext(context.Background(), args, in, out)
+}
+
+func runSetupContext(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "config file to write")
 	deviceName := flags.String("device-name", "", "name other devices see")
 	sharedDirs := flags.String("shared-dirs", "", "comma-separated directories to share")
-	force := flags.Bool("force", false, "replace an existing config file")
+	configOnly := flags.Bool("config-only", false, "write config without starting the daemon")
+	start := flags.Bool("start", true, "start and check the per-user daemon")
+	jsonOut := flags.Bool("json", false, "report the readiness result as JSON")
+	force := flags.Bool("force", false, "update the name and shared directories in an existing config")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() > 0 {
-		return errors.New("usage: lantern setup [--config FILE] [--device-name NAME] [--shared-dirs DIRS] [--force]")
+		return errors.New("unexpected argument; see lantern help setup")
 	}
 
 	defaultPath := daemon.DefaultConfigPath()
@@ -69,10 +66,21 @@ func runSetup(args []string, in io.Reader, out io.Writer) error {
 		}
 		path = abs
 	}
+	if *start && !*configOnly {
+		return reportSetup(out, *jsonOut, func() (lanternclient.Status, error) {
+			if *force {
+				return lanternclient.Status{}, errors.New("--force requires --config-only")
+			}
+			return ensureDaemon(ctx, path, strings.TrimSpace(*deviceName), strings.TrimSpace(*sharedDirs))
+		})
+	}
+	if *jsonOut {
+		return errors.New("--json requires daemon startup")
+	}
 	if !*force {
 		if _, err := os.Stat(path); err == nil {
 			return fmt.Errorf("config already exists at %s\n"+
-				"  re-run with --force to change the name or shared directories, or edit it directly", path)
+				"  re-run with --config-only --force to change the name or shared directories, or edit it directly", path)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

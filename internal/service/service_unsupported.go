@@ -26,3 +26,8 @@ func Inspect(context.Context) (Status, error) {
 		Detail:   "no per-user service mechanism on " + runtime.GOOS,
 	}, nil
 }
+
+// Start is unavailable on platforms without a service registration.
+func Start(context.Context) error {
+	return fmt.Errorf("no per-user service mechanism for %s", runtime.GOOS)
+}

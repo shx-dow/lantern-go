@@ -2,6 +2,15 @@
 
 **Status:** accepted.
 
+## Setup integration
+
+`lantern setup` now installs or starts the per-user daemon and verifies its
+local API. It reuses the arguments of an existing registration.
+`lantern setup --config-only` writes the configuration without starting the
+daemon. On Windows, setup launches the registered command for the current
+session in addition to registering it for future sign-ins.
+
+
 Today the first-run instructions end with `lantern daemon` in a terminal and a
 warning not to close it. Closing the terminal, logging out, or rebooting stops
 the daemon. A paired device then fails with "no daemon answering", which looks
@@ -53,8 +62,8 @@ daemon` with the flags the operator passed to `service install`:
 `--allow-writes`, `--writable-dirs`, `--p2p-port`, `--peer`, `--data-dir`,
 `--addr`, `--config`, and `--allow-remote`. A flag that is not given is left
 out of the registration, so the daemon reads `lanternd.json` and its own
-defaults for it; an install with no flags behaves exactly like `lantern setup`
-then `lantern daemon`.
+defaults for it; an install with no flags uses the same configuration and defaults as
+`lantern daemon`.
 
 Write access still has to be chosen explicitly. `--allow-writes` is written
 into the registration only when the operator passes it, and a reinstall

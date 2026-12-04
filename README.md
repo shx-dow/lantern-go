@@ -123,28 +123,27 @@ Unblock-File .\windows-amd64\lantern.exe
 If SmartScreen appears, choose More info, then Run anyway. Linux needs no extra
 step.
 
-Name the device and choose what it shares once, then install the daemon as a
-per-user service so it starts at login and keeps running after the terminal
-closes:
+Run setup on each device to configure and start its per-user daemon:
 
 ```sh
-lantern setup            # asks for a device name and shared directories
-lantern service install  # register the service and start it now
+lantern setup
 ```
 
-`lantern setup` writes the per-user `lanternd.json` and creates the shared
-directory if it is missing; the service runs `lantern daemon`, which reads that
-file on every start. To change the name or the directories later, edit the file
-or re-run `lantern setup --force`, which keeps every other setting (such as a
-fixed p2p port or static peers), then restart the service with your platform's
-service manager (for example `systemctl --user restart lanternd` on Linux).
+On a fresh device, setup uses the hostname and shares no directories unless
+you choose them. To share a folder during first setup, use
+`lantern setup --shared-dirs "$HOME/Share"`. Setup reuses an existing
+configuration and daemon registration, then checks that the local API is
+ready. On Windows it also starts the daemon for this sign-in.
 
-`lantern service install` writes a systemd user unit on Linux, a launchd user
-agent on macOS, or a per-user startup entry on Windows. It runs as you, with
-your identity and shared roots, and needs no administrator rights. On Windows
-the entry takes effect at your next sign-in. `lantern service status` reports
-whether it is installed and running; `lantern service uninstall` stops it and
-removes the registration.
+To change the name or directories later, edit `lanternd.json` or use
+`lantern setup --config-only --force`, then restart the daemon with your
+platform's service manager. The command preserves other settings such as
+a fixed peer-to-peer port or static peers. Use `lantern setup --config-only`
+for interactive configuration without starting a service.
+
+The per-user registration runs as you and needs no administrator rights.
+`lantern service status` reports its state, and `lantern service uninstall`
+removes it.
 
 The service runs `lantern daemon` with the flags you give `service install`.
 Anything you leave out comes from `lanternd.json`, so a device that should
@@ -172,7 +171,8 @@ Give each device a different name. It is the label the other devices see. The
 daemon serves only inside the directories it is given, and it stays read-only
 unless started with `--allow-writes`.
 
-Then run `lantern doctor`. The CLI and the MCP server talk to the daemon over
+Use `lantern doctor` to diagnose setup or connectivity problems. The CLI and
+the MCP server talk to the daemon over
 the local API. With the service installed, it keeps running after you close the
 terminal and comes back after a reboot; `lantern daemon` in the foreground is
 still available for debugging.
@@ -220,6 +220,37 @@ Two things are deliberately not in the file:
   decisions, because a pairing is not permission to write. The daemon is
   read-only unless it is started with them.
 
+### Noninteractive setup for agents
+
+Run this on each device where the agent can execute commands:
+
+```sh
+lantern setup --json
+lantern setup --shared-dirs "$HOME/Projects/demo" --json
+```
+
+Use the second form on a fresh device when the user has chosen a directory
+to share. A fresh setup without shared directories exposes none. Both forms
+reuse existing configuration and service arguments. The command reports
+`daemon_ready: true` with the device's peer ID and effective shared roots
+once the local API responds. If the requested settings differ from an existing
+configuration, setup reports the conflict so the agent can surface it.
+
+Mint an invitation with `lantern pair --json` on the device sharing the file.
+Pass only its `invitation` field and a newline over an authorized channel to
+stdin on the other device:
+
+```sh
+lantern pair - --verify-read notes.md --json
+```
+
+This checks the sender digest for a one-byte read from the named file. The
+result distinguishes a successful pairing from a successful read. If the
+pairing already exists, use `lantern pair --check-peer PEER_ID --verify-read
+notes.md --json` on the reading device to check it again without a new
+invitation. If the agent has access to only one device, the user can still
+paste the invitation on the other device.
+
 ## Pair two devices, then read a file
 
 On one device, print an invitation:
@@ -243,7 +274,8 @@ the serving device.
 
 The invitation carries only a secret and an expiry. The redeeming device finds
 the inviter over the DHT, or over mDNS on a LAN, so both devices must be online
-and able to reach each other. If they cannot, pair each side by peer ID instead.
+and able to reach each other. If discovery prevents invitation redemption, you can record the pairing on
+each device by peer ID. File operations still require a reachable route.
 A pairing is one direction at a time: the device that runs `trust add` lets the
 named device read from it.
 
@@ -267,12 +299,18 @@ not, so running it again after pairing is how you confirm it took.
 `not connected, no known address` means this device has never seen the other one
 on the network.
 
-Pairing also gives the two devices a private rendezvous: each advertises, on the
-DHT, a name derived from both peer IDs, and looks the other up there when mDNS
-and the cached address have nothing. Only the device that holds the other's
-peer ID can derive the name, and each side advertises it only for devices it has
-paired with. This finds an address; it is not a relay, and no bytes pass through
-a third device.
+For paired operations, Lantern reuses an open connection or tries addresses
+learned from local discovery and previous connections. If those addresses
+are missing or fail, it looks up the peer through a distributed hash table
+(DHT) rendezvous derived from both peer IDs and retries the connection.
+When a device's advertised addresses change, its daemon republishes the
+rendezvous. A read, list, or push starts only after it connects; a failed
+transfer is never replayed automatically.
+
+Connection recovery requires a usable route between the devices. If a
+firewall or network address translation blocks every route, the devices can
+remain paired while reads and pushes are unavailable. Use
+`lantern doctor --probe-peers` to check reachability.
 
 Put a file in the laptop's shared directory, then ask for it from the desktop:
 

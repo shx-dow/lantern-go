@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -591,6 +592,15 @@ func advertisePairings(ctx context.Context, logger *log.Logger, node *p2p.Node, 
 		}
 	}
 
+	listenAddrs := func() []string {
+		var addrs []string
+		for _, addr := range node.Host.Addrs() {
+			addrs = append(addrs, addr.String())
+		}
+		slices.Sort(addrs)
+		return addrs
+	}
+	lastAddrs := listenAddrs()
 	scan()
 	ticker := time.NewTicker(pairAdvertisementScan)
 	defer ticker.Stop()
@@ -599,6 +609,16 @@ func advertisePairings(ctx context.Context, logger *log.Logger, node *p2p.Node, 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			addrs := listenAddrs()
+			if !slices.Equal(lastAddrs, addrs) {
+				// Republish after a network change instead of waiting for
+				// the ordinary hourly refresh or an old retry backoff.
+				for _, a := range running {
+					a.cancel()
+				}
+				clear(running)
+				lastAddrs = addrs
+			}
 			scan()
 		}
 	}

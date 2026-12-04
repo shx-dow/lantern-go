@@ -5,6 +5,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"strings"
 )
 
@@ -114,4 +120,30 @@ func Inspect(ctx context.Context) (Status, error) {
 		st.Fix = "lantern daemon"
 	}
 	return st, nil
+}
+
+// Start launches the daemon from the installed per-user startup entry.
+func Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, strings.TrimPrefix(runKey, `HKCU\`), registry.QUERY_VALUE)
+	if err != nil {
+		return fmt.Errorf("open Lantern startup entry: %w", err)
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue(runValue)
+	if err != nil {
+		return fmt.Errorf("read Lantern startup entry: %w", err)
+	}
+	args, err := windows.DecomposeCommandLine(value)
+	if err != nil || len(args) < 2 || !filepath.IsAbs(args[0]) || args[1] != "daemon" {
+		return fmt.Errorf("invalid Lantern startup entry")
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start Lantern daemon: %w", err)
+	}
+	return cmd.Process.Release()
 }

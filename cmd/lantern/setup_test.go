@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/shx-dow/lantern-go/internal/daemon"
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 func loadSetupConfig(t *testing.T, path string) daemon.ConfigFile {
@@ -34,6 +38,7 @@ func TestSetupWritesConfigFromFlags(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runSetup([]string{
+		"--config-only",
 		"--config", path,
 		"--device-name", "laptop",
 		"--shared-dirs", share,
@@ -88,7 +93,7 @@ func TestSetupPromptsForMissingValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config", path}, strings.NewReader("desk\n"+share+"\n"), &out); err != nil {
+	if err := runSetup([]string{"--config-only", "--config", path}, strings.NewReader("desk\n"+share+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -110,7 +115,7 @@ func TestSetupAcceptsTheDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config", path}, strings.NewReader("\n\n"), &out); err != nil {
+	if err := runSetup([]string{"--config-only", "--config", path}, strings.NewReader("\n\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,6 +139,7 @@ func TestSetupExpandsHomeAndDropsDuplicates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
 	if err := runSetup([]string{
+		"--config-only",
 		"--config", path,
 		"--device-name", "laptop",
 		"--shared-dirs", "~/Docs,~/Music,~/Docs",
@@ -161,6 +167,7 @@ func TestSetupRefusesToReplaceConfigWithoutForce(t *testing.T) {
 	}
 
 	err := runSetup([]string{
+		"--config-only",
 		"--config", path,
 		"--device-name", "replacement",
 		"--shared-dirs", t.TempDir(),
@@ -185,6 +192,7 @@ func TestSetupForceReplacesTheConfig(t *testing.T) {
 	share := t.TempDir()
 
 	if err := runSetup([]string{
+		"--config-only",
 		"--config", path,
 		"--force",
 		"--device-name", "new",
@@ -217,7 +225,7 @@ func TestSetupForceKeepsOtherSettings(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config", path, "--force"}, strings.NewReader("\n\n"), &out); err != nil {
+	if err := runSetup([]string{"--config-only", "--config", path, "--force"}, strings.NewReader("\n\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -260,6 +268,7 @@ func TestSetupUsesTheDefaultConfigPath(t *testing.T) {
 
 	var out bytes.Buffer
 	if err := runSetup([]string{
+		"--config-only",
 		"--device-name", "laptop",
 		"--shared-dirs", filepath.Join(home, "share"),
 	}, strings.NewReader(""), &out); err != nil {
@@ -282,8 +291,63 @@ func TestSetupRejectsArgumentsItCannotUse(t *testing.T) {
 		{"--config", filepath.Join(t.TempDir(), "c.json"), "--device-name", "n", "--shared-dirs", ","},
 		{"--not-a-flag"},
 	} {
-		if err := runSetup(args, strings.NewReader(""), io.Discard); err == nil {
+		if err := runSetup(append([]string{"--config-only"}, args...), strings.NewReader(""), io.Discard); err == nil {
 			t.Errorf("runSetup(%v) accepted arguments it should refuse", args)
 		}
+	}
+}
+
+func TestSetupDefaultsToCheckingTheRunningDaemon(t *testing.T) {
+	root := t.TempDir()
+	setHome(t, root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("APPDATA", root)
+	config := filepath.Join(root, "lanternd.json")
+	const token = "setup-test-token"
+	if err := os.WriteFile(daemon.TokenPath(root), []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/status" || r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "expected authenticated status request", http.StatusUnauthorized)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(lanternclient.Status{PeerID: "running-peer", StateDir: root}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	if err := daemon.WriteConfigFile(config, daemon.ConfigFile{
+		Addr: strings.TrimPrefix(server.URL, "http://"), DataDir: root, P2PPort: 41501,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		var out bytes.Buffer
+		if err := runSetup([]string{"--config", config, "--json"}, strings.NewReader(""), &out); err != nil {
+			t.Fatalf("setup: %v; output: %s", err, &out)
+		}
+		var result struct {
+			Ready  bool                 `json:"daemon_ready"`
+			Daemon lanternclient.Status `json:"daemon"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if !result.Ready || result.Daemon.PeerID != "running-peer" {
+			t.Fatalf("unexpected setup result: %s", &out)
+		}
+	}
+	after, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("setup rewrote the existing daemon config")
 	}
 }

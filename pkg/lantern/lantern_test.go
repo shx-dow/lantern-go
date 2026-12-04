@@ -10,8 +10,11 @@ import (
 	"time"
 
 	libpcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	mocknet "github.com/libp2p/go-libp2p/p2p/net/mock"
 	"github.com/multiformats/go-multiaddr"
+	"github.com/shx-dow/lantern-go/internal/p2p"
 )
 
 var errTest = errors.New("test error")
@@ -235,78 +238,87 @@ func TestResolvePeerRejectsGarbage(t *testing.T) {
 	}
 }
 
-// A paired device whose cached address has gone stale is found through the
-// pairing's rendezvous. Before this fallback existed, resolvePeer stopped at
-// the cache and reported a device that was online as "not on this network".
 func TestResolvePeerUsesThePairedLookupWhenNoAddressIsKnown(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
+	checkPairedLookup(t, false)
+}
+
+func TestResolvePeerRecoversFromAStaleAddress(t *testing.T) {
+	checkPairedLookup(t, true)
+}
+
+func checkPairedLookup(t *testing.T, stale bool) {
+	t.Helper()
+	ln, err := New(Config{DataDir: t.TempDir(), Bootstrap: []string{"none"}, NoMDNS: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	// A well-formed peer ID with no host behind it: the only way to name it is
-	// the paired lookup.
-	key, _, err := libpcrypto.GenerateEd25519Key(rand.Reader)
+	other, err := New(Config{DataDir: t.TempDir(), Bootstrap: []string{"none"}, NoMDNS: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := peer.IDFromPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr, err := multiaddr.NewMultiaddr("/ip4/192.0.2.10/tcp/41000")
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { other.Close() })
+	target := other.Node().Host.ID()
 
+	if stale {
+		// A local port with no Lantern device stands in for the old route.
+		addr, err := multiaddr.NewMultiaddr("/ip4/127.0.0.1/tcp/1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.Node().Host.Peerstore().AddAddr(target, addr, time.Minute)
+		ln.WithKnownAddrs(func(string) []string { return []string{addr.String()} })
+	}
 	called := false
 	ln.WithPairedLookup(func(_ context.Context, id peer.ID) (peer.AddrInfo, error) {
 		called = true
 		if id != target {
 			t.Errorf("paired lookup asked for %s, want %s", id, target)
 		}
-		return peer.AddrInfo{ID: id, Addrs: []multiaddr.Multiaddr{addr}}, nil
+		return peer.AddrInfo{ID: id, Addrs: other.Node().Host.Addrs()}, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := ln.resolvePeer(ctx, target.String())
+	if err != nil {
+		t.Fatalf("resolve peer through paired lookup: %v", err)
+	}
+	if !called || info.ID != target || len(ln.Node().Host.Network().ConnsToPeer(target)) == 0 {
+		t.Fatalf("did not connect to %s through paired lookup: %+v", target, info)
+	}
+}
+
+// A successful dial through a known address avoids a discovery lookup.
+func TestResolvePeerPrefersAKnownAddressOverThePairedLookup(t *testing.T) {
+	net := mocknet.New()
+	t.Cleanup(func() { _ = net.Close() })
+
+	caller, err := net.GenPeer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := net.GenPeer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := net.LinkAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	target := other.ID()
+	caller.Peerstore().AddAddrs(target, other.Addrs(), time.Minute)
+	ln := &Lantern{node: &p2p.Node{Host: caller}}
+	ln.WithPairedLookup(func(context.Context, peer.ID) (peer.AddrInfo, error) {
+		t.Fatal("the paired lookup ran before the known address connected")
+		return peer.AddrInfo{}, nil
 	})
 
 	info, err := ln.resolvePeer(context.Background(), target.String())
 	if err != nil {
-		t.Fatalf("resolvePeer ignored the paired lookup: %v", err)
-	}
-	if !called {
-		t.Fatal("the paired lookup was not consulted")
-	}
-	if info.ID != target || len(info.Addrs) != 1 || info.Addrs[0].String() != addr.String() {
-		t.Fatalf("resolvePeer returned %+v, want %s at %s", info, target, addr)
-	}
-}
-
-// The fallback is last: a fresher address from the peerstore must win, and the
-// lookup must not run at all.
-func TestResolvePeerPrefersAKnownAddressOverThePairedLookup(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
-	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
-
-	other, err := New(Config{DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { other.Close() })
-
-	ln.Node().Host.Peerstore().AddAddrs(other.Node().Host.ID(), other.Node().Host.Addrs(), time.Minute)
-	ln.WithPairedLookup(func(context.Context, peer.ID) (peer.AddrInfo, error) {
-		t.Error("the paired lookup ran even though a peerstore address was known")
-		return peer.AddrInfo{}, nil
-	})
-
-	info, err := ln.resolvePeer(context.Background(), other.Node().Host.ID().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(info.Addrs) == 0 {
-		t.Fatal("resolved the peer with no address")
+	if info.ID != target || caller.Network().Connectedness(target) != network.Connected {
+		t.Fatalf("did not connect to %s through a known address: %+v", target, info)
 	}
 }
