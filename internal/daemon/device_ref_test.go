@@ -10,36 +10,6 @@ import (
 
 const refTestPeerID = "12D3KooWTestPeerID00000000000000000000000000000000"
 
-// TestUnknownDeviceIsNotFoundAndNamed is the negative control for device
-// reference resolution. An unmatched ref used to be passed through to the p2p
-// layer, which answered 502 "failed to parse peer ID" or "node not ready":
-// neither names the device the caller typed, and neither says the device is
-// simply not paired.
-func TestUnknownDeviceIsNotFoundAndNamed(t *testing.T) {
-	h := newTrustHandler(t, TrustEntry{PeerID: refTestPeerID, Alias: "laptop"})
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/peers/desktop/files", nil)
-	req.SetPathValue("id", "desktop")
-	rec := httptest.NewRecorder()
-	h.getRemoteFiles(rec, req)
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("got %d, want 404; body: %s", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(body.Error, `no paired device named "desktop"`) {
-		t.Errorf("error does not name the device: %q", body.Error)
-	}
-	if !strings.Contains(body.Error, "lantern trust list") {
-		t.Errorf("error does not say how to see paired devices: %q", body.Error)
-	}
-}
-
 // Every path that takes a device reference must answer the same way: a 404
 // that names the ref, not a downstream parse or connection error. This is
 // coverage for the ordering fix, not a pre-fix control.
@@ -70,8 +40,17 @@ func TestEveryDeviceRefPathNamesUnknownDevice(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("got %d, want 404; body: %s", rec.Code, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), `no paired device named \"desktop\"`) {
-				t.Errorf("error does not name the device: %s", rec.Body.String())
+			var body struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode error response: %v", err)
+			}
+			if !strings.Contains(body.Error, `no paired device named "desktop"`) {
+				t.Errorf("error does not name the device: %q", body.Error)
+			}
+			if !strings.Contains(body.Error, "lantern trust list") {
+				t.Errorf("error does not say how to see paired devices: %q", body.Error)
 			}
 		})
 	}

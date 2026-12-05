@@ -149,9 +149,12 @@ func TestAuditSizeCapRefusedBeforeContent(t *testing.T) {
 		t.Fatalf("a write exactly at the cap must be allowed: %v", err)
 	}
 	// One byte over is not.
-	_, _, err := provider.WriteFS(fsCtx(t), pi, filepath.Join(root, "over.txt"), make([]byte, cap+1), false)
-	if err == nil {
+	over := filepath.Join(root, "over.txt")
+	if _, _, err := provider.WriteFS(fsCtx(t), pi, over, make([]byte, cap+1), false); err == nil {
 		t.Fatal("one byte over the cap must be refused")
+	}
+	if _, err := os.Stat(over); !os.IsNotExist(err) {
+		t.Fatalf("an oversize write must leave no destination, stat error = %v", err)
 	}
 }
 

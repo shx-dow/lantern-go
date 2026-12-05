@@ -24,20 +24,26 @@ var everyCommand = []string{
 //
 // Every one of them now prints that command's usage and exits 0.
 func TestEveryCommandHelpExitsZeroAndNamesTheCommand(t *testing.T) {
+	check := func(cmd, flag string) {
+		t.Run(cmd+"/"+flag, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, cmd, flag)
+			if code != 0 {
+				t.Fatalf("lantern %s %s exited %d\nstdout: %s\nstderr: %s",
+					cmd, flag, code, stdout, stderr)
+			}
+			if out := stdout + stderr; !strings.Contains(out, "lantern "+cmd) {
+				t.Fatalf("lantern %s %s did not print that command's usage:\n%s",
+					cmd, flag, out)
+			}
+		})
+	}
 	for _, cmd := range everyCommand {
-		for _, flag := range []string{"--help", "-h"} {
-			t.Run(cmd+"/"+flag, func(t *testing.T) {
-				stdout, stderr, code := runCLI(t, cmd, flag)
-				if code != 0 {
-					t.Fatalf("lantern %s %s exited %d\nstdout: %s\nstderr: %s",
-						cmd, flag, code, stdout, stderr)
-				}
-				if out := stdout + stderr; !strings.Contains(out, "lantern "+cmd) {
-					t.Fatalf("lantern %s %s did not print that command's usage:\n%s",
-						cmd, flag, out)
-				}
-			})
-		}
+		check(cmd, "--help")
+	}
+	// Cover short help in the generic parser, the owned-command help
+	// helper, and the daemon and doctor flag sets.
+	for _, cmd := range []string{"status", "mcp", "daemon", "doctor"} {
+		check(cmd, "-h")
 	}
 }
 

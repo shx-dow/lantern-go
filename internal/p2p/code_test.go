@@ -36,14 +36,16 @@ func TestValidateCodeRejectsOtherShapes(t *testing.T) {
 
 func TestNormalizeCodeStripsSeparators(t *testing.T) {
 	const canonical = "0123456789abcdef0123456789abcdef"
-	for _, in := range []string{
-		canonical,
-		"0123-4567-89ab-cdef-0123-4567-89ab-cdef",
-		" 0123456789ABCDEF0123456789abcdef ",
-		"0123 4567 89ab cdef 0123 4567 89ab cdef",
+	for in, want := range map[string]string{
+		canonical: canonical,
+		"0123-4567-89ab-cdef-0123-4567-89ab-cdef": canonical,
+		" 0123456789ABCDEF0123456789abcdef ":      canonical,
+		"0123 4567 89ab cdef 0123 4567 89ab cdef": canonical,
+		"9f3k": "9f3k",
+		"":     "",
 	} {
-		if got := NormalizeCode(in); got != canonical {
-			t.Errorf("NormalizeCode(%q) = %q, want %q", in, got, canonical)
+		if got := NormalizeCode(in); got != want {
+			t.Errorf("NormalizeCode(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

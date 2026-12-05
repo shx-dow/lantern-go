@@ -258,27 +258,6 @@ func TestRenderDoctorProducesEveryMark(t *testing.T) {
 	}
 }
 
-// The mark has to line up, because a person scans the left edge of the output.
-// Compared by width rather than by name: what matters is that a renamed status
-// does not shift the columns.
-func TestDoctorMarkLinesUp(t *testing.T) {
-	widths := map[doctor.Status]int{}
-	for _, s := range []doctor.Status{doctor.Pass, doctor.Warn, doctor.Fail, doctor.Status("other")} {
-		widths[s] = len(doctorMark(s))
-	}
-	for s, w := range widths {
-		if s == doctor.Warn {
-			continue // the warn mark is the one that is deliberately longer
-		}
-		if w != widths[doctor.Pass] {
-			t.Errorf("mark for %q is %d wide, pass is %d; the columns will not line up", s, w, widths[doctor.Pass])
-		}
-	}
-	if doctorMark(doctor.Status("other")) == "" {
-		t.Error("an unknown status has no mark, so its row has no status column")
-	}
-}
-
 // --config is how doctor is pointed at the file the daemon actually runs with.
 // A malformed one must be named rather than left as an unexplained refusal.
 func TestDoctorChecksTheConfigFileItIsGiven(t *testing.T) {

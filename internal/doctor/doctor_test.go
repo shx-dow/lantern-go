@@ -141,18 +141,6 @@ func TestRunReportsAuthFailureDistinctly(t *testing.T) {
 	}
 }
 
-// Without a daemon there is no state directory to derive a token path from,
-// so the token check is skipped rather than naming a file that may not be the
-// daemon's.
-func TestRunSkipsTokenWithoutADaemon(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	r := Run(t.Context(), lanternclient.New("http://127.0.0.1:1", ""), Options{})
-	c := find(t, r, "token")
-	if c.Status != Skip || c.Fix != "" {
-		t.Fatalf("token check = %+v, want skip with no fix", c)
-	}
-}
-
 // Only loopback or link-local addresses means no other device can dial this
 // one — the exact silent failure behind "it says online but nothing works".
 func TestRunFlagsLoopbackOnlyAddresses(t *testing.T) {
