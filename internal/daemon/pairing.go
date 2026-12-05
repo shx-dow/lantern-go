@@ -157,7 +157,16 @@ func (h *Handler) postPairingRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := node.RedeemInvitation(r.Context(), req.Invitation, h.deviceName)
+	var expected peer.ID
+	if value := r.PathValue("peer_id"); value != "" {
+		expected, err = peer.Decode(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid expected peer ID: %w", err))
+			return
+		}
+	}
+
+	res, err := node.RedeemInvitationFrom(r.Context(), req.Invitation, h.deviceName, expected)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

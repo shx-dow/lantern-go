@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -97,7 +98,7 @@ func runPair(c *lanternclient.Client, opts cliOptions) {
 		fatal(opts.jsonOut, err)
 	}
 	if opts.pairReadPath != "" {
-		err := verifyPairRead(c, res.PeerID, opts.pairReadPath)
+		err := verifyPairRead(context.Background(), c, res.PeerID, opts.pairReadPath)
 		if opts.jsonOut {
 			result := struct {
 				lanternclient.PairResult
@@ -166,8 +167,8 @@ func existingPairing(c *lanternclient.Client, peerID string) (lanternclient.Pair
 	return lanternclient.PairResult{}, fmt.Errorf("no local pairing for peer %s", peerID)
 }
 
-func verifyPairRead(c *lanternclient.Client, peerID, path string) error {
-	chunk, err := c.Read(peerID, path, 0, 1)
+func verifyPairRead(ctx context.Context, c *lanternclient.Client, peerID, path string) error {
+	chunk, err := c.ReadContext(ctx, peerID, path, 0, 1)
 	if err != nil {
 		return err
 	}

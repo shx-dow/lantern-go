@@ -143,6 +143,42 @@ func TestPairingOnePastePairsBothDevices(t *testing.T) {
 	}
 }
 
+func TestPairingRedeemFromChecksInviterBeforeSendingSecret(t *testing.T) {
+	base := t.TempDir()
+	source := newPairingDevice(t, base, "source", "source")
+	reader := newPairingDevice(t, base, "reader", "reader")
+	connect(t, reader, source)
+
+	inv, err := source.client.PairInvite(0)
+	if err != nil {
+		t.Fatalf("mint invitation: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if _, err := reader.client.PairRedeemFrom(ctx, inv.Invitation, reader.node); err == nil ||
+		!strings.Contains(err.Error(), "different device than the expected inviter") {
+		t.Fatalf("redeem with mismatched inviter: %v", err)
+	}
+	if _, ok := source.store.Get(reader.node); ok {
+		t.Fatal("source recorded a pairing after the mismatch")
+	}
+	if _, ok := reader.store.Get(source.node); ok {
+		t.Fatal("reader recorded a pairing after the mismatch")
+	}
+
+	// The same invitation must still work: a request that had reached the
+	// source with the secret would already have burned it.
+	if _, err := reader.client.PairRedeemFrom(ctx, inv.Invitation, source.node); err != nil {
+		t.Fatalf("redeem with the correct inviter: %v", err)
+	}
+	if _, ok := source.store.Get(reader.node); !ok {
+		t.Fatal("source did not record the pairing")
+	}
+	if _, ok := reader.store.Get(source.node); !ok {
+		t.Fatal("reader did not record the pairing")
+	}
+}
+
 // A redeemer that already has read-write on the inviter keeps it. The
 // invitation grants read; it cannot narrow what is already there.
 func TestPairingDoesNotDemoteAnExistingGrant(t *testing.T) {

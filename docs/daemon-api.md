@@ -43,6 +43,13 @@ Probes use the same connection recovery as paired file operations. If known
 addresses fail, the daemon looks up the paired device through its distributed
 discovery rendezvous before dialing again.
 
+## Redeem a pairing invitation from a known device
+
+`POST /v1/pairing/redeem-from/{peer_id}` takes the same invitation body as
+`POST /v1/pairing/redeem`. Use it when the caller knows the inviter's peer ID
+from a trusted channel, as `lantern onboard` does over SSH. The daemon rejects
+a different discovery result before sending the invitation secret.
+
 ## Read a file
 
 ```sh
