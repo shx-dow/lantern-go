@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	manet "github.com/multiformats/go-multiaddr/net"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -190,7 +191,12 @@ func TestPairingRedeemFromAddressesWithoutDiscovery(t *testing.T) {
 	}
 	var addrs []string
 	for _, addr := range source.ln.Node().Host.Addrs() {
-		addrs = append(addrs, addr.String())
+		if manet.IsIPLoopback(addr) {
+			addrs = append(addrs, addr.String())
+		}
+	}
+	if len(addrs) == 0 {
+		t.Fatal("source has no loopback listen address")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -201,8 +207,12 @@ func TestPairingRedeemFromAddressesWithoutDiscovery(t *testing.T) {
 	if result.PeerID != source.node {
 		t.Fatalf("paired with %s, want %s", result.PeerID, source.node)
 	}
-	if entry, ok := reader.store.Get(source.node); !ok || len(entry.Addrs) == 0 {
-		t.Fatal("reader did not record the pairing and the connected address")
+	entry, ok := reader.store.Get(source.node)
+	if !ok {
+		t.Fatal("reader did not record the pairing")
+	}
+	if len(entry.Addrs) != 0 {
+		t.Fatalf("reader cached loopback addresses: %v", entry.Addrs)
 	}
 	if _, ok := source.store.Get(reader.node); !ok {
 		t.Fatal("source did not record the pairing")
