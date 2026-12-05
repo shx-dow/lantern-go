@@ -222,6 +222,30 @@ Two things are deliberately not in the file:
 
 ### Noninteractive setup for agents
 
+When the agent has noninteractive SSH access to the serving device, run
+`onboard` on the reading device. Both devices need Lantern on `PATH`, and the
+serving device needs a POSIX login shell and an SSH host key already trusted
+by the reading device.
+
+```sh
+lantern onboard --source laptop --shared-dirs '~/Projects/demo' --verify-read notes.md --json
+```
+
+The command starts or reuses both daemons, checks whether each device has
+paired with the other, and verifies a read from the chosen file. It passes
+the invitation in memory and uses the peer ID returned over SSH to identify
+the inviter before sending the secret. Omit `--shared-dirs` if the serving device
+already shares the folder. The single quotes in the example leave `~` for
+Lantern to expand on the serving device.
+
+The JSON result includes `source_paired`, `reader_paired`, and
+`read_verified`. On failure, `failed_step` identifies where it stopped.
+Rerun after fixing the failure. If both pairings already exist, the command
+checks the read without minting another invitation.
+
+If the agent reaches the devices through separate command channels, run the
+individual commands below.
+
 Run this on each device where the agent can execute commands:
 
 ```sh

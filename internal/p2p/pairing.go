@@ -244,6 +244,12 @@ func (n *Node) context() context.Context {
 // has recorded this device, and the result says who this device just paired
 // with.
 func (n *Node) RedeemInvitation(ctx context.Context, invitationText, deviceName string) (PairResult, error) {
+	return n.RedeemInvitationFrom(ctx, invitationText, deviceName, "")
+}
+
+// RedeemInvitationFrom checks the inviter's peer ID before sending the
+// invitation secret. An empty expected peer ID permits ordinary redemption.
+func (n *Node) RedeemInvitationFrom(ctx context.Context, invitationText, deviceName string, expected peer.ID) (PairResult, error) {
 	inv, err := parseInvitation(invitationText)
 	if err != nil {
 		return PairResult{}, err
@@ -257,6 +263,9 @@ func (n *Node) RedeemInvitation(ctx context.Context, invitationText, deviceName 
 		return PairResult{}, fmt.Errorf("find the device that minted this invitation (are both devices online?): %w", err)
 	}
 	id := pi.ID
+	if expected != "" && id != expected {
+		return PairResult{}, errors.New("discovery returned a different device than the expected inviter")
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
 	defer cancel()

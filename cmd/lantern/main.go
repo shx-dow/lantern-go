@@ -48,6 +48,7 @@ var ownedSubcommands = map[string]bool{
 	"doctor":   true,
 	"identity": true,
 	"mcp":      true,
+	"onboard":  true,
 	"setup":    true,
 	"version":  true,
 }
@@ -148,6 +149,8 @@ func usageFor(name string) string {
 		return doctorUsage
 	case "mcp":
 		return mcpserver.Usage
+	case "onboard":
+		return onboardUsage
 	case "setup":
 		return setupUsage
 	case "service":
@@ -248,6 +251,13 @@ func main() {
 				return
 			}
 			runOrExit(runMCP(ctx, rest, os.Stdin, os.Stdout))
+			return
+		case "onboard":
+			if wantsHelp(rest) {
+				fmt.Fprint(os.Stderr, onboardUsage)
+				return
+			}
+			runOrExit(runOnboard(ctx, rest, os.Stdout))
 			return
 		case "setup":
 			if wantsHelp(rest) {
@@ -625,7 +635,8 @@ func usage() {
     get <device>:<path> [dest]   copy a file from a paired device (verified)
     push <device>:<path> <local> copy a local file or directory to a paired device
     ui                           open the daemon's page in a browser
-    setup                        write the daemon config for this device
+    setup                        configure and start this device
+    onboard                      set up two devices over SSH and verify a read
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)

@@ -404,6 +404,46 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           description: Pairing is not configured on this daemon.
+  /v1/pairing/redeem-from/{peer_id}:
+    post:
+      summary: Redeem a pairing invitation from a known peer
+      description: |-
+        Checks that discovery found the expected peer before sending the secret. On
+        success that device has recorded this one, and this device records it
+        back at tier `read`, which makes the pairing mutual. An existing
+        pairing keeps its tier and name.
+
+        A refusal names the reason: expired, already used, or unknown to that
+        device (usually because its daemon restarted).
+      parameters:
+        - name: peer_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invitation]
+              properties:
+                invitation:
+                  type: string
+      responses:
+        '200':
+          description: Both devices are now paired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Pairing is not configured on this daemon.
   /v1/files:
     get:
       summary: List local shared-dir files
