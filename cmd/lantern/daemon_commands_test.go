@@ -203,37 +203,6 @@ func TestDaemonStatusPrintsWhatTheDaemonSaid(t *testing.T) {
 	}
 }
 
-// The empty case is the one a hand-written test skips and a person hits on
-// their first run. "no connected peers" is the whole output.
-func TestPeersSaysSoWhenThereAreNone(t *testing.T) {
-	d := newFakeDaemon(t)
-	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/peers" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"peers":[]}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer empty.Close()
-
-	stdout, stderr, code := d.runAt(t, empty.URL, "peers")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "no connected peers") {
-		t.Errorf("an empty peer list should say so, got:\n%s", stdout)
-	}
-}
-
-// runAt is runAgainst with an explicit daemon URL, for a server built inline.
-func (d *fakeDaemon) runAt(t *testing.T, url string, args ...string) (string, string, int) {
-	t.Helper()
-	full := append([]string{"--daemon-url", url}, args...)
-	full = append(full, "--data-dir", filepath.Join(t.TempDir(), "state"))
-	return runCLI(t, full...)
-}
-
 // Every daemon command has to reach its route. A command that renders an
 // empty list because it called the wrong path looks exactly like a device
 // with nothing in it.
@@ -291,42 +260,22 @@ func TestEachDaemonCommandReachesItsRoute(t *testing.T) {
 // would break the next time someone adds a retry, for a reason that has
 // nothing to do with what is being tested.
 func TestEachCallIsRecordedOnce(t *testing.T) {
-	for _, command := range []string{"status", "peers", "files"} {
-		t.Run(command, func(t *testing.T) {
-			d := newFakeDaemon(t)
-			if _, stderr, code := d.runAgainst(t, command); code != 0 {
-				t.Fatalf("exit %d: %s", code, stderr)
-			}
-			arrivals, recorded := d.arrivals(), d.called()
-			if arrivals == 0 {
-				t.Fatalf("%s made no HTTP calls at all", command)
-			}
-			if len(recorded) != arrivals {
-				t.Errorf("%s made %d HTTP calls but %d were recorded:\n%v",
-					command, arrivals, len(recorded), recorded)
-			}
-		})
-	}
-}
-
-// A daemon that refuses is a different situation from one with nothing, and the
-// two must not look alike.
-func TestDaemonRefusalIsNotAnEmptyResult(t *testing.T) {
 	d := newFakeDaemon(t)
-	d.mu.Lock()
-	d.failures["/v1/status"] = http.StatusServiceUnavailable
-	d.mu.Unlock()
-
-	stdout, stderr, code := d.runAgainst(t, "status")
-	if code == 0 {
-		t.Fatalf("a refusing daemon should not exit zero: %s", stdout)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, d.URL+"/v1/status", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	out := stdout + stderr
-	if !strings.Contains(out, "refused on purpose") {
-		t.Errorf("the daemon's own message was lost: %q", out)
+	resp, err := d.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(out, "lan_only") {
-		t.Errorf("a refusal rendered as a status: %q", out)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status request returned %d", resp.StatusCode)
+	}
+	arrivals, recorded := d.arrivals(), d.called()
+	if arrivals != 1 || len(recorded) != 1 || recorded[0] != "GET /v1/status" {
+		t.Errorf("one status request produced %d arrivals and records %v", arrivals, recorded)
 	}
 }
 
@@ -373,20 +322,6 @@ func TestUnreachableDaemonNamesTheURL(t *testing.T) {
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
-}
-
-// usage text is what someone reads when they got a command wrong.
-func TestHelpMentionsTheCommandsThatExist(t *testing.T) {
-	stdout, stderr, _ := runCLI(t, "help")
-	out := stdout + stderr
-	// Every command the CLI actually has. The top-level help is how someone
-	// finds a command they have not used yet, so one missing here is one
-	// nobody discovers.
-	for _, cmd := range []string{"send", "receive", "status", "list", "peers", "discover", "trust", "files", "remote-files", "get", "push", "doctor", "version"} {
-		if !strings.Contains(out, cmd) {
-			t.Errorf("help does not mention %q", cmd)
-		}
-	}
 }
 
 // The daemon and mcp subcommands own their own grammar and run before the

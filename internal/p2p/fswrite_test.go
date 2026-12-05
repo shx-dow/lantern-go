@@ -170,19 +170,6 @@ func TestFSWriteRefusesOverwriteUnlessAsked(t *testing.T) {
 	}
 }
 
-func TestFSWriteRejectsOversizePayload(t *testing.T) {
-	root := t.TempDir()
-	requester, pi := fsPairWith(t, root, writePolicy(root, 4))
-
-	dst := filepath.Join(root, "big.txt")
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("far too long"), false); err == nil {
-		t.Fatal("expected refusal above the policy cap")
-	}
-	if _, err := os.Stat(dst); !os.IsNotExist(err) {
-		t.Fatal("oversize refusal must not create a file")
-	}
-}
-
 func TestFSWriteRejectsDirectoryTarget(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "subdir")

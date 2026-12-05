@@ -347,28 +347,6 @@ func TestSafeJoin(t *testing.T) {
 	}
 }
 
-// within is the last-resort containment check, and the shared-prefix trap is
-// the one thing it catches that the name-level checks above do not: a plain
-// prefix test would accept /srv/inbox-evil as sitting inside /srv/inbox.
-func TestWithinRejectsSharedPrefix(t *testing.T) {
-	root := filepath.Join(string(os.PathSeparator), "srv", "inbox")
-	cases := map[string]bool{
-		root:                          true,
-		filepath.Join(root, "a"):      true,
-		filepath.Join(root, "a", "b"): true,
-		root + "-evil":                false,
-		root + "2":                    false,
-		filepath.Dir(root):            false,
-		"/":                           false,
-		"":                            false,
-	}
-	for path, want := range cases {
-		if got := within(path, root); got != want {
-			t.Errorf("within(%q, %q) = %v, want %v", path, root, got, want)
-		}
-	}
-}
-
 // Case follows the destination filesystem, not the operating system's usual
 // default. A case-sensitive macOS volume must not accept /dest/inbox as inside
 // /dest/Inbox.

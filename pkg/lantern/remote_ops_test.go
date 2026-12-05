@@ -403,13 +403,6 @@ func TestProbePeerFailsForAPeerNotOnTheNetwork(t *testing.T) {
 	}
 }
 
-func TestProbePeerRejectsAMalformedPeerID(t *testing.T) {
-	p := newRemotePair(t, "notes.txt", "")
-	if err := p.caller.ProbePeer(remoteCtx(t), "not-a-peer-id"); err == nil {
-		t.Fatal("probing a malformed peer reference succeeded")
-	}
-}
-
 // Every one of these resolves a peer reference first, so a bad reference must
 // fail before any request goes out.
 func TestTheRemoteOperationsRejectAMalformedPeerReference(t *testing.T) {

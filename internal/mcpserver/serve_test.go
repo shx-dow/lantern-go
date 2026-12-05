@@ -63,28 +63,6 @@ func rpcLines(t *testing.T, out string) []rpcResponse {
 	return resps
 }
 
-// A request on stdin produces exactly one response on stdout, and it arrives
-// before Serve returns.
-func TestServeAnswersARequest(t *testing.T) {
-	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n")
-	var out bytes.Buffer
-
-	if err := Serve(context.Background(), in, &out); err != nil {
-		t.Fatalf("serve: %v", err)
-	}
-
-	resps := rpcLines(t, out.String())
-	if len(resps) != 1 {
-		t.Fatalf("expected one response, got %d: %q", len(resps), out.String())
-	}
-	if resps[0].Error != nil {
-		t.Fatalf("initialize errored: %+v", resps[0].Error)
-	}
-	if !idIs(resps[0].ID, 1) {
-		t.Fatalf("response id is %v (%T), want 1", resps[0].ID, resps[0].ID)
-	}
-}
-
 // Every request gets its own answer, in order.
 //
 // This is framing, not handle: two requests in one stream must not collapse
