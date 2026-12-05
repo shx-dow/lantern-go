@@ -21,6 +21,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/multiformats/go-multiaddr"
 	"github.com/shx-dow/lantern-go/internal/protocol"
 )
 
@@ -244,12 +245,12 @@ func (n *Node) context() context.Context {
 // has recorded this device, and the result says who this device just paired
 // with.
 func (n *Node) RedeemInvitation(ctx context.Context, invitationText, deviceName string) (PairResult, error) {
-	return n.RedeemInvitationFrom(ctx, invitationText, deviceName, "")
+	return n.RedeemInvitationFrom(ctx, invitationText, deviceName, peer.AddrInfo{})
 }
 
-// RedeemInvitationFrom checks the inviter's peer ID before sending the
-// invitation secret. An empty expected peer ID permits ordinary redemption.
-func (n *Node) RedeemInvitationFrom(ctx context.Context, invitationText, deviceName string, expected peer.ID) (PairResult, error) {
+// RedeemInvitationFrom tries known addresses and checks the inviter's peer ID
+// before sending the secret. An empty expected peer permits ordinary redemption.
+func (n *Node) RedeemInvitationFrom(ctx context.Context, invitationText, deviceName string, expected peer.AddrInfo) (PairResult, error) {
 	inv, err := parseInvitation(invitationText)
 	if err != nil {
 		return PairResult{}, err
@@ -258,24 +259,11 @@ func (n *Node) RedeemInvitationFrom(ctx context.Context, invitationText, deviceN
 		return PairResult{}, ErrPairExpired
 	}
 
-	pi, err := n.discover(ctx, pairLookupKey(inv.Secret), true)
+	raw, pi, err := n.openInvitationStream(ctx, pairLookupKey(inv.Secret), expected)
 	if err != nil {
-		return PairResult{}, fmt.Errorf("find the device that minted this invitation (are both devices online?): %w", err)
+		return PairResult{}, err
 	}
 	id := pi.ID
-	if expected != "" && id != expected {
-		return PairResult{}, errors.New("discovery returned a different device than the expected inviter")
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
-	defer cancel()
-	if err := n.Host.Connect(ctx, pi); err != nil {
-		return PairResult{}, fmt.Errorf("reach the other device: %w", err)
-	}
-	raw, err := n.Host.NewStream(ctx, id, PairProtocolID)
-	if err != nil {
-		return PairResult{}, fmt.Errorf("open pairing stream: %w", err)
-	}
 	defer raw.Close()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 
@@ -302,6 +290,52 @@ func (n *Node) RedeemInvitationFrom(ctx context.Context, invitationText, deviceN
 		addrs = append(addrs, a.String())
 	}
 	return PairResult{PeerID: resp.PeerID, DeviceName: resp.DeviceName, Tier: resp.Tier, Addrs: addrs}, nil
+}
+
+// openInvitationStream can fall back to discovery while the invitation is
+// still unused. Once a stream opens, the caller sends the secret at most once.
+func (n *Node) openInvitationStream(ctx context.Context, lookupKey string, expected peer.AddrInfo) (network.Stream, peer.AddrInfo, error) {
+	var directErr error
+	if expected.ID != "" && len(expected.Addrs) > 0 {
+		directCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		stream, err := n.dialPairStream(directCtx, expected)
+		cancel()
+		if err == nil {
+			expected.Addrs = []multiaddr.Multiaddr{stream.Conn().RemoteMultiaddr()}
+			return stream, expected, nil
+		}
+		directErr = fmt.Errorf("dial supplied pairing addresses: %w", err)
+		if ctx.Err() != nil {
+			return nil, peer.AddrInfo{}, ctx.Err()
+		}
+	}
+
+	pi, err := n.discover(ctx, lookupKey, true)
+	if err != nil {
+		return nil, peer.AddrInfo{}, errors.Join(directErr,
+			fmt.Errorf("find the device that minted this invitation (are both devices online?): %w", err))
+	}
+	if expected.ID != "" && pi.ID != expected.ID {
+		return nil, peer.AddrInfo{}, errors.New("discovery returned a different device than the expected inviter")
+	}
+	stream, err := n.dialPairStream(ctx, pi)
+	if err != nil {
+		return nil, peer.AddrInfo{}, errors.Join(directErr, err)
+	}
+	return stream, pi, nil
+}
+
+func (n *Node) dialPairStream(ctx context.Context, pi peer.AddrInfo) (network.Stream, error) {
+	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
+	defer cancel()
+	if err := n.Host.Connect(ctx, pi); err != nil {
+		return nil, fmt.Errorf("reach the other device: %w", err)
+	}
+	stream, err := n.Host.NewStream(ctx, pi.ID, PairProtocolID)
+	if err != nil {
+		return nil, fmt.Errorf("open pairing stream: %w", err)
+	}
+	return stream, nil
 }
 
 func (n *Node) servePair(raw network.Stream) {

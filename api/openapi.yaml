@@ -408,7 +408,8 @@ paths:
     post:
       summary: Redeem a pairing invitation from a known peer
       description: |-
-        Checks that discovery found the expected peer before sending the secret. On
+        Tries any supplied multiaddresses before discovery and checks the expected
+        peer ID before sending the secret. On
         success that device has recorded this one, and this device records it
         back at tier `read`, which makes the pairing mutual. An existing
         pairing keeps its tier and name.
@@ -431,6 +432,11 @@ paths:
               properties:
                 invitation:
                   type: string
+                addrs:
+                  type: array
+                  items:
+                    type: string
+                  description: Multiaddresses for the expected peer, learned through a trusted channel.
       responses:
         '200':
           description: Both devices are now paired.

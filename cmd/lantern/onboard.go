@@ -152,7 +152,7 @@ func onboard(ctx context.Context, source, readPath, dirs string, result *onboard
 		if inv.Invitation == "" {
 			return errors.New("serving device did not return a pairing invitation")
 		}
-		paired, err := client.PairRedeemFrom(ctx, inv.Invitation, sourceID.String())
+		paired, err := client.PairRedeemFromAddresses(ctx, inv.Invitation, sourceID.String(), remote.Daemon.Addrs)
 		if err != nil {
 			return err
 		}
