@@ -47,8 +47,10 @@ discovery rendezvous before dialing again.
 
 `POST /v1/pairing/redeem-from/{peer_id}` takes the same invitation body as
 `POST /v1/pairing/redeem`. Use it when the caller knows the inviter's peer ID
-from a trusted channel, as `lantern onboard` does over SSH. The daemon rejects
-a different discovery result before sending the invitation secret.
+from a trusted channel, as `lantern onboard` does over SSH. An optional
+`addrs` array supplies the inviter's multiaddresses from that channel. The
+daemon tries them before discovery and checks the peer ID before sending
+the invitation secret.
 
 ## Read a file
 

@@ -1,7 +1,7 @@
 package daemon
 
 // Pairing by invitation, from the daemon's side: the decision to accept a
-// redeemed invitation, and the two local API routes that mint and redeem one.
+// redeemed invitation, and the local API routes that mint and redeem one.
 // The wire protocol lives in internal/p2p. See ADR 0006.
 
 import (
@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/multiformats/go-multiaddr"
 	"github.com/shx-dow/lantern-go/internal/p2p"
 )
 
@@ -92,7 +93,8 @@ type pairInvitationResponse struct {
 }
 
 type pairRedeemRequest struct {
-	Invitation string `json:"invitation"`
+	Invitation string   `json:"invitation"`
+	Addrs      []string `json:"addrs,omitempty"`
 }
 
 type pairRedeemResponse struct {
@@ -157,13 +159,24 @@ func (h *Handler) postPairingRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var expected peer.ID
+	var expected peer.AddrInfo
 	if value := r.PathValue("peer_id"); value != "" {
-		expected, err = peer.Decode(value)
+		expected.ID, err = peer.Decode(value)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid expected peer ID: %w", err))
 			return
 		}
+	} else if len(req.Addrs) > 0 {
+		writeError(w, http.StatusBadRequest, errors.New("pairing addresses require an expected peer ID"))
+		return
+	}
+	for _, value := range req.Addrs {
+		addr, err := multiaddr.NewMultiaddr(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("invalid pairing multiaddress"))
+			return
+		}
+		expected.Addrs = append(expected.Addrs, addr)
 	}
 
 	res, err := node.RedeemInvitationFrom(r.Context(), req.Invitation, h.deviceName, expected)
@@ -189,10 +202,8 @@ func (h *Handler) postPairingRedeem(w http.ResponseWriter, r *http.Request) {
 		_, _ = store.SetAlias(res.PeerID, pairingAlias(res.DeviceName, res.PeerID))
 	}
 	if len(res.Addrs) > 0 {
-		// The invitation named where the inviter was reachable, which is the
-		// freshest address this device has. A failure here only costs a
-		// discovery round trip later, so it is not reported as a pairing
-		// failure.
+		// Cache the inviter's addresses for later file operations. A save
+		// failure leaves those operations to discover the address again.
 		_ = store.UpdateAddrs(res.PeerID, res.Addrs)
 	}
 

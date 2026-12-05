@@ -234,7 +234,10 @@ lantern onboard --source laptop --shared-dirs '~/Projects/demo' --verify-read no
 The command starts or reuses both daemons, checks whether each device has
 paired with the other, and verifies a read from the chosen file. It passes
 the invitation in memory and uses the peer ID returned over SSH to identify
-the inviter before sending the secret. Omit `--shared-dirs` if the serving device
+the inviter before sending the secret. It tries the serving device's
+addresses returned over SSH before falling back to discovery. This can pair
+a Windows reader with a serving device in WSL2 NAT when the Windows reader
+can reach its Lantern port. Omit `--shared-dirs` if the serving device
 already shares the folder. The single quotes in the example leave `~` for
 Lantern to expand on the serving device.
 

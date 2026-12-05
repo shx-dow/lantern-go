@@ -571,12 +571,22 @@ func (c *Client) PairRedeem(invitation string) (PairResult, error) {
 // PairRedeemFrom redeems only with the expected peer. Using a distinct route
 // makes older daemons refuse the request rather than ignore the peer ID.
 func (c *Client) PairRedeemFrom(ctx context.Context, invitation, peerID string) (PairResult, error) {
+	return c.PairRedeemFromAddresses(ctx, invitation, peerID, nil)
+}
+
+// PairRedeemFromAddresses tries addresses supplied by a trusted channel before
+// discovery. The daemon verifies the peer ID before sending the invitation.
+func (c *Client) PairRedeemFromAddresses(ctx context.Context, invitation, peerID string, addrs []string) (PairResult, error) {
 	if strings.TrimSpace(peerID) == "" {
 		return PairResult{}, errors.New("expected peer ID is required")
 	}
 	var res PairResult
 	path := "/v1/pairing/redeem-from/" + url.PathEscape(peerID)
-	return res, c.roundTripWith(ctx, c.pair, http.MethodPost, path, map[string]any{"invitation": invitation}, &res)
+	body := struct {
+		Invitation string   `json:"invitation"`
+		Addrs      []string `json:"addrs,omitempty"`
+	}{Invitation: invitation, Addrs: addrs}
+	return res, c.roundTripWith(ctx, c.pair, http.MethodPost, path, body, &res)
 }
 
 // Files lists local shared-dir files.

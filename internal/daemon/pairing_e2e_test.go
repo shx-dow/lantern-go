@@ -179,6 +179,36 @@ func TestPairingRedeemFromChecksInviterBeforeSendingSecret(t *testing.T) {
 	}
 }
 
+func TestPairingRedeemFromAddressesWithoutDiscovery(t *testing.T) {
+	base := t.TempDir()
+	source := newPairingDevice(t, base, "source", "source")
+	reader := newPairingDevice(t, base, "reader", "reader")
+
+	inv, err := source.client.PairInvite(0)
+	if err != nil {
+		t.Fatalf("mint invitation: %v", err)
+	}
+	var addrs []string
+	for _, addr := range source.ln.Node().Host.Addrs() {
+		addrs = append(addrs, addr.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	result, err := reader.client.PairRedeemFromAddresses(ctx, inv.Invitation, source.node, addrs)
+	if err != nil {
+		t.Fatalf("redeem through supplied addresses: %v", err)
+	}
+	if result.PeerID != source.node {
+		t.Fatalf("paired with %s, want %s", result.PeerID, source.node)
+	}
+	if entry, ok := reader.store.Get(source.node); !ok || len(entry.Addrs) == 0 {
+		t.Fatal("reader did not record the pairing and the connected address")
+	}
+	if _, ok := source.store.Get(reader.node); !ok {
+		t.Fatal("source did not record the pairing")
+	}
+}
+
 // A redeemer that already has read-write on the inviter keeps it. The
 // invitation grants read; it cannot narrow what is already there.
 func TestPairingDoesNotDemoteAnExistingGrant(t *testing.T) {
