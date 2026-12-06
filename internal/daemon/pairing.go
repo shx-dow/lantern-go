@@ -2,7 +2,7 @@ package daemon
 
 // Pairing by invitation, from the daemon's side: the decision to accept a
 // redeemed invitation, and the local API routes that mint and redeem one.
-// The wire protocol lives in internal/p2p. See ADR 0006.
+// The wire protocol lives in internal/p2p.
 
 import (
 	"errors"

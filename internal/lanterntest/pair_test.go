@@ -116,15 +116,7 @@ func TestEachDeviceHasItsOwnIdentity(t *testing.T) {
 	}
 }
 
-// A share code authorises a transfer on its own. The file does not have to sit
-// in a shared root, and the holder does not have to be paired, because
-// presenting the code is what authorises the transfer — CONTEXT.md calls it "a
-// capability in its own right, independent of any tier", and SECURITY.md
-// carves the same case out of its vulnerability list.
-//
-// The first draft of this test asserted the opposite, that a device serving no
-// roots hands over nothing. It failed, and the code was right: that assertion
-// would have asked the product to refuse the transfer it is designed to make.
+// A share code authorises a transfer independently of pairings and shared roots.
 func TestAShareCodeAuthorisesOnItsOwn(t *testing.T) {
 	outside := t.TempDir()
 	path := filepath.Join(outside, "gift.txt")

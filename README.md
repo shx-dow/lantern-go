@@ -91,9 +91,8 @@ Expand-Archive ".\lantern_${version}_windows-amd64.zip" .
 .\windows-amd64\lantern.exe version
 ```
 
-An archive contains the binary and the documentation it links to: `README.md`,
-`LICENSE`, `SECURITY.md`, `CONTEXT.md`, and `docs/`. `lantern version` prints the
-release version, commit, and build date.
+An archive contains the binary, this guide, the license, the security policy,
+and the daemon API guide and OpenAPI contract.
 
 ## First run
 
@@ -457,22 +456,6 @@ previous files are kept beside them as `*.pre-restore-*`. Shared directories,
 `--writable-dirs`, and the bearer token belong to the machine, not the identity,
 and are not restored.
 
-## What holds, on every route
-
-- The receiving device resolves the destination, inside its own roots
-- Nothing is placed until the sender's digest matches the bytes that arrived
-- An existing file or directory is never replaced without an explicit request
-- Content is staged and renamed, so a failure leaves the destination as it was
-- Permissions come from the directory the content lands in, never widened and
-  never taken from the sender
-
-A pairing grants `read` by default. `read-write` is a separate, deliberate
-grant, and writes are off entirely unless the daemon runs with `--allow-writes`.
-Both gates must pass.
-
-Full model, and what counts as a defect:
-[`CONTEXT.md`](CONTEXT.md) and [the README's security notes](#security-notes).
-
 ## When something is not working
 
 Run `lantern doctor` first. Every check is read-only, and the failures it exists
@@ -513,81 +496,9 @@ starting them.
 
 ## Development
 
-```sh
-gofmt -w .
-go mod tidy
-go vet ./...
-go test ./...
-go test -race ./...
-```
-
-CI runs `staticcheck` on Linux. The test suite runs on Linux, Windows, and
-macOS, each with `go test -race`.
-
-What a pull request needs, and how to report a problem:
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-The framing and the AEAD have fuzz targets, because both trust a length or a
-nonce that arrived over a connection. They run their seed corpus as part of
-`go test`, and search nightly:
-
-```sh
-go test -run XXX -fuzz FuzzReadMetadata -fuzztime 30s ./internal/protocol
-```
-
-A nightly run is a workflow you can start by hand from the Actions tab. It
-discovers targets with `go test -list`, so a new one is covered the day it is
-written rather than the day someone remembers to add it.
-
-Design decisions that the code does not explain, and why they went that way, are
-in [`docs/adr/`](docs/adr/). Two to read first:
-
-- [0002](docs/adr/0002-new-pairings-default-to-read.md) if a paired device
-  stopped being able to push after an upgrade
-- [0003](docs/adr/0003-content-without-a-digest-is-refused.md) if a push **to**
-  this device stopped working after an upgrade
-
-## Security notes
-
-To report a suspected vulnerability, use
-[private advisory](SECURITY.md). What follows is the model, not a report
-channel.
-
-A paired device can read inside that device's shared roots. That is the read
-path working as designed, and it lasts until the pairing is removed. Shared roots
-are a hard boundary: paths outside them, including through a symbolic link, are
-refused.
-
-Pairing is not capability. What a paired device may do is chosen per device and
-survives a reboot:
-
-```sh
-lantern trust add <peer-id> [alias]                # paired, reads only
-lantern trust add <peer-id> nas --tier read-write  # and it may write here
-lantern trust tier <alias> read                    # revoke its writes
-lantern trust tier <alias> none                    # paired, nothing works
-lantern trust roots <alias> ~/inbox                # it may write only there
-lantern trust list                                 # each device's tier
-lantern trust remove <peer-id>                     # revoke entirely
-```
-
-`trust roots` may only narrow a device's writable set. A root outside
-`--writable-dirs` is rejected, so an edited pairing record cannot name its way
-past the operator's bound. The policy is enforced in the libp2p stream handler,
-not only at the HTTP layer, so a peer cannot bypass it by dialing directly.
-
-A share code is a bearer secret, not a short human PIN. Whoever holds one can
-consume that share. Requests prove possession with a challenge response before
-a share is consumed, chunks use AES-GCM with fresh nonces, and a completed
-transfer is checked against a full-file SHA-256.
-
-Reads are encrypted and authenticated by the libp2p transport. A push has no
-application-layer key exchange of its own, because there is no share code to
-derive a key from. A per-pairing key is planned and does not exist yet.
-
-**Upgrade senders before receivers.** A new sender can still push to an
-un-upgraded receiver, because the old build ignores the added field. The reverse
-order breaks pushes at once.
+See the [contributor guide](https://github.com/shx-dow/lantern-go/blob/main/CONTRIBUTING.md)
+for submitting a change. See the [security policy](SECURITY.md) for access
+boundaries, vulnerability reporting, and upgrade order.
 
 ## Licence
 

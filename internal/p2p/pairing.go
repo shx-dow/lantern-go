@@ -4,7 +4,7 @@ package p2p
 // leaving both devices paired at read.
 //
 // The invitation is a bearer capability, so it is deliberately narrow: one
-// pairing, one use, short-lived, and held only in memory. See ADR 0006.
+// pairing, one use, short-lived, and held only in memory.
 
 import (
 	"context"

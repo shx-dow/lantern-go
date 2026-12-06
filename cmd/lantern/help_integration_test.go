@@ -66,6 +66,21 @@ func TestTopLevelHelpListsEveryCommand(t *testing.T) {
 	}
 }
 
+func TestListingHelpExplainsTheDirectoryMarker(t *testing.T) {
+	for _, command := range []string{"files", "remote-files"} {
+		t.Run(command, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, "help", command)
+			if code != 0 {
+				t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+			}
+			help := strings.Join(strings.Fields(stdout+" "+stderr), " ")
+			if !strings.Contains(help, `ending in "/" is a directory`) {
+				t.Errorf("help does not explain the trailing slash: %s", help)
+			}
+		})
+	}
+}
+
 // `help trust` used to print the top-level usage, because only the subcommands
 // with their own argument grammar had a usageFor entry.
 func TestHelpTopicShowsThatCommandsUsage(t *testing.T) {

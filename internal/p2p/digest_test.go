@@ -18,20 +18,6 @@ import (
 	"github.com/shx-dow/lantern-go/internal/storage"
 )
 
-// CONTEXT.md requires that "nothing is placed until the digest of what arrived
-// has been verified". Before this change neither route did that:
-//
-//   - push had no digest field at all. The receiver hashed what arrived only to
-//     hand the hash back, and the sender noticed a mismatch after the bytes were
-//     already renamed or expanded into place.
-//   - read and fetch guarded the comparison with "if the peer sent a digest", so
-//     a peer that omitted one skipped verification and the file was renamed in
-//     as a completed transfer.
-//
-// These tests pin the refusal, and they pin that the refusal leaves nothing
-// behind: a leftover partial or a landed tree is what made the old behaviour
-// expensive rather than merely wrong.
-
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

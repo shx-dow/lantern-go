@@ -8,6 +8,35 @@ import (
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
+func TestListingCommandsRenderRootsAndEntries(t *testing.T) {
+	const stamp = "2026-11-15T10:00:00Z"
+	const roots = `{"files":[{"name":"/share/old reports","is_dir":true},{"name":"/share/current","is_dir":true}]}`
+	const entries = `{"files":[{"name":"old reports","mod_time":"` + stamp + `","is_dir":true},{"name":"empty","mod_time":"` + stamp + `","is_dir":false}]}`
+	for _, args := range [][]string{{"files"}, {"remote-files", "nas"}} {
+		t.Run(args[0], func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				dir  string
+				body string
+				want string
+			}{
+				{"roots", "./", roots, "/share/old reports\n/share/current\n"},
+				{"directory", "archive", entries, "old reports/ - " + stamp + "\nempty 0 " + stamp + "\n"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					stdout, stderr, code := drive(t, newEmptyDaemon(t, tc.body), append(args, tc.dir)...)
+					if code != 0 {
+						t.Fatalf("exit %d: %s", code, stderr)
+					}
+					if stdout != tc.want {
+						t.Errorf("stdout = %q, want %q", stdout, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
 // A listing where "archive" and "notes.md" look alike is a listing that gets
 // people to ask `get` for a directory, which copies files only. The slash is
 // the only signal a terminal has.

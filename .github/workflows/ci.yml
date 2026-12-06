@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -27,7 +29,30 @@ jobs:
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Check whitespace
-        run: git diff --check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            BASE=$(git hash-object -t tree /dev/null)
+          fi
+          git diff --check "$BASE" HEAD
+      - name: Check MCP and daemon client dependencies
+        run: |
+          set -euo pipefail
+          module=$(go list -m)
+          for package in ./internal/mcpserver ./pkg/lanternclient; do
+            dependencies=$(go list -deps "$package")
+            unexpected=$(printf '%s\n' "$dependencies" |
+              awk -v prefix="$module/" '
+                index($0, prefix) == 1 {
+                  path = substr($0, length(prefix) + 1)
+                  if (path !~ /^(internal\/(mcpserver|paths|version)|pkg\/lanternclient)$/) print $0
+                }')
+            if [ -n "$unexpected" ]; then
+              printf '%s imports packages outside the daemon API client boundary:\n%s\n' "$package" "$unexpected"
+              exit 1
+            fi
+          done
       # The workflow files themselves, not just the Go.
       #
       # A malformed run block fails its workflow before any job starts, so a

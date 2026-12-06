@@ -15,9 +15,6 @@ Do not open a public issue for a suspected vulnerability. A public issue is
 visible to everyone before a fix exists, and a proof of concept is often the
 part that helps someone else.
 
-Private reporting is enabled on this repository. If that link does not load, the
-repository settings have changed since this file was written.
-
 ### What to include
 
 - What an attacker can do, and what they need in order to do it
@@ -69,20 +66,10 @@ not grant:
   share. That is what a share code is.
 - DoS against your own daemon, or a peer you chose to pair.
 
-The vocabulary for all of these is in [`CONTEXT.md`](CONTEXT.md).
-
 ## Known limitations
 
-**No independent audit.** Nobody outside this project has reviewed the write
-path. An internal adversarial pass found two issues, both fixed: an absent
-digest was treated as a verified copy (`384b753`), and a pushed directory was
-world-accessible inside a private root (`ab0223b`). It is still not an
-independent audit.
-
-**Writes are the newer half.** Reads are encrypted and authenticated by the
-libp2p transport. A push has no application-layer key exchange of its own,
-because there is no share code to derive a key from. A per-pairing key is
-planned and does not exist yet.
+The write path has had no independent audit. Paired operations use libp2p's
+encrypted, authenticated transport.
 
 **Pairings outlive their purpose.** A pairing is long-lived and grants nothing
 beyond `read` by default, but it has no natural end point. Revoke one you no
@@ -105,16 +92,6 @@ daemon through an SSH tunnel or a TLS proxy.
 
 ## Version compatibility
 
-Releases are alpha only. No version is supported, so there is no version table
-to maintain and nothing carries a compatibility promise. `main` is the only
-thing that exists.
-
-One compatibility fact matters to a reporter, because it changes what a failure
-means. A **sender** older than the digest contract cannot push to a current
-device: its content carries no digest, and unverifiable content is refused. A
-push failing that way is the digest check working, not a defect. The refusal
-names the protocol revision. See
-[ADR 0003](docs/adr/0003-content-without-a-digest-is-refused.md).
-
-For upgrade order and the rest of the model's guarantees, see the
-[README](README.md#security-notes).
+For pushes between older builds, upgrade sending devices first. A sender
+that predates mandatory digests cannot push to a receiver that enforces them.
+The receiver's error identifies the required filesystem protocol revision.

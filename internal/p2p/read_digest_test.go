@@ -11,13 +11,6 @@ import (
 	"github.com/shx-dow/lantern-go/internal/protocol"
 )
 
-// CONTEXT.md requires that nothing is placed until the digest of what arrived
-// has been verified, and a download is a landing route like any other. A read
-// response used to carry no digest at all, so a download could only check the
-// size it was told by the same peer it was checking. These tests pin the
-// digest onto the read response itself, covering exactly the bytes that were
-// sent, so a caller can verify a chunk before writing it.
-
 // readRaw performs one OpRead over a bare stream and returns the response
 // header with the content that followed it. It exists so the wire shape can be
 // asserted directly, rather than through the client that decodes it.
