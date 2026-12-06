@@ -183,8 +183,7 @@ type FSResponse struct {
 	// confirm the copy. On an OpResolveShare it is the digest of the file being
 	// offered, and it is the digest the fetching device verifies against before
 	// placing anything. On an OpRead it is the digest of the content bytes that
-	// follow this frame, so a download can verify a chunk before it writes it;
-	// see ADR 0005.
+	// follow this frame, so a download can verify a chunk before it writes it.
 	SHA256 string `json:"sha256,omitempty"`
 
 	// Version is the fs protocol revision the responder speaks, sent on every
@@ -905,16 +904,7 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
-	// Verify the bytes against the digest the sender computed, and do it before
-	// anything is renamed or expanded. Everything above this point touched only
-	// the staging file; everything below it becomes visible at the destination.
-	// This is the check CONTEXT.md requires ("nothing is placed until the digest
-	// of what arrived has been verified") and the one the push route was
-	// missing: the sender used to learn of a mismatch only after the tree had
-	// already landed, and nothing removed it.
-	//
-	// The absence of a digest was refused before the content arrived; what is
-	// left is whether these particular bytes are the ones that were promised.
+	// Verify while the bytes are still in the staging file.
 	if got := hex.EncodeToString(hasher.Sum(nil)); !strings.EqualFold(got, req.SHA256) {
 		// The staging file is removed by the deferred cleanup above, so a
 		// mismatch leaves the destination exactly as it was.

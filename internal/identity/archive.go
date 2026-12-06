@@ -8,8 +8,8 @@
 //
 // That makes a backup a secret rather than a convenience. The archive is
 // encrypted with a passphrase the operator chooses, and it carries no
-// plaintext key bytes. The token and the machine's settings are deliberately
-// not included; see docs/adr/0008-identity-backup-is-an-encrypted-archive.md.
+// plaintext key bytes. The token and the machine's settings stay with the
+// device.
 package identity
 
 import (

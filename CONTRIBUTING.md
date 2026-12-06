@@ -13,38 +13,13 @@ easier to review, test, and undo than a broad one.
 - **Non-obvious bug or behaviour change**: open an issue and agree on the
   approach first. A pull request that solves the wrong problem costs more than
   the discussion would have.
-- **A design decision the code cannot explain**: add a record in
-  [`docs/adr/`](docs/adr/) with the next free number. Say what was decided and
-  why the alternatives lost.
 
 ## Build and check
 
-Fast loop, while iterating:
-
-```sh
-gofmt -l .          # must print nothing
-go vet ./...
-go test -short ./...
-```
-
-`-short` skips tests that measure a deadline, wait for a TTL, or move
-megabytes over a real stream. It is a feedback loop, not a release gate. Use it
-to find a red test quickly, then run the full suite.
-
-Before a pull request:
-
-```sh
-go test -race ./...
-staticcheck ./...
-```
-
-CI runs the full suite, without `-short`, on Linux, macOS, and Windows, plus
-Staticcheck on Linux. A change that passes only on the machine it was written
-on is not passing.
-
-Fuzz targets run their seed corpus as part of `go test` and search nightly. A
-new parser or framing layer should come with one; see the
-[fuzz workflow](.github/workflows/fuzz.yml) for how targets are discovered.
+Run `go test -short ./...` for quick feedback. The
+[CI workflow](.github/workflows/ci.yml) defines the required checks, and the
+[fuzz workflow](.github/workflows/fuzz.yml) discovers the fuzz targets.
+Add a fuzz target when introducing a parser or framing layer.
 
 ## What a pull request needs
 
@@ -71,12 +46,6 @@ chore(deps): bump go-libp2p
 ```
 
 The body explains why the change exists. The diff already shows what changed.
-
-## Dependencies
-
-Dependabot opens grouped minor and patch updates weekly. Major versions arrive
-as separate pull requests, because a breaking change needs its own review and
-its own CI run.
 
 ## Security
 

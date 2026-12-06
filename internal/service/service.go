@@ -1,6 +1,6 @@
 // Package service installs and inspects the per-user daemon service: a
 // systemd user unit on Linux, a launchd user agent on macOS, and a per-user
-// startup entry on Windows. See ADR 0007.
+// startup entry on Windows.
 //
 // The package never elevates. Everything it writes belongs to the user who
 // ran it, because the identity key, the trust store, the token, and the shared

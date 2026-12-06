@@ -224,12 +224,10 @@ jobs:
           set -euo pipefail
           stage="dist/${{ matrix.goos }}-${{ matrix.goarch }}"
           base="lantern_${TAG}_${{ matrix.goos }}-${{ matrix.goarch }}"
-          # README links to CONTEXT.md, SECURITY.md, and the files under docs/
-          # with relative paths. Ship them so an unpacked archive is readable
-          # offline. LICENSE alone was not enough, and the links resolved to
-          # nothing in the download.
           cp LICENSE README.md SECURITY.md "$stage/"
-          cp -R CONTEXT.md docs "$stage/"
+          mkdir -p "$stage/docs" "$stage/api"
+          cp docs/daemon-api.md "$stage/docs/"
+          cp api/openapi.yaml "$stage/api/"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             (cd dist && zip -q -r "$base.zip" "${{ matrix.goos }}-${{ matrix.goarch }}")
           else
@@ -322,12 +320,7 @@ jobs:
           fi
           # The README links to these by relative path. A download that cannot
           # follow them is not the documentation the repository publishes.
-          for f in \
-            README.md LICENSE SECURITY.md CONTEXT.md \
-            docs/daemon-api.md \
-            docs/adr/0001-directory-push-expands-receiver-side.md \
-            docs/adr/0002-new-pairings-default-to-read.md \
-            docs/adr/0003-content-without-a-digest-is-refused.md; do
+          for f in README.md LICENSE SECURITY.md docs/daemon-api.md api/openapi.yaml; do
             if [ ! -f "$top/$f" ]; then
               echo "::error::archive is missing $f"
               exit 1

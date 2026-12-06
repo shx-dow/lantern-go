@@ -11,12 +11,7 @@ is not a fix. -->
 
 ## Verification
 
-- [ ] `gofmt -l .` prints nothing
-- [ ] `go vet ./...` is clean
-- [ ] `go test -race ./...` passes
-- [ ] `git diff --check` is clean
-
-<!-- Also list anything you did not check. -->
+<!-- List checks you ran and anything you could not verify. -->
 
 ## Impact
 

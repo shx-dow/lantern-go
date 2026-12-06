@@ -5,10 +5,8 @@
 // and none of them depend on how the destination was named on the command
 // line.
 //
-// This is the receiving side of the read path. CONTEXT.md requires that
-// nothing is placed until the digest of what arrived has been verified, so
-// every chunk is checked against the digest the serving device sent, and the
-// destination only appears once the whole file has arrived.
+// Each chunk is verified against the serving device's digest before writing.
+// The destination appears once the whole file has arrived.
 package download
 
 import (
