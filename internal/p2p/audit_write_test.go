@@ -413,8 +413,11 @@ func TestAuditSymlinkAtDestinationAfterConsentIsRefused(t *testing.T) {
 	if got, _ := os.ReadFile(outside); string(got) != "original" {
 		t.Fatalf("symlink planted after consent was followed: %q", got)
 	}
-	if resp.Error == "" && resp.Entry != nil {
-		t.Log("note: the rename replaced the symlink rather than following it, which is also safe")
+	if resp.Error == "" {
+		t.Fatal("write without overwrite succeeded over an existing symlink")
+	}
+	if target, err := os.Readlink(dst); err != nil || target != outside {
+		t.Fatalf("destination symlink changed: target %q, error %v", target, err)
 	}
 }
 
