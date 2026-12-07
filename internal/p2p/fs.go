@@ -1033,9 +1033,25 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	// destroyed what it was supposed to replace. Listing after the rename was
 	// wrong for the mirror-image reason: the sender saw "failed" for a push
 	// that had landed, and a retry then met "destination exists".
+	// Remember whether the destination existed when the walk began. A tree
+	// that appears during the walk was never seen by the decision that
+	// authorized an overwrite (and is never seen at all when overwrite is
+	// off), so moving it aside would silently delete another writer's work.
+	_, beforeErr := os.Lstat(dest)
+	destExisted := beforeErr == nil
+	if beforeErr != nil && !os.IsNotExist(beforeErr) {
+		return nil, beforeErr
+	}
 	entries, err := listTree(stage)
 	if err != nil {
 		return nil, err
+	}
+	_, afterErr := os.Lstat(dest)
+	if afterErr != nil && !os.IsNotExist(afterErr) {
+		return nil, afterErr
+	}
+	if (afterErr == nil) != destExisted {
+		return nil, fmt.Errorf("destination %s changed while the push was staged; nothing was replaced, so retry", dest)
 	}
 
 	var replaced string

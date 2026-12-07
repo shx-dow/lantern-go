@@ -414,3 +414,34 @@ func TestFSDirOverwriteKeepsTheOldTreeWhenTheListingFails(t *testing.T) {
 		t.Fatalf("the destination holds %q, not the tree it had before", got)
 	}
 }
+
+// A destination that appears while the staged tree is being walked was not
+// there when the push was authorized. Overwriting it would silently delete a
+// tree another writer just created, so the push is refused and that tree is
+// left alone.
+func TestFSDirOverwriteRefusesATreeThatAppearedDuringTheWalk(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	dest := filepath.Join(root, "photos")
+	old := listTree
+	listTree = func(stage string) ([]FSEntry, error) {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return nil, err
+		}
+		writeFile(t, filepath.Join(dest, "concurrent.txt"), "the other writer's tree")
+		return old(stage)
+	}
+	t.Cleanup(func() { listTree = old })
+
+	if _, _, err := pushDirOver(t, requester, pi, dest, true); err == nil {
+		t.Fatal("a destination that appeared during the walk must not be overwritten")
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "concurrent.txt"))
+	if err != nil {
+		t.Fatalf("the push deleted a tree that appeared during its walk: %v", err)
+	}
+	if string(got) != "the other writer's tree" {
+		t.Fatalf("the concurrent tree was changed: %q", got)
+	}
+}
