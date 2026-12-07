@@ -744,6 +744,9 @@ func TestRunChecksARemoteDaemonsFilesystemRemotely(t *testing.T) {
 			t.Fatalf("%s = %+v, want skip for a remote daemon", name, c)
 		}
 	}
+	if c := find(t, r, "firewall"); c.Status != Skip || !contains(c.Detail, "on the daemon's machine") {
+		t.Fatalf("firewall = %+v, want skip because the daemon is remote", c)
+	}
 	if r.Failed() {
 		t.Fatalf("a healthy remote daemon was reported unhealthy: %+v", r.Checks)
 	}
