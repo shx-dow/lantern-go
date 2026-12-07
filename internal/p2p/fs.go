@@ -1007,6 +1007,25 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 		return nil, err
 	}
 
+	if before != nil {
+		// On Windows, SameFile can look up an Lstat result's identity by
+		// path on first use. Capture it through a handle before staging,
+		// so a later rename cannot change which directory we compare.
+		dirHandle, err := os.Open(dest)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := dirHandle.Stat()
+		_ = dirHandle.Close()
+		if err != nil {
+			return nil, err
+		}
+		if !opened.IsDir() || !os.SameFile(before, opened) {
+			return nil, fmt.Errorf("destination %s changed before the push was staged; retry", dest)
+		}
+		before = opened
+	}
+
 	stage, err := os.MkdirTemp(dir, ".lantern-unpack-*")
 	if err != nil {
 		return nil, fmt.Errorf("stage expansion: %w", err)
