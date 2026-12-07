@@ -382,3 +382,35 @@ func TestFSDirWriteLeavesNothingWhenTheListingFails(t *testing.T) {
 		t.Fatalf("a failed listing left staging directories behind: %v", leftovers)
 	}
 }
+
+// An overwrite push that cannot describe its staged tree must leave the tree
+// that was already at the destination. Moving the old tree aside before the
+// listing made a failed push take the operator's directory with it: the
+// destination was gone, and the only copy sat at a random .lantern-replaced-*
+// name nothing points at.
+func TestFSDirOverwriteKeepsTheOldTreeWhenTheListingFails(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	dest := filepath.Join(root, "photos")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dest, "old.txt"), "the tree that was already there")
+
+	old := listTree
+	listTree = func(string) ([]FSEntry, error) { return nil, errors.New("walk failed") }
+	t.Cleanup(func() { listTree = old })
+
+	_, _, err := pushDirOver(t, requester, pi, dest, true)
+	if err == nil {
+		t.Fatal("a listing that fails must fail the push")
+	}
+	got, readErr := os.ReadFile(filepath.Join(dest, "old.txt"))
+	if readErr != nil {
+		t.Fatalf("the failed overwrite lost the tree that was already at the destination: %v", readErr)
+	}
+	if string(got) != "the tree that was already there" {
+		t.Fatalf("the destination holds %q, not the tree it had before", got)
+	}
+}

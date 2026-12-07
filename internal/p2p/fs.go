@@ -1023,6 +1023,21 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	// and moving it aside would end in removing it. A plain rename is left to
 	// the platform: it refuses a non-empty destination on Unix and any
 	// existing one on Windows.
+	//
+	// Describe the staged tree before the old tree is touched. The rename does
+	// not change a name, so this is the same listing the sender would receive
+	// afterwards, but a walk that fails now leaves the destination exactly as
+	// it was. Moving the old tree aside first made a failed listing remove the
+	// destination and leave its only copy at a random .lantern-replaced-* name
+	// that nothing points at; the push reported a failure that had already
+	// destroyed what it was supposed to replace. Listing after the rename was
+	// wrong for the mirror-image reason: the sender saw "failed" for a push
+	// that had landed, and a retry then met "destination exists".
+	entries, err := listTree(stage)
+	if err != nil {
+		return nil, err
+	}
+
 	var replaced string
 	if overwrite {
 		if _, err := os.Lstat(dest); err == nil {
@@ -1036,22 +1051,16 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 			}
 		}
 	}
-	// Describe the staged tree before it is placed. The rename does not change
-	// a name, so this is the same listing the sender would receive afterwards,
-	// but a walk that fails now leaves the destination untouched, and the
-	// failure it reports is true. Listing after the rename reported a failure
-	// for a tree that was already in place, so a sender saw "failed" for a
-	// push that had landed and a retry then met "destination exists".
-	entries, err := listTree(stage)
-	if err != nil {
-		return nil, err
-	}
 
 	if err := os.Rename(stage, dest); err != nil {
 		if replaced != "" {
 			// Put the old tree back; a failed push must not cost the
-			// operator the directory that was already there.
-			_ = os.Rename(replaced, dest)
+			// operator the directory that was already there. If even that
+			// fails, name the directory that still holds it, so the tree is
+			// recoverable rather than merely missing.
+			if restoreErr := os.Rename(replaced, dest); restoreErr != nil {
+				return nil, fmt.Errorf("place expanded tree: %w; the previous tree could not be restored and remains at %s: %v", err, replaced, restoreErr)
+			}
 		}
 		return nil, fmt.Errorf("place expanded tree: %w", err)
 	}
