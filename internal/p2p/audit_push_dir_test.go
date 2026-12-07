@@ -515,3 +515,23 @@ func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
 		t.Fatalf("a refused receipt left staging directories behind: %v", leftovers)
 	}
 }
+
+func TestFSDirOverwriteChecksDestinationAfterReceiptValidation(t *testing.T) {
+	root := t.TempDir()
+	dest := filepath.Join(root, "photos")
+	archive, cleanup, err := storage.ZipDirToTemp(writeTree(t, map[string]string{"incoming.txt": "incoming"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	_, err = expandArchive(archive, dest, writePerm{dir: 0o700, file: 0o600}, true, func([]FSEntry) error {
+		return os.Mkdir(dest, 0o700)
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {
+		t.Fatalf("expected destination change error, got %v", err)
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("destination changed: %v, %v", entries, err)
+	}
+}

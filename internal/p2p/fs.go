@@ -942,9 +942,9 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		// a listing over the cap used to be discarded after the expansion, so
 		// the tree landed and the sender was told the push failed. Refusing
 		// first keeps the answer and the filesystem in agreement.
-		entries, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(entries []FSEntry) error {
-			receipt := stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
-			if err := protocol.CheckMetadata(receipt); err != nil {
+		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(entries []FSEntry) error {
+			resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
+			if err := protocol.CheckMetadata(resp); err != nil {
 				return fmt.Errorf("the pushed tree has %d entries and its listing does not fit one %d-byte response; nothing was placed: %w", len(entries), protocol.MaxMetadataSize, err)
 			}
 			return nil
@@ -953,7 +953,6 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
 			return
 		}
-		resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
 	} else {
 		if req.Overwrite {
 			if err := os.Rename(tmpPath, resolved); err != nil {
@@ -997,7 +996,7 @@ var beforePlace = func(string) {}
 // touched. A caller that has to answer with that listing uses it to prove the
 // answer can be sent, so a reply that does not fit fails while nothing has
 // been placed.
-func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, confirm func([]FSEntry) error) ([]FSEntry, error) {
+func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validateReceipt func([]FSEntry) error) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
 	before, err := os.Lstat(dest)
@@ -1036,10 +1035,8 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, confirm
 		return nil, err
 	}
 
-	if confirm != nil {
-		if err := confirm(entries); err != nil {
-			return nil, err
-		}
+	if err := validateReceipt(entries); err != nil {
+		return nil, err
 	}
 
 	current, err := os.Lstat(dest)
