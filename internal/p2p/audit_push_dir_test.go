@@ -11,6 +11,7 @@ package p2p
 import (
 	"archive/zip"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -475,5 +476,42 @@ func TestFSDirOverwriteKeepsTheTreeSwappedInDuringTheWalk(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(dest, "keep.txt")); err != nil || string(got) != "replacement tree" {
 		t.Fatalf("replacement tree was changed: %q, %v", got, err)
+	}
+}
+
+// A push answers with a listing of the tree that landed, and that listing has
+// to fit one metadata frame. It used to be written after the expansion and its
+// error discarded, so a tree too large to describe landed and the sender was
+// told the push failed. The receipt is now proved to fit before the
+// destination is touched, so the answer and the filesystem agree.
+func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	// About 700 entries with long names, comfortably over the 64 KiB frame.
+	files := make(map[string]string, 700)
+	for i := 0; i < 700; i++ {
+		files[fmt.Sprintf("entry-%03d-%s.txt", i, strings.Repeat("x", 30))] = "x"
+	}
+	zipPath, cleanup, err := storage.ZipDirToTemp(writeTree(t, files))
+	if err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	defer cleanup()
+	archive, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(root, "big")
+	if _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false); err == nil {
+		t.Fatal("a tree whose receipt cannot be sent must be refused")
+	}
+	if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+		t.Fatalf("the tree was placed even though its receipt could not be sent: %v", statErr)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(root, ".lantern-unpack-*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("a refused receipt left staging directories behind: %v", leftovers)
 	}
 }

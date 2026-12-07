@@ -931,16 +931,29 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	beforePlace(resolved)
 
 	var resp FSResponse
+	digestHex := hex.EncodeToString(hasher.Sum(nil))
 	if req.Unpack {
 		// The archive's digest was verified against the bytes that arrived, so
 		// its contents are as trustworthy as a pushed file's. Expanding it is
 		// the last thing that happens before the tree lands.
-		entries, err := expandArchive(tmpPath, resolved, perm, req.Overwrite)
+		//
+		// The receipt is proved to fit before the tree is placed. The sender
+		// learns the outcome from one metadata frame, and that frame is capped;
+		// a listing over the cap used to be discarded after the expansion, so
+		// the tree landed and the sender was told the push failed. Refusing
+		// first keeps the answer and the filesystem in agreement.
+		entries, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(entries []FSEntry) error {
+			receipt := stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
+			if err := protocol.CheckMetadata(receipt); err != nil {
+				return fmt.Errorf("the pushed tree has %d entries and its listing does not fit one %d-byte response; nothing was placed: %w", len(entries), protocol.MaxMetadataSize, err)
+			}
+			return nil
+		})
 		if err != nil {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
 			return
 		}
-		resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: hex.EncodeToString(hasher.Sum(nil))})
+		resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
 	} else {
 		if req.Overwrite {
 			if err := os.Rename(tmpPath, resolved); err != nil {
@@ -979,7 +992,12 @@ var beforePlace = func(string) {}
 // half-expanded tree, and a failure removes the staging directory rather than
 // leaving debris where the tree should be. The staging directory is a sibling
 // so the final rename stays on one filesystem, which is what makes it atomic.
-func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEntry, error) {
+//
+// confirm, when set, sees the staged listing before the destination is
+// touched. A caller that has to answer with that listing uses it to prove the
+// answer can be sent, so a reply that does not fit fails while nothing has
+// been placed.
+func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, confirm func([]FSEntry) error) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
 	before, err := os.Lstat(dest)
@@ -1024,6 +1042,11 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	}
 	if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
 		return nil, fmt.Errorf("destination %s changed while the push was staged; retry", dest)
+	}
+	if confirm != nil {
+		if err := confirm(entries); err != nil {
+			return nil, err
+		}
 	}
 
 	var replaced string
