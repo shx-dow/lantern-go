@@ -138,10 +138,16 @@ type FileEntry struct {
 
 // Client talks to one lanternd over localhost HTTP.
 type Client struct {
-	base   string
-	token  string
-	api    *http.Client
-	stream *http.Client
+	base  string
+	token string
+	api   *http.Client
+	// transfer carries calls whose duration is bounded by how fast bytes move,
+	// not by a wall clock: the event stream, range reads, and pushes. The
+	// transport already bounds silence (fsiOTimeout in internal/p2p and the
+	// daemon's idle reads), so a whole-request deadline here would kill a
+	// transfer that is still making progress. A slow link would fail at the
+	// deadline and the retry would start over.
+	transfer *http.Client
 	// pair is api with a deadline wide enough for a redeem's discovery and
 	// dial. Only PairRedeem uses it.
 	pair *http.Client
@@ -166,11 +172,11 @@ const pairTimeout = 2 * time.Minute
 // New builds a client for base with token.
 func New(base, token string) *Client {
 	return &Client{
-		base:   strings.TrimSuffix(base, "/"),
-		token:  token,
-		api:    &http.Client{Timeout: DefaultTimeout},
-		stream: &http.Client{Timeout: 0},
-		pair:   &http.Client{Timeout: pairTimeout},
+		base:     strings.TrimSuffix(base, "/"),
+		token:    token,
+		api:      &http.Client{Timeout: DefaultTimeout},
+		transfer: &http.Client{Timeout: 0},
+		pair:     &http.Client{Timeout: pairTimeout},
 	}
 }
 
@@ -388,7 +394,7 @@ func (c *Client) OpenEventsStream(ctx context.Context) (*http.Response, error) {
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	c.setAuth(req)
-	resp, err := c.stream.Do(req)
+	resp, err := c.transfer.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("daemon /v1/events: %w (is lanternd running at %s?)", err, c.base)
 	}
@@ -649,7 +655,16 @@ type PushResult struct {
 // receiver stores it; an empty remotePath asks the daemon to use the source's
 // base name. A directory is archived and expanded on the receiver, replacing
 // any tree already there, so overwrite is required for an existing tree.
+//
+// Push uses the transfer client: the daemon archives, dials and sends before
+// answering, and on a slow link that outlasts a normal API call without ever
+// going idle.
 func (c *Client) Push(to, path, remotePath string, overwrite bool) (PushResult, error) {
+	return c.PushContext(context.Background(), to, path, remotePath, overwrite)
+}
+
+// PushContext is Push with cancellation for the HTTP request and response.
+func (c *Client) PushContext(ctx context.Context, to, path, remotePath string, overwrite bool) (PushResult, error) {
 	body := map[string]any{"to": to, "path": path}
 	if remotePath != "" {
 		body["remote_path"] = remotePath
@@ -658,7 +673,7 @@ func (c *Client) Push(to, path, remotePath string, overwrite bool) (PushResult, 
 		body["overwrite"] = true
 	}
 	var out PushResult
-	err := c.roundTrip(http.MethodPost, "/v1/pushes", body, &out)
+	err := c.roundTripWith(ctx, c.transfer, http.MethodPost, "/v1/pushes", body, &out)
 	return out, err
 }
 
@@ -691,6 +706,12 @@ func (c *Client) Read(peer, path string, offset, length int64) (ReadChunk, error
 }
 
 // ReadContext is Read with cancellation for the HTTP request and response.
+//
+// It uses the transfer client, so a range that keeps arriving is not cut off
+// by the API wall clock. The serving device already bounds silence, not the
+// total time, and this is the client half of that rule: an 8 MiB range on a
+// link slower than about 270 KB/s outlived DefaultTimeout and every chunk
+// failed, so a slow-but-working transfer could never finish.
 func (c *Client) ReadContext(ctx context.Context, peer, path string, offset, length int64) (ReadChunk, error) {
 	q := url.Values{}
 	q.Set("path", path)
@@ -699,7 +720,7 @@ func (c *Client) ReadContext(ctx context.Context, peer, path string, offset, len
 		q.Set("length", strconv.FormatInt(length, 10))
 	}
 	var chunk ReadChunk
-	err := c.roundTripWith(ctx, c.api, http.MethodGet,
+	err := c.roundTripWith(ctx, c.transfer, http.MethodGet,
 		"/v1/peers/"+url.PathEscape(peer)+"/read?"+q.Encode(), nil, &chunk)
 	if err != nil {
 		return ReadChunk{}, err

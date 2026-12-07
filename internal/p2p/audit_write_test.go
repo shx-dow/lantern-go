@@ -9,6 +9,8 @@ package p2p
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -325,13 +327,18 @@ func TestAuditConcurrentPushesNeverBlend(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Overwrite repeatedly with a different-length body while reading.
-	done := make(chan struct{})
+	// Overwrite repeatedly with a different-length body while reading. Each
+	// push is expected to succeed: an error here means the test stopped
+	// covering the race it names.
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		for i := 0; i < 20; i++ {
-			_, _, _ = requester.WriteFS(fsCtx(t), pi, dst, []byte(strings.Repeat("B", 10+i)), true)
+			if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte(strings.Repeat("B", 10+i)), true); err != nil {
+				done <- err
+				return
+			}
 		}
+		done <- nil
 	}()
 	for i := 0; i < 40; i++ {
 		got, err := os.ReadFile(dst)
@@ -343,7 +350,9 @@ func TestAuditConcurrentPushesNeverBlend(t *testing.T) {
 			t.Fatalf("read a blended file: %q", s)
 		}
 	}
-	<-done
+	if err := <-done; err != nil {
+		t.Fatalf("an overwrite push failed: %v", err)
+	}
 	assertNoTempDebris(t, root)
 }
 
@@ -374,7 +383,14 @@ func TestAuditSymlinkAtDestinationAfterConsentIsRefused(t *testing.T) {
 	if err := s.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := protocol.WriteMetadata(s, FSRequest{Op: OpWrite, Path: dst, ContentLen: 4}); err != nil {
+	// The digest is what a real sender sends, and it is mandatory: without it
+	// the receiver refuses the request before Ready, the handshake below never
+	// reaches the race, and this test used to skip while claiming to check it.
+	body := []byte("pwned")
+	sum := sha256.Sum256(body)
+	if err := protocol.WriteMetadata(s, FSRequest{
+		Op: OpWrite, Path: dst, ContentLen: int64(len(body)), SHA256: hex.EncodeToString(sum[:]),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var ack FSResponse
@@ -382,12 +398,12 @@ func TestAuditSymlinkAtDestinationAfterConsentIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ack.Error != "" {
-		t.Skipf("handshake refused before the race could be staged: %s", ack.Error)
+		t.Fatalf("the handshake refused a valid request before the race could be staged: %s", ack.Error)
 	}
 	if err := os.Symlink(outside, dst); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if err := protocol.WriteFull(s, []byte("pwned")); err != nil {
+	if err := protocol.WriteFull(s, body); err != nil {
 		t.Fatal(err)
 	}
 	var resp FSResponse
@@ -397,8 +413,11 @@ func TestAuditSymlinkAtDestinationAfterConsentIsRefused(t *testing.T) {
 	if got, _ := os.ReadFile(outside); string(got) != "original" {
 		t.Fatalf("symlink planted after consent was followed: %q", got)
 	}
-	if resp.Error == "" && resp.Entry != nil {
-		t.Log("note: the rename replaced the symlink rather than following it, which is also safe")
+	if resp.Error == "" {
+		t.Fatal("write without overwrite succeeded over an existing symlink")
+	}
+	if target, err := os.Readlink(dst); err != nil || target != outside {
+		t.Fatalf("destination symlink changed: target %q, error %v", target, err)
 	}
 }
 

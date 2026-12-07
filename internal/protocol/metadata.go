@@ -18,16 +18,33 @@ type TransferRequest struct {
 	Proof     []byte `json:"proof"`
 }
 
+// CheckMetadata reports whether v would fit in one metadata frame. Callers that
+// commit something irreversible before answering use it to fail first: a reply
+// that cannot be sent would otherwise report failure for a change that already
+// happened.
+func CheckMetadata(v any) error {
+	_, err := metadataPayload(v)
+	return err
+}
+
+func metadataPayload(v any) ([]byte, error) {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("marshal metadata: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > MaxMetadataSize {
+		return nil, fmt.Errorf("metadata size %d is outside the allowed range", len(payload))
+	}
+	return payload, nil
+}
+
 // WriteMetadata writes one length-delimited JSON metadata frame.
 // The frame is deliberately separate from the file stream so readers never
 // need a buffering JSON decoder before consuming file bytes.
 func WriteMetadata(w io.Writer, metadata any) error {
-	payload, err := json.Marshal(metadata)
+	payload, err := metadataPayload(metadata)
 	if err != nil {
-		return fmt.Errorf("marshal metadata: %w", err)
-	}
-	if len(payload) == 0 || len(payload) > MaxMetadataSize {
-		return fmt.Errorf("metadata size %d is outside the allowed range", len(payload))
+		return err
 	}
 
 	var header [4]byte

@@ -931,16 +931,28 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	beforePlace(resolved)
 
 	var resp FSResponse
+	digestHex := hex.EncodeToString(hasher.Sum(nil))
 	if req.Unpack {
 		// The archive's digest was verified against the bytes that arrived, so
 		// its contents are as trustworthy as a pushed file's. Expanding it is
 		// the last thing that happens before the tree lands.
-		entries, err := expandArchive(tmpPath, resolved, perm, req.Overwrite)
+		//
+		// The receipt is proved to fit before the tree is placed. The sender
+		// learns the outcome from one metadata frame, and that frame is capped;
+		// a listing over the cap used to be discarded after the expansion, so
+		// the tree landed and the sender was told the push failed. Refusing
+		// first keeps the answer and the filesystem in agreement.
+		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(entries []FSEntry) error {
+			resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
+			if err := protocol.CheckMetadata(resp); err != nil {
+				return fmt.Errorf("the pushed tree has %d entries and its listing does not fit one %d-byte response; nothing was placed: %w", len(entries), protocol.MaxMetadataSize, err)
+			}
+			return nil
+		})
 		if err != nil {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
 			return
 		}
-		resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: hex.EncodeToString(hasher.Sum(nil))})
 	} else {
 		if req.Overwrite {
 			if err := os.Rename(tmpPath, resolved); err != nil {
@@ -979,17 +991,39 @@ var beforePlace = func(string) {}
 // half-expanded tree, and a failure removes the staging directory rather than
 // leaving debris where the tree should be. The staging directory is a sibling
 // so the final rename stays on one filesystem, which is what makes it atomic.
-func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEntry, error) {
+//
+// confirm, when set, sees the staged listing before the destination is
+// touched. A caller that has to answer with that listing uses it to prove the
+// answer can be sent, so a reply that does not fit fails while nothing has
+// been placed.
+func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validateReceipt func([]FSEntry) error) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
-	// resolveWritePath already refused a destination that exists without
-	// overwrite, and it rejects a non-directory destination, so at this point
-	// either nothing is there or a directory is there and replacing it was
-	// explicitly granted.
-	if fi, err := os.Lstat(dest); err == nil && !fi.IsDir() {
-		return nil, fmt.Errorf("destination exists and is not a directory")
-	} else if err != nil && !os.IsNotExist(err) {
+	before, err := os.Lstat(dest)
+	if err == nil && (!overwrite || !before.IsDir()) {
+		return nil, fmt.Errorf("destination exists and cannot be replaced")
+	}
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
+	}
+
+	if before != nil {
+		// On Windows, SameFile can look up an Lstat result's identity by
+		// path on first use. Capture it through a handle before staging,
+		// so a later rename cannot change which directory we compare.
+		dirHandle, err := os.Open(dest)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := dirHandle.Stat()
+		_ = dirHandle.Close()
+		if err != nil {
+			return nil, err
+		}
+		if !opened.IsDir() || !os.SameFile(before, opened) {
+			return nil, fmt.Errorf("destination %s changed before the push was staged; retry", dest)
+		}
+		before = opened
 	}
 
 	stage, err := os.MkdirTemp(dir, ".lantern-unpack-*")
@@ -1013,47 +1047,50 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 		return nil, err
 	}
 
-	// Renaming over an existing directory works on Unix but fails on Windows,
-	// and a two-step swap would leave a window where dest does not exist. So an
-	// existing tree is moved aside first and only removed once the new one is
-	// in place, which keeps the old tree recoverable if the rename fails.
-	//
-	// Moving the destination aside is only for overwrite. With overwrite off a
-	// tree that appeared after the existence check was never seen by this push,
-	// and moving it aside would end in removing it. A plain rename is left to
-	// the platform: it refuses a non-empty destination on Unix and any
-	// existing one on Windows.
-	var replaced string
-	if overwrite {
-		if _, err := os.Lstat(dest); err == nil {
-			replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
-			if err != nil {
-				return nil, err
-			}
-			_ = os.Remove(replaced)
-			if err := os.Rename(dest, replaced); err != nil {
-				return nil, fmt.Errorf("replace destination: %w", err)
-			}
-		}
-	}
-	// Describe the staged tree before it is placed. The rename does not change
-	// a name, so this is the same listing the sender would receive afterwards,
-	// but a walk that fails now leaves the destination untouched, and the
-	// failure it reports is true. Listing after the rename reported a failure
-	// for a tree that was already in place, so a sender saw "failed" for a
-	// push that had landed and a retry then met "destination exists".
+	// List the staging tree before changing the destination, so a failed
+	// listing leaves an existing tree in place.
 	entries, err := listTree(stage)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := os.Rename(stage, dest); err != nil {
-		if replaced != "" {
-			// Put the old tree back; a failed push must not cost the
-			// operator the directory that was already there.
-			_ = os.Rename(replaced, dest)
+	if err := validateReceipt(entries); err != nil {
+		return nil, err
+	}
+
+	current, err := os.Lstat(dest)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
+		return nil, fmt.Errorf("destination %s changed while the push was staged; retry", dest)
+	}
+	var replaced string
+	if before != nil {
+		replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("place expanded tree: %w", err)
+		if err := os.Remove(replaced); err != nil {
+			return nil, err
+		}
+		if err := storage.PublishDirIfAbsent(dest, replaced); err != nil {
+			return nil, fmt.Errorf("replace destination: %w", err)
+		}
+		// A writer can swap the destination between Lstat and Rename.
+		// Check the object actually moved before allowing its removal.
+		moved, err := os.Lstat(replaced)
+		if err != nil || !os.SameFile(before, moved) {
+			return nil, restoreExpandedTree(dest, replaced, fmt.Errorf("destination %s changed during replacement; retry", dest))
+		}
+	}
+
+	if err := storage.PublishDirIfAbsent(stage, dest); err != nil {
+		err = fmt.Errorf("place expanded tree: %w", err)
+		if replaced != "" {
+			err = restoreExpandedTree(dest, replaced, err)
+		}
+		return nil, err
 	}
 	done = true
 	if replaced != "" {
@@ -1062,6 +1099,14 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	}
 
 	return entries, nil
+}
+
+// restoreExpandedTree keeps the backup if the destination is occupied.
+func restoreExpandedTree(dest, backup string, cause error) error {
+	if err := storage.PublishDirIfAbsent(backup, dest); err != nil {
+		return fmt.Errorf("%w; the previous tree remains at %s: %v", cause, backup, err)
+	}
+	return cause
 }
 
 // listTree describes the tree under root, relative to it. It is a variable so a
@@ -1127,17 +1172,13 @@ func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, ar
 }
 
 func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
-	defer cancel()
-
-	if err := n.Host.Connect(ctx, pi); err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("connect: %w", err)
-	}
-	raw, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("open stream: %w", err)
+		return FSEntry{}, nil, "", err
 	}
 	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Reset() })
+	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 
 	// The digest travels with the request so the receiving device can verify
@@ -1202,6 +1243,21 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 	return entry, resp.Entries, resp.SHA256, nil
 }
 
+// openFSStream limits connection setup. The caller controls the lifetime of
+// the open stream, with idle deadlines applying to individual reads and writes.
+func (n *Node) openFSStream(ctx context.Context, pi peer.AddrInfo) (network.Stream, error) {
+	setup, cancel := context.WithTimeout(ctx, fsiOTimeout)
+	defer cancel()
+	if err := n.Host.Connect(setup, pi); err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	stream, err := n.Host.NewStream(setup, pi.ID, FSProtocolID)
+	if err != nil {
+		return nil, fmt.Errorf("open stream: %w", err)
+	}
+	return stream, nil
+}
+
 // FSResult is the answer to one filesystem operation. Data carries the content
 // of an OpRead; SHA256 is the serving device's digest of exactly those bytes,
 // so the caller can verify them before it uses or places them. SHA256 is empty
@@ -1226,17 +1282,13 @@ func (n *Node) ReadFS(ctx context.Context, pi peer.AddrInfo, req FSRequest) ([]F
 // digest of any content it sent. It is the client half and the only entry
 // point callers outside this package need.
 func (n *Node) ReadFSResult(ctx context.Context, pi peer.AddrInfo, req FSRequest) (FSResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
-	defer cancel()
-
-	if err := n.Host.Connect(ctx, pi); err != nil {
-		return FSResult{}, fmt.Errorf("connect: %w", err)
-	}
-	raw, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
-		return FSResult{}, fmt.Errorf("open stream: %w", err)
+		return FSResult{}, err
 	}
 	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Reset() })
+	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 	// Fill the base64 companion here rather than trusting the caller. Callers
 	// live in another package and cannot reach the setter, and a path that
