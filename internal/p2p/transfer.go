@@ -51,7 +51,7 @@ func cleanupPartial(partialPath, outputDir, code string) error {
 // the same directory cannot overlap, and neither can a fetch and a resume of it.
 //
 // Releasing is deferred by the caller, so a download that panics does not wedge
-// the key permanently.
+// the key permanently. downloadClaimKey says what the key is.
 func (n *Node) claimDownload(key string) (release func(), err error) {
 	key = filepath.Clean(key)
 
@@ -74,6 +74,19 @@ func (n *Node) claimDownload(key string) (release func(), err error) {
 			n.downloadsMu.Unlock()
 		})
 	}, nil
+}
+
+// downloadClaimKey is the key both fetch routes take for a code and an output
+// directory.
+//
+// It is the resume checkpoint's identity, not a file name. The checkpoint is
+// keyed by code alone (storage.statePath), so the read route cannot key its
+// claim on a name the share-code route has not learned yet and still cover the
+// same checkpoint. Two routes into one code would then clean up each other's
+// partial file. Codes are unique per transfer, so the code alone is as narrow
+// as the claim needs to be.
+func downloadClaimKey(outputDir, code string) string {
+	return filepath.Join(outputDir, code)
 }
 
 // destinationExists treats every directory entry, including a symlink with
@@ -573,7 +586,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 	// is not known until the sender's header arrives, but the checkpoint is keyed
 	// by code alone and the partial by code and name, so the code is the
 	// narrowest key available here and is the one that matters for cleanup.
-	release, err := n.claimDownload(filepath.Join(outputDir, code))
+	release, err := n.claimDownload(downloadClaimKey(outputDir, code))
 	if err != nil {
 		return err
 	}
@@ -844,10 +857,11 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		return fmt.Errorf("peer sent invalid file name: %w", err)
 	}
 
-	// The file name is known here, so the claim can be keyed on the partial path
-	// itself. That keeps two fetches of *different* codes into one directory
-	// independent while still serialising the ones that would collide.
-	release, err := n.claimDownload(filepath.Join(outputDir, code, info.Name))
+	// The claim is the resume checkpoint's identity, not the file name: the
+	// share-code route learns the name only after its stream is open, so it
+	// cannot key on it, and both routes write the same checkpoint. See
+	// downloadClaimKey.
+	release, err := n.claimDownload(downloadClaimKey(outputDir, code))
 	if err != nil {
 		return err
 	}
