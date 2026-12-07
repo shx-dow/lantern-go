@@ -445,3 +445,35 @@ func TestFSDirOverwriteRefusesATreeThatAppearedDuringTheWalk(t *testing.T) {
 		t.Fatalf("the concurrent tree was changed: %q", got)
 	}
 }
+
+func TestFSDirOverwriteKeepsTheTreeSwappedInDuringTheWalk(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+	dest := filepath.Join(root, "photos")
+	replacement := filepath.Join(root, "replacement")
+	for _, dir := range []string{dest, replacement} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(replacement, "keep.txt"), "replacement tree")
+
+	old := listTree
+	listTree = func(stage string) ([]FSEntry, error) {
+		if err := os.Rename(dest, filepath.Join(root, "original")); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(replacement, dest); err != nil {
+			return nil, err
+		}
+		return old(stage)
+	}
+	t.Cleanup(func() { listTree = old })
+
+	if _, _, err := pushDirOver(t, requester, pi, dest, true); err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {
+		t.Fatalf("expected destination change error, got %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "keep.txt")); err != nil || string(got) != "replacement tree" {
+		t.Fatalf("replacement tree was changed: %q, %v", got, err)
+	}
+}
