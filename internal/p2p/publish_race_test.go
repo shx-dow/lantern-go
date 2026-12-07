@@ -77,7 +77,7 @@ func TestFSDirWriteWithoutOverwriteDoesNotDeleteARacedTree(t *testing.T) {
 	}
 	got, readErr := os.ReadFile(filepath.Join(dst, "keep.txt"))
 	if readErr != nil {
-		t.Fatalf("the raced tree is gone: %v", readErr)
+		t.Fatalf("the raced tree is missing after push failed with %v: %v", err, readErr)
 	}
 	if string(got) != "someone else's tree" {
 		t.Fatalf("the raced tree was replaced: got %q", got)
