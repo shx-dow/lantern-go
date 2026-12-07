@@ -434,3 +434,54 @@ func TestReadContextCancelsAnInFlightRequest(t *testing.T) {
 		t.Fatal("read did not return after cancellation")
 	}
 }
+
+// A range that keeps arriving must outlive the API wall clock. The serving
+// device bounds silence rather than total time, and the client now follows the
+// same rule: an 8 MiB range on a link slower than about 270 KB/s used to hit
+// DefaultTimeout, so every chunk failed and a working slow transfer could
+// never finish.
+func TestReadKeepsWorkingPastTheAPIWallClock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(120 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(ReadChunk{
+			Offset: 0, Length: 1, Total: 1, EOF: true,
+			Encoding: "base64", Content: "AA==", SHA256: "00",
+		})
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "")
+	c.api.Timeout = 40 * time.Millisecond // what a normal API call gets
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	chunk, err := c.ReadContext(ctx, "laptop", "notes.txt", 0, 1)
+	if err != nil {
+		t.Fatalf("a read that was still arriving was cut off: %v", err)
+	}
+	if len(chunk.Data) != 1 {
+		t.Fatalf("read returned %d bytes, want 1", len(chunk.Data))
+	}
+}
+
+// A push is one request that archives, dials, and sends before answering, so
+// the same wall clock applies: it must be bounded by progress, not by
+// DefaultTimeout.
+func TestPushKeepsWorkingPastTheAPIWallClock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(120 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(PushResult{
+			Device: "p9", RemotePath: "notes.md", Bytes: 3, SHA256: "aa", LocalSHA256: "aa",
+		})
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "")
+	c.api.Timeout = 40 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := c.PushContext(ctx, "laptop", "/tmp/notes.md", "notes.md", false); err != nil {
+		t.Fatalf("a push that was still running was cut off: %v", err)
+	}
+}
