@@ -114,7 +114,7 @@ func Run(ctx context.Context, client *lanternclient.Client, opts Options) Report
 	// path is unknown. It comes before the token check for that reason.
 	status, err := client.Status()
 	if err != nil {
-		add(daemonCheck(host, err))
+		add(daemonCheck(host, err, local))
 		add(Check{
 			Name:   "token",
 			Status: Skip,
@@ -206,6 +206,8 @@ func checkConfig(path string) Check {
 	return Check{Name: "config", Status: Pass, Detail: fmt.Sprintf("read %s", path)}
 }
 
+const remoteTokenFix = "Read the token file named at startup on the daemon host and supply its contents via --daemon-token or LANTERN_DAEMON_TOKEN."
+
 // checkToken reports whether a token was supplied, since without one every
 // API call is refused with 401 and the operator would otherwise see only a
 // generic auth failure. The fix names the token file under the daemon's own
@@ -216,7 +218,7 @@ func checkToken(token, stateDir string, local bool) Check {
 		if !local || stateDir == "" {
 			// The token lives on the daemon's machine, so there is no local
 			// file to name.
-			fix = "pass --daemon-token (or set LANTERN_DAEMON_TOKEN) with the token the daemon printed on startup"
+			fix = remoteTokenFix
 		}
 		return Check{
 			Name:   "token",
@@ -282,17 +284,20 @@ func checkDataDir(dir string, local bool) Check {
 // daemonCheck turns a failed status call into a diagnosis. Connection refused
 // and 401 are different problems and need different fixes, which is why
 // APIError carries the status code.
-func daemonCheck(host string, err error) Check {
+func daemonCheck(host string, err error, local bool) Check {
 	var api *lanternclient.APIError
 	if asAPIError(err, &api) {
 		switch api.Code {
 		case 401:
+			fix := remoteTokenFix
+			if local {
+				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclientTokenPath())
+			}
 			return Check{
 				Name:   "daemon",
 				Status: Fail,
 				Detail: fmt.Sprintf("daemon at %s refused the token (401)", host),
-				Fix: fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)   # the token the daemon printed on startup",
-					lanternclientTokenPath()),
+				Fix:    fix,
 			}
 		default:
 			return Check{

@@ -748,3 +748,19 @@ func TestRunChecksARemoteDaemonsFilesystemRemotely(t *testing.T) {
 		t.Fatalf("a healthy remote daemon was reported unhealthy: %+v", r.Checks)
 	}
 }
+
+func TestRunReportsRemoteAuthFailure(t *testing.T) {
+	old := daemonIsLocal
+	daemonIsLocal = func(*lanternclient.Client) bool { return false }
+	t.Cleanup(func() { daemonIsLocal = old })
+
+	s := &stubDaemon{statusErr: http.StatusUnauthorized}
+	srv := s.start(t)
+	defer srv.Close()
+
+	r := Run(t.Context(), lanternclient.New(srv.URL, ""), Options{})
+	c := find(t, r, "daemon")
+	if c.Status != Fail || !contains(c.Fix, "on the daemon host") || contains(c.Fix, "$(cat") {
+		t.Fatalf("remote auth failure should point to the daemon host's token file: %+v", c)
+	}
+}
