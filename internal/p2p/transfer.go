@@ -564,10 +564,26 @@ func (n *Node) forgetShare(code string) {
 // the open, and nothing is written or truncated. All later writes, the hash of
 // resumed bytes, and the permission change go through the descriptor, so a
 // second swap of the path cannot redirect them.
-func openPartial(path string, perm os.FileMode) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, perm)
+func openPartial(path string, perm os.FileMode, reuse bool) (*os.File, error) {
+	flags := os.O_RDWR
+	if !reuse {
+		// O_EXCL never follows a link and never reuses an entry this attempt did
+		// not create, so a link planted at the predictable partial name cannot
+		// redirect the create: a dangling one fails with ErrExist instead of
+		// creating its target.
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(path, flags, perm)
 	if err != nil {
-		return nil, err
+		if !reuse && os.IsExist(err) {
+			// A crash can leave a plain partial behind with no checkpoint to
+			// resume it. Open it in place so the ownership checks below decide
+			// whether it may be truncated, rather than trusting that it is ours.
+			f, err = os.OpenFile(path, os.O_RDWR, 0)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	opened, err := f.Stat()
 	if err != nil {
@@ -579,7 +595,11 @@ func openPartial(path string, perm os.FileMode) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	if !opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named) {
+	// The opened file must be the regular file Lstat names, and nothing else may
+	// name it either: a hard link passes SameFile, so without the link check a
+	// resume would truncate and rewrite the linked file outside the output
+	// directory.
+	if !opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named) || !singleLink(f) {
 		_ = f.Close()
 		return nil, fmt.Errorf("refusing to write %s: it is not the regular file this download opened", path)
 	}
@@ -681,6 +701,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return noDigestRefusal()
 	}
 
+	reuse := outPath != ""
 	if outPath == "" {
 		outPath, err = storage.PartialPath(outputDir, code, meta.Name)
 		if err != nil {
@@ -714,7 +735,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("create output dir: %w", err)
 	}
 
-	out, err := openPartial(outPath, perm.file)
+	out, err := openPartial(outPath, perm.file, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
@@ -932,6 +953,7 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 	if err := os.MkdirAll(outputDir, perm.dir); err != nil {
 		return fmt.Errorf("create output dir: %w", err)
 	}
+	reuse := outPath != ""
 	if outPath == "" {
 		outPath, err = storage.PartialPath(outputDir, code, info.Name)
 		if err != nil {
@@ -939,7 +961,7 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		}
 	}
 
-	out, err := openPartial(outPath, perm.file)
+	out, err := openPartial(outPath, perm.file, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
