@@ -1036,6 +1036,12 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, confirm
 		return nil, err
 	}
 
+	if confirm != nil {
+		if err := confirm(entries); err != nil {
+			return nil, err
+		}
+	}
+
 	current, err := os.Lstat(dest)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -1043,12 +1049,6 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, confirm
 	if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
 		return nil, fmt.Errorf("destination %s changed while the push was staged; retry", dest)
 	}
-	if confirm != nil {
-		if err := confirm(entries); err != nil {
-			return nil, err
-		}
-	}
-
 	var replaced string
 	if before != nil {
 		replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
