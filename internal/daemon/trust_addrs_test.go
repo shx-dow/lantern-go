@@ -149,3 +149,36 @@ func TestUpdateAddrsPrunesPreviouslyStoredLoopback(t *testing.T) {
 		}
 	}
 }
+
+// A paired read reports its peer's addresses after every range. Rewriting the
+// store each time put a marshal, a file write, and a rename on the read path
+// while holding the lock access decisions use. Identical addresses must not
+// touch the file; a changed set still must.
+func TestUpdateAddrsRewritesOnlyWhenTheSetChanges(t *testing.T) {
+	s, _ := newPairedStore(t, testPeer)
+
+	const first = "/ip4/192.168.1.5/tcp/4001"
+	if err := s.UpdateAddrs(testPeer, []string{first}); err != nil {
+		t.Fatal(err)
+	}
+
+	var saves int
+	s.save = func() error { saves++; return nil }
+
+	for i := 0; i < 10; i++ {
+		if err := s.UpdateAddrs(testPeer, []string{first}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if saves != 0 {
+		t.Fatalf("the same address rewrote the store %d times, want 0", saves)
+	}
+
+	const second = "/ip4/192.168.1.6/tcp/4001"
+	if err := s.UpdateAddrs(testPeer, []string{second}); err != nil {
+		t.Fatal(err)
+	}
+	if saves != 1 {
+		t.Fatalf("a new address wrote the store %d times, want 1", saves)
+	}
+}
