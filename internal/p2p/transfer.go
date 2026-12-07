@@ -298,9 +298,10 @@ func (n *Node) serveShare(s network.Stream) {
 	if trailing, err := io.ReadAll(dec.Buffered()); err != nil || len(bytes.TrimSpace(trailing)) != 0 {
 		return
 	}
-	// The request has arrived, so the read is over. Clear the deadline before
-	// any response bytes go out: it covers writes too, and a file can take far
-	// longer to send than a peer should get to start one.
+	// The request has arrived, so the read is over. The handshake deadline
+	// was absolute and covers writes too, so it is cleared here; the body
+	// below gets an idle budget on every write instead, which keeps a long
+	// send alive and fails a receiver that stops reading.
 	if err := s.SetDeadline(time.Time{}); err != nil {
 		return
 	}
@@ -323,6 +324,12 @@ func (n *Node) serveShare(s network.Stream) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A stalled receiver must not pin this handler for the life of the
+	// process. The idle deadline bounds silence; closing the stream when the
+	// share's session ends bounds cancellation, because a write already
+	// blocked in the transport cannot observe ctx any other way.
+	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
+	defer stop()
 	// Teardown order matters (defers run LIFO): the progress channel must
 	// close before state.done() cancels the advertisement context.
 	// forwardProgress selects on both, so cancelling first lets it observe
@@ -365,7 +372,7 @@ func (n *Node) serveShare(s network.Stream) {
 		return
 	}
 
-	ew, err := crypto.NewEncryptedWriter(s, key)
+	ew, err := crypto.NewEncryptedWriter(idleStream{Stream: s, timeout: fsiOTimeout}, key)
 	if err != nil {
 		_ = reportProgress(ctx, progress, TransferProgress{Err: fmt.Errorf("create encrypt: %w", err)})
 		return
@@ -653,6 +660,15 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 	}
 	defer s.Close()
 
+	// The body is read in encrypted chunks that cannot look at ctx while they
+	// block, so two bounds are added here: an idle deadline on every read, and
+	// a close on cancellation. Without them a peer that stops mid-body leaves
+	// this download parked in Read until the TCP stack gives up, long after
+	// the caller has gone.
+	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
+	defer stop()
+	body := idleStream{Stream: s, timeout: fsiOTimeout}
+
 	resume, hasResume, err := storage.LoadResume(outputDir, code)
 	if err != nil {
 		return fmt.Errorf("check resume: %w", err)
@@ -676,7 +692,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("create authentication proof: %w", err)
 	}
 	req := protocol.TransferRequest{Offset: offset, Challenge: challenge, Proof: proof}
-	enc := json.NewEncoder(s)
+	enc := json.NewEncoder(body)
 	if err := enc.Encode(req); err != nil {
 		return fmt.Errorf("send request: %w", err)
 	}
@@ -686,7 +702,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("derive key: %w", err)
 	}
 
-	er, err := crypto.NewEncryptedReader(s, key)
+	er, err := crypto.NewEncryptedReader(body, key)
 	if err != nil {
 		return fmt.Errorf("create decrypt: %w", err)
 	}
