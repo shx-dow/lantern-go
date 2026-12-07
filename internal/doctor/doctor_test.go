@@ -718,3 +718,52 @@ func TestCheckConfigSkipsWithoutAPath(t *testing.T) {
 		t.Errorf("skip does not say how to check it: %+v", c)
 	}
 }
+
+// A daemon on another machine reports paths and addresses that belong to that
+// machine. Doctor used to stat them here, so a healthy remote daemon failed
+// because /srv/share did not exist on the client, and it probed this machine's
+// multicast socket for a daemon that is not here.
+func TestRunChecksARemoteDaemonsFilesystemRemotely(t *testing.T) {
+	old := daemonIsLocal
+	daemonIsLocal = func(*lanternclient.Client) bool { return false }
+	t.Cleanup(func() { daemonIsLocal = old })
+
+	s := &stubDaemon{status: lanternclient.Status{
+		PeerID: "p1", DeviceName: "vps",
+		StateDir:   "/home/remote/.local/share/lantern",
+		SharedDirs: []string{"/srv/remote-share"},
+		Addrs:      []string{"/ip4/203.0.113.7/tcp/41001"},
+		P2PPort:    41001,
+	}}
+	srv := s.start(t)
+	defer srv.Close()
+
+	r := Run(t.Context(), lanternclient.New(srv.URL, "tok"), Options{Token: "tok"})
+	for _, name := range []string{"data-dir", "shared-dirs", "mdns"} {
+		if c := find(t, r, name); c.Status != Skip {
+			t.Fatalf("%s = %+v, want skip for a remote daemon", name, c)
+		}
+	}
+	if c := find(t, r, "firewall"); c.Status != Skip || !contains(c.Detail, "on the daemon's machine") {
+		t.Fatalf("firewall = %+v, want skip because the daemon is remote", c)
+	}
+	if r.Failed() {
+		t.Fatalf("a healthy remote daemon was reported unhealthy: %+v", r.Checks)
+	}
+}
+
+func TestRunReportsRemoteAuthFailure(t *testing.T) {
+	old := daemonIsLocal
+	daemonIsLocal = func(*lanternclient.Client) bool { return false }
+	t.Cleanup(func() { daemonIsLocal = old })
+
+	s := &stubDaemon{statusErr: http.StatusUnauthorized}
+	srv := s.start(t)
+	defer srv.Close()
+
+	r := Run(t.Context(), lanternclient.New(srv.URL, ""), Options{})
+	c := find(t, r, "daemon")
+	if c.Status != Fail || !contains(c.Fix, "on the daemon host") || contains(c.Fix, "$(cat") {
+		t.Fatalf("remote auth failure should point to the daemon host's token file: %+v", c)
+	}
+}
