@@ -982,14 +982,31 @@ var beforePlace = func(string) {}
 func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
-	// resolveWritePath already refused a destination that exists without
-	// overwrite, and it rejects a non-directory destination, so at this point
-	// either nothing is there or a directory is there and replacing it was
-	// explicitly granted.
-	if fi, err := os.Lstat(dest); err == nil && !fi.IsDir() {
-		return nil, fmt.Errorf("destination exists and is not a directory")
-	} else if err != nil && !os.IsNotExist(err) {
+	before, err := os.Lstat(dest)
+	if err == nil && (!overwrite || !before.IsDir()) {
+		return nil, fmt.Errorf("destination exists and cannot be replaced")
+	}
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
+	}
+
+	if before != nil {
+		// On Windows, SameFile can look up an Lstat result's identity by
+		// path on first use. Capture it through a handle before staging,
+		// so a later rename cannot change which directory we compare.
+		dirHandle, err := os.Open(dest)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := dirHandle.Stat()
+		_ = dirHandle.Close()
+		if err != nil {
+			return nil, err
+		}
+		if !opened.IsDir() || !os.SameFile(before, opened) {
+			return nil, fmt.Errorf("destination %s changed before the push was staged; retry", dest)
+		}
+		before = opened
 	}
 
 	stage, err := os.MkdirTemp(dir, ".lantern-unpack-*")
@@ -1013,47 +1030,47 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 		return nil, err
 	}
 
-	// Renaming over an existing directory works on Unix but fails on Windows,
-	// and a two-step swap would leave a window where dest does not exist. So an
-	// existing tree is moved aside first and only removed once the new one is
-	// in place, which keeps the old tree recoverable if the rename fails.
-	//
-	// Moving the destination aside is only for overwrite. With overwrite off a
-	// tree that appeared after the existence check was never seen by this push,
-	// and moving it aside would end in removing it. A plain rename is left to
-	// the platform: it refuses a non-empty destination on Unix and any
-	// existing one on Windows.
-	var replaced string
-	if overwrite {
-		if _, err := os.Lstat(dest); err == nil {
-			replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
-			if err != nil {
-				return nil, err
-			}
-			_ = os.Remove(replaced)
-			if err := os.Rename(dest, replaced); err != nil {
-				return nil, fmt.Errorf("replace destination: %w", err)
-			}
-		}
-	}
-	// Describe the staged tree before it is placed. The rename does not change
-	// a name, so this is the same listing the sender would receive afterwards,
-	// but a walk that fails now leaves the destination untouched, and the
-	// failure it reports is true. Listing after the rename reported a failure
-	// for a tree that was already in place, so a sender saw "failed" for a
-	// push that had landed and a retry then met "destination exists".
+	// List the staging tree before changing the destination, so a failed
+	// listing leaves an existing tree in place.
 	entries, err := listTree(stage)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := os.Rename(stage, dest); err != nil {
-		if replaced != "" {
-			// Put the old tree back; a failed push must not cost the
-			// operator the directory that was already there.
-			_ = os.Rename(replaced, dest)
+	current, err := os.Lstat(dest)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
+		return nil, fmt.Errorf("destination %s changed while the push was staged; retry", dest)
+	}
+
+	var replaced string
+	if before != nil {
+		replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("place expanded tree: %w", err)
+		if err := os.Remove(replaced); err != nil {
+			return nil, err
+		}
+		if err := storage.PublishDirIfAbsent(dest, replaced); err != nil {
+			return nil, fmt.Errorf("replace destination: %w", err)
+		}
+		// A writer can swap the destination between Lstat and Rename.
+		// Check the object actually moved before allowing its removal.
+		moved, err := os.Lstat(replaced)
+		if err != nil || !os.SameFile(before, moved) {
+			return nil, restoreExpandedTree(dest, replaced, fmt.Errorf("destination %s changed during replacement; retry", dest))
+		}
+	}
+
+	if err := storage.PublishDirIfAbsent(stage, dest); err != nil {
+		err = fmt.Errorf("place expanded tree: %w", err)
+		if replaced != "" {
+			err = restoreExpandedTree(dest, replaced, err)
+		}
+		return nil, err
 	}
 	done = true
 	if replaced != "" {
@@ -1062,6 +1079,14 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool) ([]FSEn
 	}
 
 	return entries, nil
+}
+
+// restoreExpandedTree keeps the backup if the destination is occupied.
+func restoreExpandedTree(dest, backup string, cause error) error {
+	if err := storage.PublishDirIfAbsent(backup, dest); err != nil {
+		return fmt.Errorf("%w; the previous tree remains at %s: %v", cause, backup, err)
+	}
+	return cause
 }
 
 // listTree describes the tree under root, relative to it. It is a variable so a

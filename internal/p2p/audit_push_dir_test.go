@@ -382,3 +382,98 @@ func TestFSDirWriteLeavesNothingWhenTheListingFails(t *testing.T) {
 		t.Fatalf("a failed listing left staging directories behind: %v", leftovers)
 	}
 }
+
+// An overwrite push that cannot describe its staged tree must leave the tree
+// that was already at the destination. Moving the old tree aside before the
+// listing made a failed push take the operator's directory with it: the
+// destination was gone, and the only copy sat at a random .lantern-replaced-*
+// name nothing points at.
+func TestFSDirOverwriteKeepsTheOldTreeWhenTheListingFails(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	dest := filepath.Join(root, "photos")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dest, "old.txt"), "the tree that was already there")
+
+	old := listTree
+	listTree = func(string) ([]FSEntry, error) { return nil, errors.New("walk failed") }
+	t.Cleanup(func() { listTree = old })
+
+	_, _, err := pushDirOver(t, requester, pi, dest, true)
+	if err == nil {
+		t.Fatal("a listing that fails must fail the push")
+	}
+	got, readErr := os.ReadFile(filepath.Join(dest, "old.txt"))
+	if readErr != nil {
+		t.Fatalf("the failed overwrite lost the tree that was already at the destination: %v", readErr)
+	}
+	if string(got) != "the tree that was already there" {
+		t.Fatalf("the destination holds %q, not the tree it had before", got)
+	}
+}
+
+// A destination that appears while the staged tree is being walked was not
+// there when the push was authorized. Overwriting it would silently delete a
+// tree another writer just created, so the push is refused and that tree is
+// left alone.
+func TestFSDirOverwriteRefusesATreeThatAppearedDuringTheWalk(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	dest := filepath.Join(root, "photos")
+	old := listTree
+	listTree = func(stage string) ([]FSEntry, error) {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return nil, err
+		}
+		writeFile(t, filepath.Join(dest, "concurrent.txt"), "the other writer's tree")
+		return old(stage)
+	}
+	t.Cleanup(func() { listTree = old })
+
+	if _, _, err := pushDirOver(t, requester, pi, dest, true); err == nil {
+		t.Fatal("a destination that appeared during the walk must not be overwritten")
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "concurrent.txt"))
+	if err != nil {
+		t.Fatalf("the push deleted a tree that appeared during its walk: %v", err)
+	}
+	if string(got) != "the other writer's tree" {
+		t.Fatalf("the concurrent tree was changed: %q", got)
+	}
+}
+
+func TestFSDirOverwriteKeepsTheTreeSwappedInDuringTheWalk(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+	dest := filepath.Join(root, "photos")
+	replacement := filepath.Join(root, "replacement")
+	for _, dir := range []string{dest, replacement} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(replacement, "keep.txt"), "replacement tree")
+
+	old := listTree
+	listTree = func(stage string) ([]FSEntry, error) {
+		if err := os.Rename(dest, filepath.Join(root, "original")); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(replacement, dest); err != nil {
+			return nil, err
+		}
+		return old(stage)
+	}
+	t.Cleanup(func() { listTree = old })
+
+	if _, _, err := pushDirOver(t, requester, pi, dest, true); err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {
+		t.Fatalf("expected destination change error, got %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "keep.txt")); err != nil || string(got) != "replacement tree" {
+		t.Fatalf("replacement tree was changed: %q, %v", got, err)
+	}
+}
