@@ -608,10 +608,9 @@ func openPartial(path string, perm os.FileMode, reuse bool) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	// The opened file must be the regular file Lstat names, and nothing else may
-	// name it either: a hard link passes SameFile, so without the link check a
-	// resume would truncate and rewrite the linked file outside the output
-	// directory.
+	// SameFile alone accepts hard links. Reject an inode that already has
+	// another name before truncating it. This check cannot prevent a process
+	// with permission to link the partial from adding an alias later.
 	if !opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named) || !singleLink(f) {
 		_ = f.Close()
 		return nil, fmt.Errorf("refusing to write %s: it is not the regular file this download opened", path)
