@@ -25,19 +25,23 @@ import (
 
 // stalledSender registers a transfer handler that accepts a request and then
 // sends nothing. It models a peer that died after the handshake.
-func stalledSender(t *testing.T, release <-chan struct{}) *Node {
+func stalledSender(t *testing.T, release <-chan struct{}) (*Node, <-chan struct{}) {
 	t.Helper()
 	n := fsHost(t)
+	requested := make(chan struct{})
 	n.Host.SetStreamHandler(ProtocolID, func(s network.Stream) {
 		defer s.Close()
 		var req protocol.TransferRequest
-		_ = json.NewDecoder(io.LimitReader(s, protocol.MaxMetadataSize)).Decode(&req)
+		if err := json.NewDecoder(io.LimitReader(s, protocol.MaxMetadataSize)).Decode(&req); err != nil {
+			return
+		}
+		close(requested)
 		select {
 		case <-release:
 		case <-time.After(30 * time.Second):
 		}
 	})
-	return n
+	return n, requested
 }
 
 // A peer that goes silent mid-body must fail the download after the idle
@@ -46,19 +50,16 @@ func stalledSender(t *testing.T, release <-chan struct{}) *Node {
 func TestReceiveFileFailsWhenTheSenderGoesSilent(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	sender := stalledSender(t, release)
+	sender, _ := stalledSender(t, release)
 
 	withFSTimeout(t, 300*time.Millisecond)
 
 	receiver := fsHost(t)
 	errCh := make(chan error, 1)
 	progress := make(chan TransferProgress, 8)
+	outputDir := t.TempDir()
 	go func() {
-		for range progress {
-		}
-	}()
-	go func() {
-		errCh <- receiver.receiveFile(fsCtx(t), peerAddr(sender), "cccccccccccccccccccccccccccccccc", t.TempDir(), progress)
+		errCh <- receiver.receiveFile(fsCtx(t), peerAddr(sender), "cccccccccccccccccccccccccccccccc", outputDir, progress)
 	}()
 
 	select {
@@ -77,7 +78,7 @@ func TestReceiveFileFailsWhenTheSenderGoesSilent(t *testing.T) {
 func TestReceiveFileStopsPromptlyOnCancellation(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	sender := stalledSender(t, release)
+	sender, requested := stalledSender(t, release)
 
 	withFSTimeout(t, 30*time.Second)
 
@@ -87,16 +88,18 @@ func TestReceiveFileStopsPromptlyOnCancellation(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	progress := make(chan TransferProgress, 8)
+	outputDir := t.TempDir()
 	go func() {
-		for range progress {
-		}
-	}()
-	go func() {
-		errCh <- receiver.receiveFile(ctx, peerAddr(sender), "dddddddddddddddddddddddddddddddd", t.TempDir(), progress)
+		errCh <- receiver.receiveFile(ctx, peerAddr(sender), "dddddddddddddddddddddddddddddddd", outputDir, progress)
 	}()
 
-	// Let the stream open and the read start, then cancel.
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-requested:
+	case err := <-errCh:
+		t.Fatalf("download returned before the sender received the request: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("sender did not receive the request")
+	}
 	cancel()
 
 	select {
