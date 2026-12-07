@@ -363,3 +363,43 @@ func fetchCtx(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+func TestFetchFSRefusesSymlinkPartials(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		targetExists bool
+	}{
+		{name: "existing target", targetExists: true},
+		{name: "missing target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const code = "12121212121212121212121212121212"
+			s := newFetchSetup(t, code, "incoming content")
+			out := t.TempDir()
+			partial, err := storage.PartialPath(out, code, "gift.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "target.txt")
+			if tc.targetExists {
+				if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, partial); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 16)); err == nil {
+				t.Fatal("fetch accepted a symlink at the partial path")
+			}
+			got, err := os.ReadFile(target)
+			if tc.targetExists {
+				if err != nil || string(got) != "keep" {
+					t.Fatalf("existing target changed: %q, %v", got, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("missing target was created or could not be checked: %v", err)
+			}
+		})
+	}
+}
