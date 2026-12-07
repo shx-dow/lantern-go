@@ -1055,7 +1055,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 		if err := os.Remove(replaced); err != nil {
 			return nil, err
 		}
-		if err := os.Rename(dest, replaced); err != nil {
+		if err := storage.PublishDirIfAbsent(dest, replaced); err != nil {
 			return nil, fmt.Errorf("replace destination: %w", err)
 		}
 		// A writer can swap the destination between Lstat and Rename.
@@ -1066,7 +1066,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 		}
 	}
 
-	if err := os.Rename(stage, dest); err != nil {
+	if err := storage.PublishDirIfAbsent(stage, dest); err != nil {
 		err = fmt.Errorf("place expanded tree: %w", err)
 		if replaced != "" {
 			err = restoreExpandedTree(dest, replaced, err)
@@ -1084,10 +1084,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 
 // restoreExpandedTree keeps the backup if the destination is occupied.
 func restoreExpandedTree(dest, backup string, cause error) error {
-	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
-		return fmt.Errorf("%w; the previous tree remains at %s because the destination could not be confirmed vacant", cause, backup)
-	}
-	if err := os.Rename(backup, dest); err != nil {
+	if err := storage.PublishDirIfAbsent(backup, dest); err != nil {
 		return fmt.Errorf("%w; the previous tree remains at %s: %v", cause, backup, err)
 	}
 	return cause
