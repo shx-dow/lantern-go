@@ -980,7 +980,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 	case "get":
 		runGet(ctx, c, opts)
 	case "push":
-		runPush(c, opts)
+		runPush(ctx, c, opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", opts.command)
 		usage()
