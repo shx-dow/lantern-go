@@ -297,3 +297,47 @@ func TestTransferCorruptPrefixFailsHashCheck(t *testing.T) {
 		t.Fatal("corrupt resume prefix was accepted")
 	}
 }
+
+// The partial's name is predictable, so another process able to write to the
+// output directory can plant a symlink there. The download must refuse it
+// rather than open through it and truncate whatever it points at.
+func TestTransferRefusesASymlinkAtThePartialPath(t *testing.T) {
+	sourceDir := t.TempDir()
+	outputDir := t.TempDir()
+	name := "notes.txt"
+	sourcePath := filepath.Join(sourceDir, name)
+	if err := os.WriteFile(sourcePath, []byte("the real file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const code = "abababababababababababababababab"
+	sender := fsHost(t)
+	registerShare(t, sender, code, sourcePath)
+	receiver := fsHost(t)
+
+	partial, err := storage.PartialPath(outputDir, code, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "precious.txt")
+	if err := os.WriteFile(outside, []byte("precious"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, partial); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if err := receiver.receiveFile(fsCtx(t), peerAddr(sender), code, outputDir, make(chan TransferProgress, 32)); err == nil {
+		t.Fatal("a download wrote through a symlink planted at its partial path")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("the file outside the output directory was removed: %v", err)
+	}
+	if string(got) != "precious" {
+		t.Fatalf("the file outside the output directory was overwritten through the symlink: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, name)); !os.IsNotExist(err) {
+		t.Fatal("a refused download still published a file")
+	}
+}
