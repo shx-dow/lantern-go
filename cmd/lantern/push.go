@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +14,7 @@ const pushUsage = "usage: lantern push <device>:<path> <local> [--overwrite] (fo
 // runPush copies one local file or directory to a paired device. The daemon
 // does the archiving, dialing, verification, and placement; the CLI only maps
 // the arguments onto one request.
-func runPush(c *daemonClient, opts cliOptions) {
+func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
 	if len(opts.positional) != 2 {
 		fatal(opts.jsonOut, fmt.Errorf("%s", pushUsage))
 	}
@@ -23,7 +24,7 @@ func runPush(c *daemonClient, opts cliOptions) {
 	}
 	local := opts.positional[1]
 
-	res, err := c.Push(device, local, remotePath, opts.overwrite)
+	res, err := c.PushContext(ctx, device, local, remotePath, opts.overwrite)
 	if err != nil {
 		fatal(opts.jsonOut, err)
 	}

@@ -1152,17 +1152,13 @@ func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, ar
 }
 
 func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
-	defer cancel()
-
-	if err := n.Host.Connect(ctx, pi); err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("connect: %w", err)
-	}
-	raw, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("open stream: %w", err)
+		return FSEntry{}, nil, "", err
 	}
 	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Reset() })
+	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 
 	// The digest travels with the request so the receiving device can verify
@@ -1227,6 +1223,21 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 	return entry, resp.Entries, resp.SHA256, nil
 }
 
+// openFSStream limits connection setup. The caller controls the lifetime of
+// the open stream, with idle deadlines applying to individual reads and writes.
+func (n *Node) openFSStream(ctx context.Context, pi peer.AddrInfo) (network.Stream, error) {
+	setup, cancel := context.WithTimeout(ctx, fsiOTimeout)
+	defer cancel()
+	if err := n.Host.Connect(setup, pi); err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	stream, err := n.Host.NewStream(setup, pi.ID, FSProtocolID)
+	if err != nil {
+		return nil, fmt.Errorf("open stream: %w", err)
+	}
+	return stream, nil
+}
+
 // FSResult is the answer to one filesystem operation. Data carries the content
 // of an OpRead; SHA256 is the serving device's digest of exactly those bytes,
 // so the caller can verify them before it uses or places them. SHA256 is empty
@@ -1251,17 +1262,13 @@ func (n *Node) ReadFS(ctx context.Context, pi peer.AddrInfo, req FSRequest) ([]F
 // digest of any content it sent. It is the client half and the only entry
 // point callers outside this package need.
 func (n *Node) ReadFSResult(ctx context.Context, pi peer.AddrInfo, req FSRequest) (FSResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
-	defer cancel()
-
-	if err := n.Host.Connect(ctx, pi); err != nil {
-		return FSResult{}, fmt.Errorf("connect: %w", err)
-	}
-	raw, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
-		return FSResult{}, fmt.Errorf("open stream: %w", err)
+		return FSResult{}, err
 	}
 	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Reset() })
+	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 	// Fill the base64 companion here rather than trusting the caller. Callers
 	// live in another package and cannot reach the setter, and a path that
