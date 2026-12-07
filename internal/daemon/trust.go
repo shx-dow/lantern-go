@@ -156,6 +156,17 @@ func (s *TrustStore) UpdateAddrs(peerID string, addrs []string) error {
 	}
 	e.Addrs = merged
 	e.SeenAt = time.Now().UTC().Format(time.RFC3339)
+
+	// A paired read calls this after every range, and each save marshals and
+	// rewrites the whole store while holding the lock access decisions take.
+	// When the addresses are unchanged there is nothing to persist, so keep
+	// the fresh SeenAt in memory and leave the disk alone: a long download
+	// then stops writing the file once per chunk.
+	if slices.Equal(merged, prev.Addrs) {
+		s.byID[peerID] = e
+		return nil
+	}
+
 	s.byID[peerID] = e
 	if err := s.saveLocked(); err != nil {
 		s.byID[peerID] = prev
