@@ -81,6 +81,9 @@ func TestLoadOrCreateTokenRoundTrip(t *testing.T) {
 // daemon narrows it on load, so an install from before this check is repaired
 // rather than left exposed.
 func TestLoadOrCreateTokenNarrowsAnOpenFile(t *testing.T) {
+	// Windows has no POSIX mode to narrow; the load still runs, but the
+	// assertion would be about a bit that does not exist there.
+	posixOnly(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(TokenPath(dir), []byte("known-token\n"), 0o644); err != nil {
 		t.Fatal(err)
