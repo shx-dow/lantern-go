@@ -281,22 +281,20 @@ func listRootsLocal(roots []string, dir string) ([]ListEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	ents, err := os.ReadDir(resolved)
+	// Listing through the shared root keeps both the names and their metadata
+	// from being redirected by a component swapped for a symlink.
+	ents, err := readDirRooted(roots, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("read dir: %w", err)
 	}
 	out := make([]ListEntry, 0, len(ents))
-	for _, e := range ents {
+	for _, fi := range ents {
 		if len(out) >= maxListEntries {
 			break
 		}
-		fi, err := e.Info()
-		if err != nil {
-			continue
-		}
 		var le ListEntry
-		le.setName(e.Name())
-		le.Size, le.ModTime, le.IsDir = fi.Size(), fi.ModTime().UTC().Format(time.RFC3339), e.IsDir()
+		le.setName(fi.Name())
+		le.Size, le.ModTime, le.IsDir = fi.Size(), fi.ModTime().UTC().Format(time.RFC3339), fi.IsDir()
 		out = append(out, le)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

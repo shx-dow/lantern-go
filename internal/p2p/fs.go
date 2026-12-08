@@ -386,7 +386,7 @@ func (n *Node) resolveShare(code string, roots []string) *SharedFile {
 	if err != nil {
 		return nil
 	}
-	fi, err := os.Stat(resolved)
+	fi, err := statRooted(roots, resolved)
 	if err != nil || fi.IsDir() {
 		return nil
 	}
@@ -474,7 +474,7 @@ func (n *Node) fsStat(roots []string, path string) FSResponse {
 	if err != nil {
 		return fail(err.Error())
 	}
-	fi, err := os.Stat(resolved)
+	fi, err := statRooted(roots, resolved)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -524,7 +524,13 @@ func (n *Node) fsRead(s network.Stream, remote string, roots []string, req FSReq
 		return
 	}
 
-	f, err := os.Open(resolved)
+	// The containment check above resolved symlinks, but the path is opened
+	// again below. This point is where a directory can be swapped for a
+	// symlink in between; a test uses it to prove the open cannot follow one
+	// out of the shared tree.
+	beforeRead(resolved)
+
+	f, err := openRooted(roots, resolved)
 	if err != nil {
 		_ = protocol.WriteMetadata(s, fail(err.Error()))
 		return
@@ -1035,6 +1041,11 @@ func writeReceipt(s network.Stream, base FSResponse, entries []FSEntry) error {
 	}
 	return nil
 }
+
+// beforeRead runs between the containment check and the open of a read. It is
+// a variable so a test can replace a path component with a symlink in that
+// window. Nothing sets it outside tests.
+var beforeRead = func(string) {}
 
 // beforePlace runs between the digest check and the publish. It is a variable
 // so a test can create the destination in that window, which is the race an
