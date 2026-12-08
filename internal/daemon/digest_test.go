@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,4 +268,35 @@ func readExactly(s network.Stream, buf []byte) (int, error) {
 		}
 	}
 	return total, nil
+}
+
+// A streamed push hashes the source file and then sends it from the same
+// descriptor. If the hash left the position at the end, the transfer would send
+// nothing and fail after promising a length.
+func TestDigestFileRewindsForTheTransfer(t *testing.T) {
+	const content = "bytes that are hashed and then sent"
+	path := filepath.Join(t.TempDir(), "source.txt")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	digest, err := digestFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != testDigest(content) {
+		t.Fatalf("digest = %q, want %q", digest, testDigest(content))
+	}
+	sent, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sent) != content {
+		t.Fatalf("after hashing the descriptor yields %q, want the whole source", sent)
+	}
 }

@@ -10,6 +10,7 @@ package p2p
 
 import (
 	"archive/zip"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +27,7 @@ import (
 // node with the destination directory name.
 func pushDirOver(t *testing.T, requester *Node, pi peer.AddrInfo, dest string, overwrite bool) ([]FSEntry, string, error) {
 	t.Helper()
-	zipPath, cleanup, err := storage.ZipDirToTemp(writeTree(t, map[string]string{
+	staged, err := storage.ZipDirToTemp(writeTree(t, map[string]string{
 		"top.txt":        "top",
 		"sub/nested.txt": "nested",
 		"sub/deep/d.txt": "deep",
@@ -34,8 +35,8 @@ func pushDirOver(t *testing.T, requester *Node, pi peer.AddrInfo, dest string, o
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
-	defer cleanup()
-	archive, err := os.ReadFile(zipPath)
+	defer staged.Close()
+	archive, err := os.ReadFile(staged.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,12 +494,12 @@ func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
 	for i := 0; i < 700; i++ {
 		files[fmt.Sprintf("entry-%03d-%s.txt", i, strings.Repeat("x", 30))] = "x"
 	}
-	zipPath, cleanup, err := storage.ZipDirToTemp(writeTree(t, files))
+	staged, err := storage.ZipDirToTemp(writeTree(t, files))
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
-	defer cleanup()
-	archive, err := os.ReadFile(zipPath)
+	defer staged.Close()
+	archive, err := os.ReadFile(staged.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,12 +520,12 @@ func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
 func TestFSDirOverwriteChecksDestinationAfterReceiptValidation(t *testing.T) {
 	root := t.TempDir()
 	dest := filepath.Join(root, "photos")
-	archive, cleanup, err := storage.ZipDirToTemp(writeTree(t, map[string]string{"incoming.txt": "incoming"}))
+	staged, err := storage.ZipDirToTemp(writeTree(t, map[string]string{"incoming.txt": "incoming"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	_, err = expandArchive(archive, dest, writePerm{dir: 0o700, file: 0o600}, true, func([]FSEntry) error {
+	defer staged.Close()
+	_, err = expandArchive(staged.Path, dest, writePerm{dir: 0o700, file: 0o600}, true, func([]FSEntry) error {
 		return os.Mkdir(dest, 0o700)
 	})
 	if err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {
@@ -533,5 +534,67 @@ func TestFSDirOverwriteChecksDestinationAfterReceiptValidation(t *testing.T) {
 	entries, err := os.ReadDir(dest)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("destination changed: %v, %v", entries, err)
+	}
+}
+
+// A push sends an archive from disk now, so the thing on the wire is a reader
+// whose length and digest were computed before the first chunk moved. The tree
+// must land exactly as before.
+func TestFSDirStreamsAnArchiveFromAReader(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	staged, err := storage.ZipDirToTemp(writeTree(t, map[string]string{
+		"top.txt":        "top",
+		"sub/nested.txt": "nested",
+	}))
+	if err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	defer staged.Close()
+	archive, err := os.ReadFile(staged.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(root, "streamed")
+	if _, digest, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive)), staged.SHA256, bytes.NewReader(archive), false); err != nil {
+		t.Fatalf("a streamed directory push failed: %v", err)
+	} else if digest != staged.SHA256 {
+		t.Fatalf("digest = %q, want %q", digest, staged.SHA256)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dest, "sub", "nested.txt"))
+	if err != nil {
+		t.Fatalf("the streamed tree did not land: %v", err)
+	}
+	if string(got) != "nested" {
+		t.Fatalf("streamed content = %q, want %q", got, "nested")
+	}
+}
+
+// The length in the request is a promise the receiver holds the sender to. A
+// reader that ends early must fail the push and leave the destination absent,
+// rather than place a truncated tree or block until the idle timeout.
+func TestFSDirRefusesAStreamThatEndsShort(t *testing.T) {
+	root := t.TempDir()
+	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
+
+	staged, err := storage.ZipDirToTemp(writeTree(t, map[string]string{"top.txt": "top"}))
+	if err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	defer staged.Close()
+	archive, err := os.ReadFile(staged.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(root, "short")
+	if _, _, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive))+5, staged.SHA256, bytes.NewReader(archive), false); err == nil {
+		t.Fatal("a stream that ended before the promised length was accepted")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("a short stream placed a tree: %v", err)
 	}
 }
