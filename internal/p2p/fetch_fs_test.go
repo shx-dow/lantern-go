@@ -338,9 +338,11 @@ func TestFetchOverReadPathVerifiesSenderHash(t *testing.T) {
 	const code = "88888888888888888888888888888888"
 	s := newFetchSetup(t, code, "the original contents")
 
-	// Replace the shared file after the share was registered, so the recorded
-	// hash no longer describes what a read would return.
-	if err := os.WriteFile(filepath.Join(s.root, "gift.txt"), []byte("tampered!!!!!!"), 0600); err != nil {
+	// Rewrite the shared file after the share was registered, so the recorded
+	// hash no longer describes what a read would return. The replacement has
+	// the same length and stays the same inode, so it is not caught by the
+	// identity and size check a live fetch applies; only the hash can.
+	if err := os.WriteFile(filepath.Join(s.root, "gift.txt"), []byte("tampered contents!!!!"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,4 +364,58 @@ func fetchCtx(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// A fetch cuts the source into ranges, and each range opens the path again. A
+// file replaced or rewritten at that path after the code resolved is not the
+// file whose digest the receiver holds, so it must be refused rather than
+// stitched into the download and only rejected at the final hash check, after
+// the whole source has been read.
+func TestFetchRefusesAShareFileThatChangedAfterResolve(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// mutate changes the file behind the share without touching its code.
+		mutate func(t *testing.T, path string)
+	}{
+		{
+			// Same length, new inode: a size check alone cannot catch this.
+			name: "replaced",
+			mutate: func(t *testing.T, path string) {
+				swap := filepath.Join(filepath.Dir(path), "swap.tmp")
+				if err := os.WriteFile(swap, []byte("replaced"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(swap, path); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			// Same inode, new length.
+			name: "rewritten in place",
+			mutate: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("rewritten in place after the resolve"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const code = "55555555555555555555555555555555"
+			s := newFetchSetup(t, code, "original")
+			tc.mutate(t, filepath.Join(s.root, "gift.txt"))
+
+			out := t.TempDir()
+			err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 8))
+			if err == nil {
+				t.Fatal("a fetch of a file that changed under it should fail")
+			}
+			if !strings.Contains(err.Error(), "changed on disk") {
+				t.Fatalf("error = %v, want the changed-on-disk refusal", err)
+			}
+			if _, statErr := os.Stat(filepath.Join(out, "gift.txt")); statErr == nil {
+				t.Fatal("a changed source landed as a completed file")
+			}
+		})
+	}
 }

@@ -528,6 +528,16 @@ func (n *Node) fsRead(s network.Stream, remote string, roots []string, req FSReq
 		return
 	}
 
+	// A fetch reads the file it resolved in fixed ranges, and each range opens
+	// the path afresh. If another file has taken that path since the share was
+	// hashed, serving it would splice foreign bytes into the transfer and only
+	// fail at the receiver's final hash check, after the whole source had been
+	// read. Refusing here keeps a fetch to the file that was advertised.
+	if pin := n.pinnedShare(remote, resolved); pin != nil && (!os.SameFile(pin.fileInfo, fi) || fi.Size() != pin.fileSize) {
+		_ = protocol.WriteMetadata(s, fail("the file behind this share changed on disk after it was advertised; nothing was read"))
+		return
+	}
+
 	length := req.Length
 	if length <= 0 {
 		length = DefaultReadLength
