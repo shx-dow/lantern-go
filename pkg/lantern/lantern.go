@@ -334,22 +334,24 @@ func (l *Lantern) ShareSession(ctx context.Context, path string) (*Session, *Pee
 		return nil, nil, fmt.Errorf("generate code: %w", err)
 	}
 	session := l.newSession(ctx, code)
-	cleanup := func() {}
+	var staged *storage.Archive
 	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
-		var zerr error
-		path, cleanup, zerr = storage.ZipDirToTemp(path)
-		if zerr != nil {
+		staged, err = storage.ZipDirToTemp(path)
+		if err != nil {
 			session.Close()
-			return nil, nil, zerr
+			return nil, nil, err
 		}
+		path = staged.Path
 		go func() {
 			<-session.Done()
-			cleanup()
+			_ = staged.Close()
 		}()
 	}
 	peer, err := l.shareWithCode(session.ctx, path, code)
 	if err != nil {
-		cleanup()
+		if staged != nil {
+			_ = staged.Close()
+		}
 		session.Close()
 		return nil, nil, err
 	}

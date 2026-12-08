@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -199,6 +200,16 @@ type FSResponse struct {
 	// policy, overwrite, and the size cap have all been satisfied. The
 	// sender waits for it before sending any content.
 	Ready bool `json:"ready,omitempty"`
+	// More is set on a write receipt when the rest of the listing follows in
+	// further frames. A directory can describe more entries than fit in one
+	// capped metadata frame; before revision 4 such a push was refused after
+	// its tree had already been expanded, so the sender saw a failure for a
+	// push that had landed.
+	More bool `json:"more,omitempty"`
+	// Truncated is set on a write receipt when the listing was cut at the
+	// receiver's entry limit. The push itself succeeded; only the count of
+	// entries reported back is short.
+	Truncated bool `json:"truncated,omitempty"`
 	// Path is set by OpResolveShare when the code resolves to a file this peer
 	// will serve over the read path. An empty Path with no Error means the
 	// code is not resolvable that way, which is the receiver's cue to use the
@@ -212,11 +223,13 @@ type FSResponse struct {
 // Revision 2 is the one in which a write carries the sender's digest
 // (FSRequest.SHA256) and every response that serves content reports one
 // (FSResponse.SHA256). Revision 3 adds the digest to an OpRead response, so a
-// download can verify each chunk before placing it. A peer may omit a digest
-// and content with no digest cannot be verified, so this build refuses to
-// place it rather than storing bytes it cannot vouch for. Refusing is
-// deliberate and is a break: upgrade both ends of the pair.
-const FSProtocolVersion = 3
+// download can verify each chunk before placing it. Revision 4 splits a write
+// receipt across frames (FSResponse.More), so a tree too large to describe in
+// one frame still gets a success answer instead of a refusal after landing. A
+// peer may omit a digest and content with no digest cannot be verified, so this
+// build refuses to place it rather than storing bytes it cannot vouch for.
+// Refusing is deliberate and is a break: upgrade both ends of the pair.
+const FSProtocolVersion = 4
 
 // fail builds a refusal. It stamps the protocol version so the peer can be told
 // which revision it was talking to, which is the difference between an
@@ -937,45 +950,90 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		// its contents are as trustworthy as a pushed file's. Expanding it is
 		// the last thing that happens before the tree lands.
 		//
-		// The receipt is proved to fit before the tree is placed. The sender
-		// learns the outcome from one metadata frame, and that frame is capped;
-		// a listing over the cap used to be discarded after the expansion, so
-		// the tree landed and the sender was told the push failed. Refusing
-		// first keeps the answer and the filesystem in agreement.
-		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(entries []FSEntry) error {
-			resp = stamped(FSResponse{Entries: entries, Bytes: written, EOF: true, SHA256: digestHex})
-			if err := protocol.CheckMetadata(resp); err != nil {
-				return fmt.Errorf("the pushed tree has %d entries and its listing does not fit one %d-byte response; nothing was placed: %w", len(entries), protocol.MaxMetadataSize, err)
-			}
+		// The listing of the staged tree is captured here and sent in pages
+		// below. Refusing a tree whose listing was too large meant a push that
+		// had landed was answered with a failure, and a retry then met
+		// "destination exists".
+		var entries []FSEntry
+		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(listed []FSEntry) error {
+			entries = listed
 			return nil
 		})
 		if err != nil {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
 			return
 		}
-	} else {
-		if req.Overwrite {
-			if err := os.Rename(tmpPath, resolved); err != nil {
-				_ = protocol.WriteMetadata(s, fail(err.Error()))
-				return
-			}
-			renamed = true
-		} else if err := storage.PublishFileIfAbsent(tmpPath, resolved); err != nil {
-			if errors.Is(err, os.ErrExist) {
-				reject("destination exists; set overwrite to replace it")
-			} else {
-				reject(err.Error())
-			}
+		resp = stamped(FSResponse{Bytes: written, EOF: true, SHA256: digestHex})
+		if err := writeReceipt(s, resp, entries); err != nil {
 			return
 		}
-		fi, err := os.Stat(resolved)
-		if err != nil {
+		return
+	}
+
+	if req.Overwrite {
+		if err := os.Rename(tmpPath, resolved); err != nil {
 			_ = protocol.WriteMetadata(s, fail(err.Error()))
 			return
 		}
-		resp = stamped(FSResponse{Entry: entryFor(fi), Bytes: written, EOF: true, SHA256: hex.EncodeToString(hasher.Sum(nil))})
+		renamed = true
+	} else if err := storage.PublishFileIfAbsent(tmpPath, resolved); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			reject("destination exists; set overwrite to replace it")
+		} else {
+			reject(err.Error())
+		}
+		return
 	}
+	fi, err := os.Stat(resolved)
+	if err != nil {
+		_ = protocol.WriteMetadata(s, fail(err.Error()))
+		return
+	}
+	resp = stamped(FSResponse{Entry: entryFor(fi), Bytes: written, EOF: true, SHA256: digestHex})
 	_ = protocol.WriteMetadata(s, resp)
+}
+
+// maxReceiptEntries bounds how many entries of a pushed tree are reported back.
+// A tree larger than this still lands; the receipt is cut and flagged, because
+// the answer to "did my push land?" is not worth streaming without limit.
+const maxReceiptEntries = 65536
+
+// receiptPageEntries is the starting size of one receipt frame. It is reduced
+// further when a frame turns out not to fit, so very long names cannot push a
+// page over the metadata cap.
+const receiptPageEntries = 128
+
+// writeReceipt sends the listing of a tree that just landed, splitting it across
+// frames that each fit the metadata cap. Every frame but the last carries More
+// so the sender keeps reading; a revision 3 sender reads the first frame and
+// stops, which is no worse than the refusal it used to get.
+func writeReceipt(s network.Stream, base FSResponse, entries []FSEntry) error {
+	if len(entries) > maxReceiptEntries {
+		entries = entries[:maxReceiptEntries]
+		base.Truncated = true
+	}
+	base.Entries = nil
+	if len(entries) == 0 {
+		return protocol.WriteMetadata(s, base)
+	}
+	for i := 0; i < len(entries); {
+		end := i + receiptPageEntries
+		if end > len(entries) {
+			end = len(entries)
+		}
+		frame := base
+		frame.Entries = entries[i:end]
+		for end-i > 1 && protocol.CheckMetadata(frame) != nil {
+			end = i + (end-i)/2
+			frame.Entries = entries[i:end]
+		}
+		frame.More = end < len(entries)
+		if err := protocol.WriteMetadata(s, frame); err != nil {
+			return err
+		}
+		i = end
+	}
+	return nil
 }
 
 // beforePlace runs between the digest check and the publish. It is a variable
@@ -1172,6 +1230,41 @@ func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, ar
 }
 
 func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+	sum := sha256.Sum256(content)
+	return n.writeStreamFS(ctx, pi, path, int64(len(content)), hex.EncodeToString(sum[:]), bytes.NewReader(content), overwrite, unpack)
+}
+
+// WriteStreamFS stores size bytes read from body at path on pi, verifying it
+// against digest. It is the streaming form of WriteFS: a push hashes its
+// source once and sends it from disk, so the memory a push needs does not grow
+// with the file.
+//
+// The digest travels with the request because the receiver verifies the bytes
+// before it places anything, so it has to be known before the first byte is
+// sent. A caller that cannot produce it up front can still buffer, but nothing
+// in the daemon does.
+func (n *Node) WriteStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) (FSEntry, string, error) {
+	entry, _, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, false)
+	return entry, sum, err
+}
+
+// WriteStreamDirFS is WriteStreamFS for a zip archive that pi expands into a
+// directory at path.
+func (n *Node) WriteStreamDirFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) ([]FSEntry, string, error) {
+	_, entries, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, true)
+	return entries, sum, err
+}
+
+func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+	if size < 0 {
+		return FSEntry{}, nil, "", fmt.Errorf("content length %d must not be negative", size)
+	}
+	// A receiver refuses content it cannot verify, so refuse here rather than
+	// open a stream that can only end in that refusal.
+	if digest == "" {
+		return FSEntry{}, nil, "", errors.New("a streamed write needs the digest of the content")
+	}
+
 	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
 		return FSEntry{}, nil, "", err
@@ -1181,18 +1274,14 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 
-	// The digest travels with the request so the receiving device can verify
-	// what arrived before it places anything, rather than telling us afterwards
-	// that what we pushed was not what we sent.
-	sum := sha256.Sum256(content)
 	req := FSRequest{
 		Op:         OpWrite,
 		Path:       path,
 		PathB64:    protocol.Base64Of(path),
-		ContentLen: int64(len(content)),
+		ContentLen: size,
 		Overwrite:  overwrite,
 		Unpack:     unpack,
-		SHA256:     hex.EncodeToString(sum[:]),
+		SHA256:     digest,
 	}
 	if err := protocol.WriteMetadata(s, req); err != nil {
 		return FSEntry{}, nil, "", fmt.Errorf("send request: %w", err)
@@ -1210,26 +1299,21 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 		return FSEntry{}, nil, "", errors.New("remote did not accept the write")
 	}
 
-	// Send in bounded chunks, resetting the deadline before each one. A
+	// Copy in bounded chunks, resetting the deadline before each write. A
 	// single Write carrying the whole file blocks inside the transport and
 	// never gives the idle wrapper a chance to refresh the deadline, so a
 	// slow but healthy receiver would still time out here.
-	for off := 0; off < len(content); off += fsContentChunk {
-		end := off + fsContentChunk
-		if end > len(content) {
-			end = len(content)
-		}
-		if err := protocol.WriteFull(s, content[off:end]); err != nil {
-			return FSEntry{}, nil, "", fmt.Errorf("send content: %w", err)
-		}
+	sent, err := io.CopyBuffer(s, io.LimitReader(body, size), make([]byte, fsContentChunk))
+	if err != nil {
+		return FSEntry{}, nil, "", fmt.Errorf("send content: %w", err)
+	}
+	if sent != size {
+		return FSEntry{}, nil, "", fmt.Errorf("the source ended after %d of the %d bytes the request promised", sent, size)
 	}
 
-	var resp FSResponse
-	if err := protocol.ReadMetadata(s, &resp); err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("read response: %w", err)
-	}
-	if resp.Error != "" {
-		return FSEntry{}, nil, "", fmt.Errorf("remote: %s", resp.Error)
+	resp, err := readReceipt(s)
+	if err != nil {
+		return FSEntry{}, nil, "", err
 	}
 	var entry FSEntry
 	if resp.Entry != nil {
@@ -1241,6 +1325,39 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 		entry = *resp.Entry
 	}
 	return entry, resp.Entries, resp.SHA256, nil
+}
+
+// maxReceiptPages bounds how many frames a sender will read for one answer. The
+// receiver cuts its listing at maxReceiptEntries, so this cannot be reached by a
+// well-behaved peer; it stops a malicious one from keeping the sender reading
+// forever.
+const maxReceiptPages = maxReceiptEntries/receiptPageEntries + 8
+
+// readReceipt reads one answer frame, following More until the listing is
+// complete. Frames after the first only carry entries; the entry, digest and
+// flags come from the first.
+func readReceipt(s network.Stream) (FSResponse, error) {
+	var all FSResponse
+	for page := 0; ; page++ {
+		if page >= maxReceiptPages {
+			return all, fmt.Errorf("the receiver sent more than %d receipt frames", maxReceiptPages)
+		}
+		var frame FSResponse
+		if err := protocol.ReadMetadata(s, &frame); err != nil {
+			return all, fmt.Errorf("read response: %w", err)
+		}
+		if frame.Error != "" {
+			return all, fmt.Errorf("remote: %s", frame.Error)
+		}
+		if page == 0 {
+			all = frame
+			all.Entries = nil
+		}
+		all.Entries = append(all.Entries, frame.Entries...)
+		if !frame.More {
+			return all, nil
+		}
+	}
 }
 
 // openFSStream limits connection setup. The caller controls the lifetime of

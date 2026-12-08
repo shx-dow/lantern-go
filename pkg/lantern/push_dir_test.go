@@ -88,12 +88,12 @@ func sourceTree(t *testing.T) string {
 // half that breaks the seam shows up as one failure.
 func pushDir(t *testing.T, p dirPair, src, dest string, overwrite bool) PushResult {
 	t.Helper()
-	zipPath, cleanup, err := storage.ZipDirToTemp(src)
+	arch, err := storage.ZipDirToTemp(src)
 	if err != nil {
 		t.Fatalf("archive: %v", err)
 	}
-	defer cleanup()
-	archive, err := os.ReadFile(zipPath)
+	defer arch.Close()
+	archive, err := os.ReadFile(arch.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,12 +154,12 @@ func TestPushDirEndToEndRefusesOutsideRoots(t *testing.T) {
 	src := sourceTree(t)
 	outside := t.TempDir()
 
-	zipPath, cleanup, err := storage.ZipDirToTemp(src)
+	arch, err := storage.ZipDirToTemp(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	archive, err := os.ReadFile(zipPath)
+	defer arch.Close()
+	archive, err := os.ReadFile(arch.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,12 +182,12 @@ func TestPushDirEndToEndRefusesExistingWithoutOverwrite(t *testing.T) {
 
 	pushDir(t, p, src, dest, false)
 
-	zipPath, cleanup, err := storage.ZipDirToTemp(src)
+	arch, err := storage.ZipDirToTemp(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	archive, err := os.ReadFile(zipPath)
+	defer arch.Close()
+	archive, err := os.ReadFile(arch.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
