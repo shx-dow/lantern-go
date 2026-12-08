@@ -297,3 +297,186 @@ func TestTransferCorruptPrefixFailsHashCheck(t *testing.T) {
 		t.Fatal("corrupt resume prefix was accepted")
 	}
 }
+
+// The partial's name is predictable, so another process able to write to the
+// output directory can plant a symlink there. The download must refuse it
+// rather than open through it and truncate whatever it points at.
+func TestTransferRefusesASymlinkAtThePartialPath(t *testing.T) {
+	sourceDir := t.TempDir()
+	outputDir := t.TempDir()
+	name := "notes.txt"
+	sourcePath := filepath.Join(sourceDir, name)
+	if err := os.WriteFile(sourcePath, []byte("the real file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const code = "abababababababababababababababab"
+	sender := fsHost(t)
+	registerShare(t, sender, code, sourcePath)
+	receiver := fsHost(t)
+
+	partial, err := storage.PartialPath(outputDir, code, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "precious.txt")
+	if err := os.WriteFile(outside, []byte("precious"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, partial); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if err := receiver.receiveFile(fsCtx(t), peerAddr(sender), code, outputDir, make(chan TransferProgress, 32)); err == nil {
+		t.Fatal("a download wrote through a symlink planted at its partial path")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("the file outside the output directory was removed: %v", err)
+	}
+	if string(got) != "precious" {
+		t.Fatalf("the file outside the output directory was overwritten through the symlink: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, name)); !os.IsNotExist(err) {
+		t.Fatal("a refused download still published a file")
+	}
+}
+
+// A dangling symlink is the case a create-then-verify cannot undo: opening
+// through it creates the missing target outside the output directory before
+// any check runs. Creating exclusively refuses the link itself, so the target
+// is never created.
+func TestTransferRefusesADanglingSymlinkAtThePartialPath(t *testing.T) {
+	sourceDir := t.TempDir()
+	outputDir := t.TempDir()
+	name := "notes.txt"
+	sourcePath := filepath.Join(sourceDir, name)
+	if err := os.WriteFile(sourcePath, []byte("the real file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const code = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+	sender := fsHost(t)
+	registerShare(t, sender, code, sourcePath)
+	receiver := fsHost(t)
+
+	partial, err := storage.PartialPath(outputDir, code, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "not-yet-a-file")
+	if err := os.Symlink(outside, partial); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if err := receiver.receiveFile(fsCtx(t), peerAddr(sender), code, outputDir, make(chan TransferProgress, 32)); err == nil {
+		t.Fatal("a download wrote through a dangling symlink planted at its partial path")
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatalf("a refused download created the symlink target outside the output directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, name)); !os.IsNotExist(err) {
+		t.Fatal("a refused download still published a file")
+	}
+}
+
+// A resumed partial passes the "same file" check even when it is a hard link,
+// because both names really are one inode. Truncating it then rewrites the
+// linked file outside the output directory, so a partial with a second name is
+// refused instead of resumed.
+func TestTransferRefusesAHardLinkAtAResumedPartialPath(t *testing.T) {
+	sourceDir := t.TempDir()
+	outputDir := t.TempDir()
+	name := "notes.txt"
+	sourcePath := filepath.Join(sourceDir, name)
+	if err := os.WriteFile(sourcePath, []byte("the real file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const code = "efefefefefefefefefefefefefefefef"
+	sender := fsHost(t)
+	registerShare(t, sender, code, sourcePath)
+	receiver := fsHost(t)
+
+	partial, err := storage.PartialPath(outputDir, code, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("partial!"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveResume(outputDir, storage.ResumeState{
+		Code: code, FileName: name, FileSize: int64(len("the real file")), Offset: int64(len("partial!")),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "precious.txt")
+	const precious = "precious data that must survive the resume"
+	if err := os.WriteFile(outside, []byte(precious), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(partial); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, partial); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+
+	if err := receiver.receiveFile(fsCtx(t), peerAddr(sender), code, outputDir, make(chan TransferProgress, 32)); err == nil {
+		t.Fatal("a download resumed into a hard-linked partial")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("the file outside the output directory was removed: %v", err)
+	}
+	if string(got) != precious {
+		t.Fatalf("the file outside the output directory was rewritten through a hard link: %q", got)
+	}
+}
+
+// A partial is readable and linkable by any account that can reach the output
+// directory unless it is created private. The mode asked for at the end of the
+// transfer is applied after the bytes land, so nothing can watch the download
+// through a partial it made a second name for.
+func TestOpenPartialKeepsThePartialPrivate(t *testing.T) {
+	// Windows chmod only carries the read-only bit; there is no 0600 to
+	// assert. The narrowing still runs, it just means something else there.
+	posixOnly(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "partial")
+
+	f, err := openPartial(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != partialMode {
+		t.Fatalf("a new partial was created %04o, not %04o", perm, partialMode)
+	}
+
+	// A partial left behind by an older attempt may have been created wider, so
+	// reopening it narrows it before any byte is written.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err = openPartial(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != partialMode {
+		t.Fatalf("a resumed partial stayed %04o, not %04o", perm, partialMode)
+	}
+}

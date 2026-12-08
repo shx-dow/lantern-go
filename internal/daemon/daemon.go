@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -748,16 +749,26 @@ func (d *Daemon) PushFile(ctx context.Context, ref, path, remotePath string, ove
 		return d.pushDir(ctx, ref, path, remotePath, overwrite)
 	}
 
-	content, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return PushResult{}, err
 	}
-	// Digest what we are about to send so a corrupted copy cannot be
-	// reported as delivered.
-	local := sha256.Sum256(content)
-
-	localDigest := hex.EncodeToString(local[:])
-	res, err := d.ln.PushRemote(ctx, ref, remotePath, content, overwrite)
+	defer f.Close()
+	// Digest what is about to be sent, then rewind and stream it. The receiver
+	// verifies against this digest before placing anything, so a corrupted copy
+	// cannot be reported as delivered, and the push itself never holds the whole
+	// file in memory.
+	localDigest, err := digestFile(f)
+	if err != nil {
+		return PushResult{}, err
+	}
+	// The size comes from the open descriptor, so it describes the bytes the
+	// digest covers even if the path was replaced since the check above.
+	opened, err := f.Stat()
+	if err != nil {
+		return PushResult{}, err
+	}
+	res, err := d.ln.PushStreamRemote(ctx, ref, remotePath, opened.Size(), localDigest, f, overwrite)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -781,27 +792,23 @@ func (d *Daemon) PushFile(ctx context.Context, ref, path, remotePath string, ove
 // that crossed the wire — the receiver reports the digest of what it received
 // and stored, not of the tree it expanded from it.
 func (d *Daemon) pushDir(ctx context.Context, ref, path, remotePath string, overwrite bool) (PushResult, error) {
-	zipPath, cleanup, err := storage.ZipDirToTemp(path)
+	staged, err := storage.ZipDirToTemp(path)
 	if err != nil {
 		return PushResult{}, badRequest("archive directory: %w", err)
 	}
-	defer cleanup()
+	defer staged.Close()
 
-	fi, err := os.Stat(zipPath)
+	if staged.Size > p2p.DefaultMaxWriteBytes {
+		return PushResult{}, badRequest("the directory archives to %d bytes, over the %d byte push limit", staged.Size, p2p.DefaultMaxWriteBytes)
+	}
+	f, err := os.Open(staged.Path)
 	if err != nil {
 		return PushResult{}, err
 	}
-	if fi.Size() > p2p.DefaultMaxWriteBytes {
-		return PushResult{}, badRequest("the directory archives to %d bytes, over the %d byte push limit", fi.Size(), p2p.DefaultMaxWriteBytes)
-	}
-	archive, err := os.ReadFile(zipPath)
-	if err != nil {
-		return PushResult{}, err
-	}
-	local := sha256.Sum256(archive)
-	localDigest := hex.EncodeToString(local[:])
+	defer f.Close()
+	localDigest := staged.SHA256
 
-	res, err := d.ln.PushDirRemote(ctx, ref, remotePath, archive, overwrite)
+	res, err := d.ln.PushStreamDirRemote(ctx, ref, remotePath, staged.Size, localDigest, f, overwrite)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -827,6 +834,19 @@ func (d *Daemon) pushDir(ctx context.Context, ref, path, remotePath string, over
 //
 // The comparison is exact. It does not fold case or trim whitespace, because a
 // digest that differs in any byte is a different digest.
+// digestFile hashes the open file from wherever it is positioned and rewinds
+// it, so a push can send exactly the bytes it hashed without loading them.
+func digestFile(f *os.File) (string, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("digest %s: %w", f.Name(), err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("rewind %s: %w", f.Name(), err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func verifyRemoteDigest(local, remote string) error {
 	if strings.TrimSpace(remote) == "" {
 		return fmt.Errorf("the receiving device reported no digest, so the copy cannot be verified (sent %s)", local)
