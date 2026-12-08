@@ -439,6 +439,9 @@ func TestTransferRefusesAHardLinkAtAResumedPartialPath(t *testing.T) {
 // transfer is applied after the bytes land, so nothing can watch the download
 // through a partial it made a second name for.
 func TestOpenPartialKeepsThePartialPrivate(t *testing.T) {
+	// Windows chmod only carries the read-only bit; there is no 0600 to
+	// assert. The narrowing still runs, it just means something else there.
+	posixOnly(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "partial")
 
