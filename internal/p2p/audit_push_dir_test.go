@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/shx-dow/lantern-go/internal/protocol"
 	"github.com/shx-dow/lantern-go/internal/storage"
 )
 
@@ -480,18 +481,18 @@ func TestFSDirOverwriteKeepsTheTreeSwappedInDuringTheWalk(t *testing.T) {
 	}
 }
 
-// A push answers with a listing of the tree that landed, and that listing has
-// to fit one metadata frame. It used to be written after the expansion and its
-// error discarded, so a tree too large to describe landed and the sender was
-// told the push failed. The receipt is now proved to fit before the
-// destination is touched, so the answer and the filesystem agree.
-func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
+// A directory can describe more entries than one capped metadata frame holds.
+// Refusing such a tree after expanding it meant a push that had landed was
+// answered with a failure, and a retry then met "destination exists". The
+// receipt is sent in pages instead, so the sender gets the whole listing and
+// the answer agrees with the filesystem.
+func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
 	root := t.TempDir()
 	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
 
-	// About 700 entries with long names, comfortably over the 64 KiB frame.
-	files := make(map[string]string, 700)
-	for i := 0; i < 700; i++ {
+	// Enough long names to put the listing well over the 64 KiB frame.
+	files := make(map[string]string, 900)
+	for i := 0; i < 900; i++ {
 		files[fmt.Sprintf("entry-%03d-%s.txt", i, strings.Repeat("x", 30))] = "x"
 	}
 	staged, err := storage.ZipDirToTemp(writeTree(t, files))
@@ -505,15 +506,21 @@ func TestFSDirWriteRefusesATreeWhoseReceiptCannotBeSent(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "big")
-	if _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false); err == nil {
-		t.Fatal("a tree whose receipt cannot be sent must be refused")
+	entries, digest, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false)
+	if err != nil {
+		t.Fatalf("a tree whose receipt needs more than one frame should still land: %v", err)
 	}
-	if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
-		t.Fatalf("the tree was placed even though its receipt could not be sent: %v", statErr)
+	if len(entries) != len(files) {
+		t.Fatalf("the receipt listed %d entries, want %d", len(entries), len(files))
 	}
-	leftovers, _ := filepath.Glob(filepath.Join(root, ".lantern-unpack-*"))
-	if len(leftovers) != 0 {
-		t.Fatalf("a refused receipt left staging directories behind: %v", leftovers)
+	if err := protocol.CheckMetadata(FSResponse{Entries: entries}); err == nil {
+		t.Fatal("this listing fits one frame, so the test no longer covers paging")
+	}
+	if digest == "" {
+		t.Fatal("a paged receipt must still carry the digest")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "entry-899-"+strings.Repeat("x", 30)+".txt")); err != nil {
+		t.Fatalf("the tree did not land: %v", err)
 	}
 }
 
