@@ -103,13 +103,18 @@ func Run(ctx context.Context, client *lanternclient.Client, opts Options) Report
 	add(checkConfig(opts.ConfigPath))
 
 	host := clientHost(client)
+	// A daemon on another machine answers with its own paths and addresses.
+	// Checks that stat a directory or probe the local network describe this
+	// machine, so they only apply when the daemon runs here; otherwise they
+	// report a missing directory on the wrong host.
+	local := daemonIsLocal(client)
 
 	// The daemon check gates the rest: without it every later call fails for
 	// the same single reason, and the state directory needed to name a token
 	// path is unknown. It comes before the token check for that reason.
 	status, err := client.Status()
 	if err != nil {
-		add(daemonCheck(host, err))
+		add(daemonCheck(host, err, local))
 		add(Check{
 			Name:   "token",
 			Status: Skip,
@@ -127,21 +132,29 @@ func Run(ctx context.Context, client *lanternclient.Client, opts Options) Report
 	addServiceCheck(add, opts)
 
 	stateDir := strings.TrimSpace(status.StateDir)
-	if stateDir == "" {
+	if stateDir == "" && local {
 		// A daemon older than state_dir in /v1/status. Fall back rather than
-		// describing an empty directory.
+		// describing an empty directory. The fallback is this machine's path,
+		// so it is only meaningful when the daemon is here too.
 		stateDir = paths.Data()
 	}
-	add(checkDataDir(stateDir))
-	add(checkToken(opts.Token, stateDir))
+	add(checkDataDir(stateDir, local))
+	add(checkToken(opts.Token, stateDir, local))
 
 	add(checkListenAddrs(status.Addrs))
 	add(checkP2PPortPinned(status))
-	add(checkSharedDirs(status))
-	add(checkMDNS(ctx, status.Addrs))
-	add(checkFirewall(status.Addrs))
+	add(checkSharedDirs(status, local))
+	add(checkMDNS(ctx, status.Addrs, local))
+	add(checkFirewall(status.Addrs, local))
 	add(checkDevices(ctx, client, opts.ProbePeers))
 	return r
+}
+
+// daemonIsLocal reports whether the daemon under inspection runs on this
+// machine. It is a variable so tests can describe a remote daemon without a
+// second network interface.
+var daemonIsLocal = func(c *lanternclient.Client) bool {
+	return lanternclient.IsLoopbackURL(c.BaseURL())
 }
 
 // checkBinary reports the running build. An old binary is a common source of
@@ -193,18 +206,25 @@ func checkConfig(path string) Check {
 	return Check{Name: "config", Status: Pass, Detail: fmt.Sprintf("read %s", path)}
 }
 
+const remoteTokenFix = "Read the token file named at startup on the daemon host and supply its contents via --daemon-token or LANTERN_DAEMON_TOKEN."
+
 // checkToken reports whether a token was supplied, since without one every
 // API call is refused with 401 and the operator would otherwise see only a
 // generic auth failure. The fix names the token file under the daemon's own
 // state directory, which is not necessarily the default one.
-func checkToken(token, stateDir string) Check {
+func checkToken(token, stateDir string, local bool) Check {
 	if strings.TrimSpace(token) == "" {
+		fix := "export LANTERN_DAEMON_TOKEN=$(cat " + filepath.Join(stateDir, lanternclient.TokenFile) + ")   # or pass --daemon-token"
+		if !local || stateDir == "" {
+			// The token lives on the daemon's machine, so there is no local
+			// file to name.
+			fix = remoteTokenFix
+		}
 		return Check{
 			Name:   "token",
 			Status: Fail,
 			Detail: "no bearer token supplied, so every daemon call will be refused",
-			Fix: fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)   # or pass --daemon-token",
-				filepath.Join(stateDir, lanternclient.TokenFile)),
+			Fix:    fix,
 		}
 	}
 	return Check{Name: "token", Status: Pass, Detail: "bearer token supplied"}
@@ -220,7 +240,21 @@ func checkToken(token, stateDir string) Check {
 // it has an identity by answering at all. It matters because it is where the
 // identity key lives, so its absence on a machine that is not running is how
 // a device silently loses its pairings after a reboot.
-func checkDataDir(dir string) Check {
+func checkDataDir(dir string, local bool) Check {
+	if !local {
+		if dir == "" {
+			return Check{
+				Name:   "data-dir",
+				Status: Skip,
+				Detail: "not checked: the daemon does not report where its data directory lives (older build)",
+			}
+		}
+		return Check{
+			Name:   "data-dir",
+			Status: Skip,
+			Detail: fmt.Sprintf("not checked: %s is on the daemon's machine", dir),
+		}
+	}
 	exists, err := osStat(dir)
 	switch {
 	case err != nil:
@@ -250,17 +284,20 @@ func checkDataDir(dir string) Check {
 // daemonCheck turns a failed status call into a diagnosis. Connection refused
 // and 401 are different problems and need different fixes, which is why
 // APIError carries the status code.
-func daemonCheck(host string, err error) Check {
+func daemonCheck(host string, err error, local bool) Check {
 	var api *lanternclient.APIError
 	if asAPIError(err, &api) {
 		switch api.Code {
 		case 401:
+			fix := remoteTokenFix
+			if local {
+				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclientTokenPath())
+			}
 			return Check{
 				Name:   "daemon",
 				Status: Fail,
 				Detail: fmt.Sprintf("daemon at %s refused the token (401)", host),
-				Fix: fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)   # the token the daemon printed on startup",
-					lanternclientTokenPath()),
+				Fix:    fix,
 			}
 		default:
 			return Check{
@@ -411,7 +448,14 @@ func checkP2PPortPinned(status lanternclient.Status) Check {
 // A daemon too old to report shared_dirs skips instead of guessing from
 // /v1/files, where a missing root is indistinguishable from a root with
 // nothing in it.
-func checkSharedDirs(status lanternclient.Status) Check {
+func checkSharedDirs(status lanternclient.Status, local bool) Check {
+	if !local {
+		return Check{
+			Name:   "shared-dirs",
+			Status: Skip,
+			Detail: "not checked: the shared directories are on the daemon's machine",
+		}
+	}
 	if status.SharedDirs == nil {
 		return Check{
 			Name:   "shared-dirs",
@@ -505,7 +549,14 @@ func quotePaths(paths []string) []string {
 // can be sent, which is the step WSL2 NAT, Docker bridges, and VPN interfaces
 // break: the packets never leave, and it looks identical to a device that is
 // switched off.
-func checkMDNS(ctx context.Context, addrs []string) Check {
+func checkMDNS(ctx context.Context, addrs []string, local bool) Check {
+	if !local {
+		return Check{
+			Name:   "mdns",
+			Status: Skip,
+			Detail: "not checked: mDNS is a local-network check, and the daemon runs on another machine",
+		}
+	}
 	if len(addrs) == 0 {
 		return Check{Name: "mdns", Status: Skip, Detail: "no addresses to announce"}
 	}
@@ -549,7 +600,14 @@ func checkMDNS(ctx context.Context, addrs []string) Check {
 // firewall prompt that silences all inbound discovery if dismissed. Linux and
 // macOS need no equivalent, so the check skips rather than inventing a rule
 // to inspect.
-func checkFirewall(addrs []string) Check {
+func checkFirewall(addrs []string, local bool) Check {
+	if !local {
+		return Check{
+			Name:   "firewall",
+			Status: Skip,
+			Detail: "not checked: the firewall is on the daemon's machine, not this one",
+		}
+	}
 	if runtime.GOOS != "windows" {
 		return Check{
 			Name:   "firewall",
