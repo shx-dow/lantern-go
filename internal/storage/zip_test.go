@@ -2,6 +2,8 @@ package storage
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,15 +50,49 @@ func TestZipDirToTempNamesZip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(named, "f.txt"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	zp, cleanup, err := ZipDirToTemp(named)
+	arch, err := ZipDirToTemp(named)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	if filepath.Base(zp) != "project.zip" {
-		t.Fatalf("zip name = %q, want project.zip", filepath.Base(zp))
+	defer arch.Close()
+	if filepath.Base(arch.Path) != "project.zip" {
+		t.Fatalf("zip name = %q, want project.zip", filepath.Base(arch.Path))
 	}
-	if _, err := os.Stat(zp); err != nil {
+	if _, err := os.Stat(arch.Path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A push describes what it is about to send, and the receiver verifies that
+// description, so the staged archive has to report the size and digest of the
+// bytes actually on disk without reading them back.
+func TestZipDirToTempReportsSizeAndDigest(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(src, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "b.txt"), []byte("world"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	arch, err := ZipDirToTemp(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arch.Close()
+
+	data, err := os.ReadFile(arch.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Size != int64(len(data)) {
+		t.Fatalf("size = %d, want %d", arch.Size, len(data))
+	}
+	want := sha256.Sum256(data)
+	if arch.SHA256 != hex.EncodeToString(want[:]) {
+		t.Fatalf("digest = %q, want %q", arch.SHA256, hex.EncodeToString(want[:]))
 	}
 }

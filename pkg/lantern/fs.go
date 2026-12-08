@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -202,6 +203,37 @@ func (l *Lantern) PushDirRemote(ctx context.Context, ref, path string, archive [
 		return PushResult{}, err
 	}
 	return PushResult{Entries: entries, Bytes: int64(len(archive)), SHA256: sum}, nil
+}
+
+// PushStreamRemote is PushRemote with the content read from body instead of
+// memory. size and digest describe exactly the bytes body will produce; the
+// receiving device verifies them before it places anything, so both have to be
+// known before the first byte is sent.
+func (l *Lantern) PushStreamRemote(ctx context.Context, ref, path string, size int64, digest string, body io.Reader, overwrite bool) (PushResult, error) {
+	pi, err := l.resolvePeer(ctx, ref)
+	if err != nil {
+		return PushResult{}, err
+	}
+	entry, sum, err := l.node.WriteStreamFS(ctx, pi, path, size, digest, body, overwrite)
+	if err != nil {
+		return PushResult{}, err
+	}
+	return PushResult{Entry: entry, Bytes: entry.Size, SHA256: sum}, nil
+}
+
+// PushStreamDirRemote is PushDirRemote for an archive on disk. The digest and
+// size are the archive's, which is what crosses the wire and what the receiver
+// verifies before expanding it.
+func (l *Lantern) PushStreamDirRemote(ctx context.Context, ref, path string, size int64, digest string, body io.Reader, overwrite bool) (PushResult, error) {
+	pi, err := l.resolvePeer(ctx, ref)
+	if err != nil {
+		return PushResult{}, err
+	}
+	entries, sum, err := l.node.WriteStreamDirFS(ctx, pi, path, size, digest, body, overwrite)
+	if err != nil {
+		return PushResult{}, err
+	}
+	return PushResult{Entries: entries, Bytes: size, SHA256: sum}, nil
 }
 
 // ListRemoteEntries lists one directory level on a paired device. Empty dir

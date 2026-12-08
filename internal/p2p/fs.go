@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1172,6 +1173,41 @@ func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, ar
 }
 
 func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+	sum := sha256.Sum256(content)
+	return n.writeStreamFS(ctx, pi, path, int64(len(content)), hex.EncodeToString(sum[:]), bytes.NewReader(content), overwrite, unpack)
+}
+
+// WriteStreamFS stores size bytes read from body at path on pi, verifying it
+// against digest. It is the streaming form of WriteFS: a push hashes its
+// source once and sends it from disk, so the memory a push needs does not grow
+// with the file.
+//
+// The digest travels with the request because the receiver verifies the bytes
+// before it places anything, so it has to be known before the first byte is
+// sent. A caller that cannot produce it up front can still buffer, but nothing
+// in the daemon does.
+func (n *Node) WriteStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) (FSEntry, string, error) {
+	entry, _, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, false)
+	return entry, sum, err
+}
+
+// WriteStreamDirFS is WriteStreamFS for a zip archive that pi expands into a
+// directory at path.
+func (n *Node) WriteStreamDirFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) ([]FSEntry, string, error) {
+	_, entries, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, true)
+	return entries, sum, err
+}
+
+func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+	if size < 0 {
+		return FSEntry{}, nil, "", fmt.Errorf("content length %d must not be negative", size)
+	}
+	// A receiver refuses content it cannot verify, so refuse here rather than
+	// open a stream that can only end in that refusal.
+	if digest == "" {
+		return FSEntry{}, nil, "", errors.New("a streamed write needs the digest of the content")
+	}
+
 	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
 		return FSEntry{}, nil, "", err
@@ -1181,18 +1217,14 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 	defer stop()
 	s := idleStream{Stream: raw, timeout: fsiOTimeout}
 
-	// The digest travels with the request so the receiving device can verify
-	// what arrived before it places anything, rather than telling us afterwards
-	// that what we pushed was not what we sent.
-	sum := sha256.Sum256(content)
 	req := FSRequest{
 		Op:         OpWrite,
 		Path:       path,
 		PathB64:    protocol.Base64Of(path),
-		ContentLen: int64(len(content)),
+		ContentLen: size,
 		Overwrite:  overwrite,
 		Unpack:     unpack,
-		SHA256:     hex.EncodeToString(sum[:]),
+		SHA256:     digest,
 	}
 	if err := protocol.WriteMetadata(s, req); err != nil {
 		return FSEntry{}, nil, "", fmt.Errorf("send request: %w", err)
@@ -1210,18 +1242,16 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 		return FSEntry{}, nil, "", errors.New("remote did not accept the write")
 	}
 
-	// Send in bounded chunks, resetting the deadline before each one. A
+	// Copy in bounded chunks, resetting the deadline before each write. A
 	// single Write carrying the whole file blocks inside the transport and
 	// never gives the idle wrapper a chance to refresh the deadline, so a
 	// slow but healthy receiver would still time out here.
-	for off := 0; off < len(content); off += fsContentChunk {
-		end := off + fsContentChunk
-		if end > len(content) {
-			end = len(content)
-		}
-		if err := protocol.WriteFull(s, content[off:end]); err != nil {
-			return FSEntry{}, nil, "", fmt.Errorf("send content: %w", err)
-		}
+	sent, err := io.CopyBuffer(s, io.LimitReader(body, size), make([]byte, fsContentChunk))
+	if err != nil {
+		return FSEntry{}, nil, "", fmt.Errorf("send content: %w", err)
+	}
+	if sent != size {
+		return FSEntry{}, nil, "", fmt.Errorf("the source ended after %d of the %d bytes the request promised", sent, size)
 	}
 
 	var resp FSResponse
