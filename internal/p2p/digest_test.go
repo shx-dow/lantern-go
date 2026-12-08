@@ -92,12 +92,12 @@ func pushWithDigest(t *testing.T, requester *Node, pi peer.AddrInfo, path string
 // archiveOf builds a zip archive from a slash-separated file map.
 func archiveOf(t *testing.T, files map[string]string) []byte {
 	t.Helper()
-	zipPath, cleanup, err := storage.ZipDirToTemp(writeTree(t, files))
+	arch, err := storage.ZipDirToTemp(writeTree(t, files))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	b, err := os.ReadFile(zipPath)
+	defer arch.Close()
+	b, err := os.ReadFile(arch.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

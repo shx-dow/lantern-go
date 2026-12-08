@@ -338,9 +338,11 @@ func TestFetchOverReadPathVerifiesSenderHash(t *testing.T) {
 	const code = "88888888888888888888888888888888"
 	s := newFetchSetup(t, code, "the original contents")
 
-	// Replace the shared file after the share was registered, so the recorded
-	// hash no longer describes what a read would return.
-	if err := os.WriteFile(filepath.Join(s.root, "gift.txt"), []byte("tampered!!!!!!"), 0600); err != nil {
+	// Rewrite the shared file after the share was registered, so the recorded
+	// hash no longer describes what a read would return. The replacement has
+	// the same length and stays the same inode, so it is not caught by the
+	// identity and size check a live fetch applies; only the hash can.
+	if err := os.WriteFile(filepath.Join(s.root, "gift.txt"), []byte("tampered contents!!!!"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,4 +364,147 @@ func fetchCtx(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// A fetch cuts the source into ranges, and each range opens the path again. A
+// file replaced or rewritten at that path after the code resolved is not the
+// file whose digest the receiver holds, so it must be refused rather than
+// stitched into the download and only rejected at the final hash check, after
+// the whole source has been read.
+func TestFetchRefusesAShareFileThatChangedAfterResolve(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// mutate changes the file behind the share without touching its code.
+		mutate func(t *testing.T, path string)
+	}{
+		{
+			// Same length, new inode: a size check alone cannot catch this.
+			name: "replaced",
+			mutate: func(t *testing.T, path string) {
+				swap := filepath.Join(filepath.Dir(path), "swap.tmp")
+				if err := os.WriteFile(swap, []byte("replaced"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(swap, path); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			// Same inode, new length.
+			name: "rewritten in place",
+			mutate: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("rewritten in place after the resolve"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const code = "55555555555555555555555555555555"
+			s := newFetchSetup(t, code, "original")
+			tc.mutate(t, filepath.Join(s.root, "gift.txt"))
+
+			out := t.TempDir()
+			err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 8))
+			if err == nil {
+				t.Fatal("a fetch of a file that changed under it should fail")
+			}
+			if !strings.Contains(err.Error(), "changed on disk") {
+				t.Fatalf("error = %v, want the changed-on-disk refusal", err)
+			}
+			if _, statErr := os.Stat(filepath.Join(out, "gift.txt")); statErr == nil {
+				t.Fatal("a changed source landed as a completed file")
+			}
+		})
+	}
+}
+
+func TestFetchFSRefusesSymlinkPartials(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		targetExists bool
+	}{
+		{name: "existing target", targetExists: true},
+		{name: "missing target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const code = "12121212121212121212121212121212"
+			s := newFetchSetup(t, code, "incoming content")
+			out := t.TempDir()
+			partial, err := storage.PartialPath(out, code, "gift.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "target.txt")
+			if tc.targetExists {
+				if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, partial); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 16)); err == nil {
+				t.Fatal("fetch accepted a symlink at the partial path")
+			}
+			got, err := os.ReadFile(target)
+			if tc.targetExists {
+				if err != nil || string(got) != "keep" {
+					t.Fatalf("existing target changed: %q, %v", got, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("missing target was created or could not be checked: %v", err)
+			}
+		})
+	}
+}
+
+// The read path has the same partial-file risk as the transfer path, and the
+// same guards, so it needs the same adversarial case: a resumed partial that is
+// a hard link passes SameFile and would be truncated and rewritten through the
+// link outside the output directory.
+func TestFetchFSRefusesHardLinkedResumedPartial(t *testing.T) {
+	const content = "incoming content"
+	const code = "13131313131313131313131313131313"
+	s := newFetchSetup(t, code, content)
+	out := t.TempDir()
+
+	partial, err := storage.PartialPath(out, code, "gift.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("incoming"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveResume(out, storage.ResumeState{
+		Code: code, FileName: "gift.txt", FileSize: int64(len(content)), Offset: int64(len("incoming")),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "precious.txt")
+	const precious = "precious data that must survive the resume"
+	if err := os.WriteFile(outside, []byte(precious), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(partial); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, partial); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+
+	if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 16)); err == nil {
+		t.Fatal("fetch resumed into a hard-linked partial")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("the file outside the output directory was removed: %v", err)
+	}
+	if string(got) != precious {
+		t.Fatalf("the file outside the output directory was rewritten through a hard link: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(out, "gift.txt")); !os.IsNotExist(err) {
+		t.Fatal("a refused fetch still published a file")
+	}
 }
