@@ -184,6 +184,11 @@ type shareState struct {
 	fileName string
 	fileSize int64
 	fileHash string
+	// fileInfo identifies the file that was hashed, not just where it sits.
+	// A read that fetches this share is checked against it, so a file
+	// replaced at the same path mid-fetch is refused instead of having its
+	// bytes spliced into the transfer.
+	fileInfo os.FileInfo
 	handled  atomic.Bool
 	progress chan TransferProgress
 	// readPeers are the remotes that resolved this code over the read path,
@@ -256,6 +261,7 @@ func (n *Node) RegisterShareHandler(ctx context.Context, code string, path strin
 		fileName: filepath.Base(path),
 		fileSize: fi.Size(),
 		fileHash: fmt.Sprintf("%x", fullHash),
+		fileInfo: fi,
 		progress: progress,
 		ctx:      ctx,
 		done:     stop,
@@ -566,6 +572,20 @@ func (n *Node) completeShareRead(remote string, path string) {
 	// completed read-path share would leave its code still discoverable for a
 	// transfer that can no longer happen.
 	n.ClearLocal(found.code)
+}
+
+// pinnedShare returns the share this remote resolved whose file is at path, or
+// nil. A reader that never resolved the code is not fetching the share and is
+// left alone, exactly as completeShareRead decides.
+func (n *Node) pinnedShare(remote, path string) *shareState {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, state := range n.shares {
+		if state.readPeers[remote] && sameFile(state.filePath, path) {
+			return state
+		}
+	}
+	return nil
 }
 
 func (n *Node) forgetShare(code string) {
