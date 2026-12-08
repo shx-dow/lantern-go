@@ -1023,7 +1023,7 @@ const receiptPageEntries = 128
 // frames that each fit the metadata cap. Every frame but the last carries More
 // so the sender keeps reading; a revision 3 sender reads the first frame and
 // stops, which is no worse than the refusal it used to get.
-func writeReceipt(s network.Stream, base FSResponse, entries []FSEntry) error {
+func writeReceipt(s io.Writer, base FSResponse, entries []FSEntry) error {
 	if len(entries) > maxReceiptEntries {
 		entries = entries[:maxReceiptEntries]
 		base.Truncated = true
@@ -1032,18 +1032,27 @@ func writeReceipt(s network.Stream, base FSResponse, entries []FSEntry) error {
 	if len(entries) == 0 {
 		return protocol.WriteMetadata(s, base)
 	}
-	for i := 0; i < len(entries); {
+	for i, page := 0, 1; i < len(entries); page++ {
 		end := i + receiptPageEntries
 		if end > len(entries) {
 			end = len(entries)
 		}
 		frame := base
-		frame.Entries = entries[i:end]
-		for end-i > 1 && protocol.CheckMetadata(frame) != nil {
-			end = i + (end-i)/2
+		for {
 			frame.Entries = entries[i:end]
+			frame.More = end < len(entries) && page < maxReceiptPages
+			frame.Truncated = base.Truncated || (!frame.More && end < len(entries))
+			if protocol.CheckMetadata(frame) == nil {
+				break
+			}
+			if end-i <= 1 {
+				frame.Entries = nil
+				frame.More = false
+				frame.Truncated = true
+				return protocol.WriteMetadata(s, frame)
+			}
+			end = i + (end-i)/2
 		}
-		frame.More = end < len(entries)
 		if err := protocol.WriteMetadata(s, frame); err != nil {
 			return err
 		}
@@ -1230,7 +1239,7 @@ func walkTree(root string) ([]FSEntry, error) {
 // is the only way a peer can change another device's filesystem, so the
 // remote's policy has the final say on whether it lands.
 func (n *Node) WriteFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite bool) (FSEntry, string, error) {
-	entry, _, digest, err := n.writeFS(ctx, pi, path, content, overwrite, false)
+	entry, _, digest, _, err := n.writeFS(ctx, pi, path, content, overwrite, false)
 	return entry, digest, err
 }
 
@@ -1245,12 +1254,12 @@ func (n *Node) WriteFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 // is a directory, so a single write can create many paths — which is why the
 // destination must already be inside a writable root and why nothing is
 // expanded until the digest has been checked.
-func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, archive []byte, overwrite bool) ([]FSEntry, string, error) {
-	_, entries, digest, err := n.writeFS(ctx, pi, path, archive, overwrite, true)
-	return entries, digest, err
+func (n *Node) WriteDirFS(ctx context.Context, pi peer.AddrInfo, path string, archive []byte, overwrite bool) ([]FSEntry, string, bool, error) {
+	_, entries, digest, truncated, err := n.writeFS(ctx, pi, path, archive, overwrite, true)
+	return entries, digest, truncated, err
 }
 
-func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, content []byte, overwrite, unpack bool) (FSEntry, []FSEntry, string, bool, error) {
 	sum := sha256.Sum256(content)
 	return n.writeStreamFS(ctx, pi, path, int64(len(content)), hex.EncodeToString(sum[:]), bytes.NewReader(content), overwrite, unpack)
 }
@@ -1265,30 +1274,30 @@ func (n *Node) writeFS(ctx context.Context, pi peer.AddrInfo, path string, conte
 // sent. A caller that cannot produce it up front can still buffer, but nothing
 // in the daemon does.
 func (n *Node) WriteStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) (FSEntry, string, error) {
-	entry, _, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, false)
+	entry, _, sum, _, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, false)
 	return entry, sum, err
 }
 
 // WriteStreamDirFS is WriteStreamFS for a zip archive that pi expands into a
 // directory at path.
-func (n *Node) WriteStreamDirFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) ([]FSEntry, string, error) {
-	_, entries, sum, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, true)
-	return entries, sum, err
+func (n *Node) WriteStreamDirFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite bool) ([]FSEntry, string, bool, error) {
+	_, entries, sum, truncated, err := n.writeStreamFS(ctx, pi, path, size, digest, body, overwrite, true)
+	return entries, sum, truncated, err
 }
 
-func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite, unpack bool) (FSEntry, []FSEntry, string, error) {
+func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string, size int64, digest string, body io.Reader, overwrite, unpack bool) (FSEntry, []FSEntry, string, bool, error) {
 	if size < 0 {
-		return FSEntry{}, nil, "", fmt.Errorf("content length %d must not be negative", size)
+		return FSEntry{}, nil, "", false, fmt.Errorf("content length %d must not be negative", size)
 	}
 	// A receiver refuses content it cannot verify, so refuse here rather than
 	// open a stream that can only end in that refusal.
 	if digest == "" {
-		return FSEntry{}, nil, "", errors.New("a streamed write needs the digest of the content")
+		return FSEntry{}, nil, "", false, errors.New("a streamed write needs the digest of the content")
 	}
 
 	raw, err := n.openFSStream(ctx, pi)
 	if err != nil {
-		return FSEntry{}, nil, "", err
+		return FSEntry{}, nil, "", false, err
 	}
 	defer raw.Close()
 	stop := context.AfterFunc(ctx, func() { _ = raw.Reset() })
@@ -1305,19 +1314,19 @@ func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string,
 		SHA256:     digest,
 	}
 	if err := protocol.WriteMetadata(s, req); err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("send request: %w", err)
+		return FSEntry{}, nil, "", false, fmt.Errorf("send request: %w", err)
 	}
 	// The remote refuses before reading content when policy, overwrite, or
 	// the size cap says no, so send the body only once it has agreed.
 	var ack FSResponse
 	if err := protocol.ReadMetadata(s, &ack); err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("read write acknowledgement: %w", err)
+		return FSEntry{}, nil, "", false, fmt.Errorf("read write acknowledgement: %w", err)
 	}
 	if ack.Error != "" {
-		return FSEntry{}, nil, "", fmt.Errorf("remote: %s", ack.Error)
+		return FSEntry{}, nil, "", false, fmt.Errorf("remote: %s", ack.Error)
 	}
 	if !ack.Ready {
-		return FSEntry{}, nil, "", errors.New("remote did not accept the write")
+		return FSEntry{}, nil, "", false, errors.New("remote did not accept the write")
 	}
 
 	// Copy in bounded chunks, resetting the deadline before each write. A
@@ -1326,38 +1335,36 @@ func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string,
 	// slow but healthy receiver would still time out here.
 	sent, err := io.CopyBuffer(s, io.LimitReader(body, size), make([]byte, fsContentChunk))
 	if err != nil {
-		return FSEntry{}, nil, "", fmt.Errorf("send content: %w", err)
+		return FSEntry{}, nil, "", false, fmt.Errorf("send content: %w", err)
 	}
 	if sent != size {
-		return FSEntry{}, nil, "", fmt.Errorf("the source ended after %d of the %d bytes the request promised", sent, size)
+		return FSEntry{}, nil, "", false, fmt.Errorf("the source ended after %d of the %d bytes the request promised", sent, size)
 	}
 
 	resp, err := readReceipt(s)
 	if err != nil {
-		return FSEntry{}, nil, "", err
+		return FSEntry{}, nil, "", false, err
 	}
 	var entry FSEntry
 	if resp.Entry != nil {
 		n, err := resp.Entry.name()
 		if err != nil {
-			return FSEntry{}, nil, "", fmt.Errorf("remote entry: %w", err)
+			return FSEntry{}, nil, "", false, fmt.Errorf("remote entry: %w", err)
 		}
 		resp.Entry.setName(n)
 		entry = *resp.Entry
 	}
-	return entry, resp.Entries, resp.SHA256, nil
+	return entry, resp.Entries, resp.SHA256, resp.Truncated, nil
 }
 
 // maxReceiptPages bounds how many frames a sender will read for one answer. The
-// receiver cuts its listing at maxReceiptEntries, so this cannot be reached by a
-// well-behaved peer; it stops a malicious one from keeping the sender reading
-// forever.
+// writer uses the same limit, including when pages shrink to fit long paths.
 const maxReceiptPages = maxReceiptEntries/receiptPageEntries + 8
 
 // readReceipt reads one answer frame, following More until the listing is
 // complete. Frames after the first only carry entries; the entry, digest and
 // flags come from the first.
-func readReceipt(s network.Stream) (FSResponse, error) {
+func readReceipt(s io.Reader) (FSResponse, error) {
 	var all FSResponse
 	for page := 0; ; page++ {
 		if page >= maxReceiptPages {
@@ -1375,6 +1382,7 @@ func readReceipt(s network.Stream) (FSResponse, error) {
 			all.Entries = nil
 		}
 		all.Entries = append(all.Entries, frame.Entries...)
+		all.Truncated = all.Truncated || frame.Truncated
 		if !frame.More {
 			return all, nil
 		}
