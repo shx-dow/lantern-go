@@ -49,6 +49,9 @@ func LoadOrCreateToken(dir, explicit string) (string, error) {
 	path := TokenPath(dir)
 	if data, err := os.ReadFile(path); err == nil {
 		if tok := strings.TrimSpace(string(data)); tok != "" {
+			if err := ownerOnlyTokenFile(path); err != nil {
+				return "", err
+			}
 			return tok, nil
 		}
 	}
@@ -63,6 +66,27 @@ func LoadOrCreateToken(dir, explicit string) (string, error) {
 		return "", fmt.Errorf("persist token: %w", err)
 	}
 	return tok, nil
+}
+
+// ownerOnlyTokenFile narrows an existing token file to owner-only and refuses
+// one that is not a regular file. A token readable by another account is a
+// credential leak, and a symlink here would make the chmod follow it somewhere
+// outside the data dir.
+func ownerOnlyTokenFile(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("check token file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("token file %s is not a regular file; remove it and restart so a fresh token can be written", path)
+	}
+	if fi.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("token file %s is readable by other accounts and could not be narrowed to owner-only: %w", path, err)
+	}
+	return nil
 }
 
 // RequireAuth wraps next, rejecting requests without the bearer token.

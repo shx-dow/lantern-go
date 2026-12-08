@@ -315,6 +315,31 @@ func readTokenFile(path string) (string, error) {
 	return tok, nil
 }
 
+// InsecureTokenEnv lets an operator knowingly send the daemon token over
+// cleartext to a remote host, for example through a tunnel they trust. Unset,
+// a remote http URL with a token is refused rather than sending the secret in
+// the clear.
+const InsecureTokenEnv = "LANTERN_ALLOW_INSECURE_TOKEN"
+
+// checkAuthTransport reports why this client must not send its token to base.
+//
+// A loopback URL never crosses a network, and https protects the header, so
+// only a remote cleartext URL is a problem. The token is not sent at all when
+// there is none, which is the case for a remote daemon that runs without
+// authentication.
+func (c *Client) checkAuthTransport() error {
+	if c.token == "" || IsLoopbackURL(c.base) {
+		return nil
+	}
+	if strings.HasPrefix(strings.ToLower(c.base), "https://") {
+		return nil
+	}
+	if os.Getenv(InsecureTokenEnv) == "1" {
+		return nil
+	}
+	return fmt.Errorf("refusing to send the daemon token to %s over plaintext http: the token would cross the network readable; use an https URL, a loopback address, or set %s=1 when a tunnel already protects it", c.base, InsecureTokenEnv)
+}
+
 func (c *Client) setAuth(req *http.Request) {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
@@ -338,6 +363,9 @@ func (c *Client) roundTrip(method, path string, body any, out any, ok ...int) er
 }
 
 func (c *Client) roundTripWith(ctx context.Context, hc *http.Client, method, path string, body any, out any, ok ...int) error {
+	if err := c.checkAuthTransport(); err != nil {
+		return err
+	}
 	var rdr io.Reader
 	if body != nil {
 		var buf bytes.Buffer
@@ -388,6 +416,9 @@ func (c *Client) Do(method, path string, body any) (any, error) {
 // OpenEventsStream opens GET /v1/events (SSE) for ctx. The caller owns the
 // body and must close it.
 func (c *Client) OpenEventsStream(ctx context.Context) (*http.Response, error) {
+	if err := c.checkAuthTransport(); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/events", nil)
 	if err != nil {
 		return nil, err

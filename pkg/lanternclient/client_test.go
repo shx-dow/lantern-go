@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -483,5 +484,47 @@ func TestPushKeepsWorkingPastTheAPIWallClock(t *testing.T) {
 	defer cancel()
 	if _, err := c.PushContext(ctx, "laptop", "/tmp/notes.md", "notes.md", false); err != nil {
 		t.Fatalf("a push that was still running was cut off: %v", err)
+	}
+}
+
+// A bearer token is a credential, and plaintext http to another host puts it on
+// the wire for anyone between. Only a loopback URL, https, or an explicit
+// opt-in may carry it.
+func TestTokenIsNotSentOverCleartextToARemoteHost(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		base      string
+		token     string
+		insecure  bool
+		wantError bool
+	}{
+		{name: "remote http", base: "http://192.0.2.10:43782", token: "secret", wantError: true},
+		{name: "remote http without a token", base: "http://192.0.2.10:43782"},
+		{name: "remote https", base: "https://daemon.example:43782", token: "secret"},
+		{name: "loopback http", base: "http://127.0.0.1:43782", token: "secret"},
+		{name: "remote http opted in", base: "http://192.0.2.10:43782", token: "secret", insecure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(InsecureTokenEnv, "")
+			if tc.insecure {
+				t.Setenv(InsecureTokenEnv, "1")
+			}
+			err := New(tc.base, tc.token).checkAuthTransport()
+			if tc.wantError && err == nil {
+				t.Fatal("the token would have been sent over plaintext http")
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("checkAuthTransport = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// The guard has to run before a request is built, not after it fails.
+func TestClientRefusesARemoteCleartextRequestBeforeSending(t *testing.T) {
+	c := New("http://192.0.2.10:43782", "secret")
+	err := c.roundTrip(http.MethodGet, "/v1/status", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "plaintext") {
+		t.Fatalf("roundTrip = %v, want a plaintext refusal", err)
 	}
 }
