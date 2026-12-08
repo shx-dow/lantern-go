@@ -184,6 +184,11 @@ type shareState struct {
 	fileName string
 	fileSize int64
 	fileHash string
+	// fileInfo identifies the file that was hashed, not just where it sits.
+	// A read that fetches this share is checked against it, so a file
+	// replaced at the same path mid-fetch is refused instead of having its
+	// bytes spliced into the transfer.
+	fileInfo os.FileInfo
 	handled  atomic.Bool
 	progress chan TransferProgress
 	// readPeers are the remotes that resolved this code over the read path,
@@ -256,6 +261,7 @@ func (n *Node) RegisterShareHandler(ctx context.Context, code string, path strin
 		fileName: filepath.Base(path),
 		fileSize: fi.Size(),
 		fileHash: fmt.Sprintf("%x", fullHash),
+		fileInfo: fi,
 		progress: progress,
 		ctx:      ctx,
 		done:     stop,
@@ -568,10 +574,91 @@ func (n *Node) completeShareRead(remote string, path string) {
 	n.ClearLocal(found.code)
 }
 
+// pinnedShare returns the share this remote resolved whose file is at path, or
+// nil. A reader that never resolved the code is not fetching the share and is
+// left alone, exactly as completeShareRead decides.
+func (n *Node) pinnedShare(remote, path string) *shareState {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, state := range n.shares {
+		if state.readPeers[remote] && sameFile(state.filePath, path) {
+			return state
+		}
+	}
+	return nil
+}
+
 func (n *Node) forgetShare(code string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	delete(n.shares, code)
+}
+
+// openPartial opens the staging file for a download without trusting whatever
+// already sits at the path.
+//
+// The partial's name is predictable, so another process able to write to the
+// output directory can put a symlink there and redirect this write outside it.
+// The file is opened without O_TRUNC, then the opened descriptor is compared
+// with the object the path now names: a mismatch means the path changed under
+// the open, and nothing is written or truncated. All later writes, the hash of
+// resumed bytes, and the permission change go through the descriptor, so a
+// second swap of the path cannot redirect them.
+// partialMode is the mode a partial is created with and kept at while the
+// download runs. The mode that was asked for applies only when the file is
+// replaced at the end, because until then the partial is the one thing in the
+// output directory that must not be reachable by another account: a hard link
+// to it would make every byte this download writes visible elsewhere, and no
+// later check can tell that the link was added.
+const partialMode os.FileMode = 0o600
+
+func openPartial(path string, reuse bool) (*os.File, error) {
+	flags := os.O_RDWR
+	if !reuse {
+		// O_EXCL never follows a link and never reuses an entry this attempt did
+		// not create, so a link planted at the predictable partial name cannot
+		// redirect the create: a dangling one fails with ErrExist instead of
+		// creating its target.
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(path, flags, partialMode)
+	if err != nil {
+		if !reuse && os.IsExist(err) {
+			// A crash can leave a plain partial behind with no checkpoint to
+			// resume it. Open it in place so the ownership checks below decide
+			// whether it may be truncated, rather than trusting that it is ours.
+			f, err = os.OpenFile(path, os.O_RDWR, 0)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	named, err := os.Lstat(path)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	// SameFile alone accepts hard links. Reject an inode that already has
+	// another name before truncating it, then narrow the mode through the
+	// descriptor so the partial is private for the rest of the transfer. A
+	// process running as the same user can still reach it, and can already
+	// write the output directory directly; this is about every other account.
+	if !opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named) || !singleLink(f) {
+		_ = f.Close()
+		return nil, fmt.Errorf("refusing to write %s: it is not the regular file this download opened", path)
+	}
+	if opened.Mode().Perm() != partialMode {
+		if err := f.Chmod(partialMode); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("make %s private: %w", path, err)
+		}
+	}
+	return f, nil
 }
 
 // RegisterReceive pulls the file behind code from pi into outputDir in
@@ -678,6 +765,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return noDigestRefusal()
 	}
 
+	reuse := outPath != ""
 	if outPath == "" {
 		outPath, err = storage.PartialPath(outputDir, code, meta.Name)
 		if err != nil {
@@ -711,11 +799,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("create output dir: %w", err)
 	}
 
-	flags := os.O_RDWR | os.O_CREATE
-	if offset == 0 {
-		flags |= os.O_TRUNC
-	}
-	out, err := os.OpenFile(outPath, flags, perm.file)
+	out, err := openPartial(outPath, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
@@ -740,6 +824,8 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		if _, err := out.Seek(offset, io.SeekStart); err != nil {
 			return fmt.Errorf("seek output: %w", err)
 		}
+	} else if err := out.Truncate(0); err != nil {
+		return fmt.Errorf("truncate partial output: %w", err)
 	}
 
 	h := sha256.New()
@@ -815,17 +901,19 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 			fmt.Errorf("hash mismatch: expected %s, got %s; nothing was placed", meta.Hash, got),
 			saveCheckpoint(), cleanupPartial(outPath, outputDir, code))
 	}
+	// The mode passed to OpenFile only applies on creation and is masked by the
+	// process umask, so it is set explicitly. Chmod goes through the open
+	// descriptor, not the path: the descriptor is the file this download
+	// verified, while the path could have been swapped for a symlink since.
+	// This is the same reason the push path chmods its staging file.
+	if err := out.Chmod(perm.file); err != nil {
+		_ = out.Close()
+		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
+	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close output file: %w", err)
 	}
 	closed = true
-	// The mode passed to OpenFile only applies on creation and is masked by the
-	// process umask, so it is set explicitly here. This is the same reason the
-	// push path chmods its staging file: a download that "inherits" 0600 and
-	// lands 0644 because of a umask is not inheriting anything.
-	if err := os.Chmod(outPath, perm.file); err != nil {
-		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
-	}
 	// Publishing is atomic and refuses an occupied destination. The check above
 	// saved the download; this is what decides, because a check-then-rename
 	// leaves a window a concurrent download or another process can slip into.
@@ -930,6 +1018,7 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 	if err := os.MkdirAll(outputDir, perm.dir); err != nil {
 		return fmt.Errorf("create output dir: %w", err)
 	}
+	reuse := outPath != ""
 	if outPath == "" {
 		outPath, err = storage.PartialPath(outputDir, code, info.Name)
 		if err != nil {
@@ -937,11 +1026,7 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		}
 	}
 
-	flags := os.O_RDWR | os.O_CREATE
-	if offset == 0 {
-		flags |= os.O_TRUNC
-	}
-	out, err := os.OpenFile(outPath, flags, perm.file)
+	out, err := openPartial(outPath, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
@@ -977,6 +1062,8 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		if _, err := out.Seek(offset, io.SeekStart); err != nil {
 			return fmt.Errorf("restore output position: %w", err)
 		}
+	} else if err := out.Truncate(0); err != nil {
+		return fmt.Errorf("truncate partial output: %w", err)
 	}
 
 	saveCheckpoint := func() error {
@@ -1039,15 +1126,17 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 			fmt.Errorf("hash mismatch: expected %s, got %s; nothing was placed", info.SHA256, got),
 			saveCheckpoint(), cleanupPartial(outPath, outputDir, code))
 	}
+	// Explicit, for the same reason as the share route: the mode given to
+	// OpenFile applies only on creation and is masked by the process umask,
+	// and the change goes through the descriptor rather than the path.
+	if err := out.Chmod(perm.file); err != nil {
+		_ = out.Close()
+		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
+	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close output file: %w", err)
 	}
 	closed = true
-	// Explicit, for the same reason as the share route: the mode given to
-	// OpenFile applies only on creation and is masked by the process umask.
-	if err := os.Chmod(outPath, perm.file); err != nil {
-		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
-	}
 	// Atomic publish, for the same reason as the share route: the check above
 	// saved the download, this decides.
 	if err := publishIfAbsent(outPath, finalPath); err != nil {
