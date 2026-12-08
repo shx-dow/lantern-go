@@ -584,7 +584,15 @@ func (n *Node) forgetShare(code string) {
 // the open, and nothing is written or truncated. All later writes, the hash of
 // resumed bytes, and the permission change go through the descriptor, so a
 // second swap of the path cannot redirect them.
-func openPartial(path string, perm os.FileMode, reuse bool) (*os.File, error) {
+// partialMode is the mode a partial is created with and kept at while the
+// download runs. The mode that was asked for applies only when the file is
+// replaced at the end, because until then the partial is the one thing in the
+// output directory that must not be reachable by another account: a hard link
+// to it would make every byte this download writes visible elsewhere, and no
+// later check can tell that the link was added.
+const partialMode os.FileMode = 0o600
+
+func openPartial(path string, reuse bool) (*os.File, error) {
 	flags := os.O_RDWR
 	if !reuse {
 		// O_EXCL never follows a link and never reuses an entry this attempt did
@@ -593,7 +601,7 @@ func openPartial(path string, perm os.FileMode, reuse bool) (*os.File, error) {
 		// creating its target.
 		flags |= os.O_CREATE | os.O_EXCL
 	}
-	f, err := os.OpenFile(path, flags, perm)
+	f, err := os.OpenFile(path, flags, partialMode)
 	if err != nil {
 		if !reuse && os.IsExist(err) {
 			// A crash can leave a plain partial behind with no checkpoint to
@@ -616,11 +624,19 @@ func openPartial(path string, perm os.FileMode, reuse bool) (*os.File, error) {
 		return nil, err
 	}
 	// SameFile alone accepts hard links. Reject an inode that already has
-	// another name before truncating it. This check cannot prevent a process
-	// with permission to link the partial from adding an alias later.
+	// another name before truncating it, then narrow the mode through the
+	// descriptor so the partial is private for the rest of the transfer. A
+	// process running as the same user can still reach it, and can already
+	// write the output directory directly; this is about every other account.
 	if !opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named) || !singleLink(f) {
 		_ = f.Close()
 		return nil, fmt.Errorf("refusing to write %s: it is not the regular file this download opened", path)
+	}
+	if opened.Mode().Perm() != partialMode {
+		if err := f.Chmod(partialMode); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("make %s private: %w", path, err)
+		}
 	}
 	return f, nil
 }
@@ -763,7 +779,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("create output dir: %w", err)
 	}
 
-	out, err := openPartial(outPath, perm.file, reuse)
+	out, err := openPartial(outPath, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
@@ -990,7 +1006,7 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		}
 	}
 
-	out, err := openPartial(outPath, perm.file, reuse)
+	out, err := openPartial(outPath, reuse)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}

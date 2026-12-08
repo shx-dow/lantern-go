@@ -433,3 +433,47 @@ func TestTransferRefusesAHardLinkAtAResumedPartialPath(t *testing.T) {
 		t.Fatalf("the file outside the output directory was rewritten through a hard link: %q", got)
 	}
 }
+
+// A partial is readable and linkable by any account that can reach the output
+// directory unless it is created private. The mode asked for at the end of the
+// transfer is applied after the bytes land, so nothing can watch the download
+// through a partial it made a second name for.
+func TestOpenPartialKeepsThePartialPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "partial")
+
+	f, err := openPartial(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != partialMode {
+		t.Fatalf("a new partial was created %04o, not %04o", perm, partialMode)
+	}
+
+	// A partial left behind by an older attempt may have been created wider, so
+	// reopening it narrows it before any byte is written.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err = openPartial(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != partialMode {
+		t.Fatalf("a resumed partial stayed %04o, not %04o", perm, partialMode)
+	}
+}
