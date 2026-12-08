@@ -363,3 +363,92 @@ func fetchCtx(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+func TestFetchFSRefusesSymlinkPartials(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		targetExists bool
+	}{
+		{name: "existing target", targetExists: true},
+		{name: "missing target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const code = "12121212121212121212121212121212"
+			s := newFetchSetup(t, code, "incoming content")
+			out := t.TempDir()
+			partial, err := storage.PartialPath(out, code, "gift.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "target.txt")
+			if tc.targetExists {
+				if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, partial); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 16)); err == nil {
+				t.Fatal("fetch accepted a symlink at the partial path")
+			}
+			got, err := os.ReadFile(target)
+			if tc.targetExists {
+				if err != nil || string(got) != "keep" {
+					t.Fatalf("existing target changed: %q, %v", got, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("missing target was created or could not be checked: %v", err)
+			}
+		})
+	}
+}
+
+// The read path has the same partial-file risk as the transfer path, and the
+// same guards, so it needs the same adversarial case: a resumed partial that is
+// a hard link passes SameFile and would be truncated and rewritten through the
+// link outside the output directory.
+func TestFetchFSRefusesHardLinkedResumedPartial(t *testing.T) {
+	const content = "incoming content"
+	const code = "13131313131313131313131313131313"
+	s := newFetchSetup(t, code, content)
+	out := t.TempDir()
+
+	partial, err := storage.PartialPath(out, code, "gift.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("incoming"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveResume(out, storage.ResumeState{
+		Code: code, FileName: "gift.txt", FileSize: int64(len(content)), Offset: int64(len("incoming")),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "precious.txt")
+	const precious = "precious data that must survive the resume"
+	if err := os.WriteFile(outside, []byte(precious), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(partial); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, partial); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+
+	if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 16)); err == nil {
+		t.Fatal("fetch resumed into a hard-linked partial")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatalf("the file outside the output directory was removed: %v", err)
+	}
+	if string(got) != precious {
+		t.Fatalf("the file outside the output directory was rewritten through a hard link: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(out, "gift.txt")); !os.IsNotExist(err) {
+		t.Fatal("a refused fetch still published a file")
+	}
+}
