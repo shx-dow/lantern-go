@@ -11,7 +11,7 @@ import (
 func TestReceiptStopsAtPageBudgetAndReportsTruncation(t *testing.T) {
 	// These entries fit in batches of 64. The full listing fits the entry
 	// budget but needs one more page than the reader can accept.
-	entries := make([]FSEntry, maxReceiptPages*64+1)
+	entries := make([]FSEntry, (maxReceiptPages+1)*64)
 	name := strings.Repeat("x", 930)
 	for i := range entries {
 		entries[i].Name = name
