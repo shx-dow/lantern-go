@@ -1032,7 +1032,7 @@ func writeReceipt(s io.Writer, base FSResponse, entries []FSEntry) error {
 	if len(entries) == 0 {
 		return protocol.WriteMetadata(s, base)
 	}
-	for i, page := 0, 1; i < len(entries); page++ {
+	for i, page := 0, 1; ; page++ {
 		end := i + receiptPageEntries
 		if end > len(entries) {
 			end = len(entries)
@@ -1056,9 +1056,11 @@ func writeReceipt(s io.Writer, base FSResponse, entries []FSEntry) error {
 		if err := protocol.WriteMetadata(s, frame); err != nil {
 			return err
 		}
+		if !frame.More {
+			return nil
+		}
 		i = end
 	}
-	return nil
 }
 
 // beforeRead runs between the containment check and the open of a read. It is
