@@ -199,6 +199,7 @@ type pushResponse struct {
 	LocalSHA256 string          `json:"local_sha256"`
 	Entry       *lantern.Entry  `json:"entry,omitempty"`
 	Entries     []lantern.Entry `json:"entries,omitempty"`
+	Truncated   bool            `json:"truncated,omitempty"`
 }
 
 // postPush sends a local file to a paired device. Only paths and metadata
@@ -245,9 +246,10 @@ func (h *Handler) postPush(w http.ResponseWriter, r *http.Request) {
 		// A directory push reports the tree it created; a file push reports
 		// the file it stored. Sending both would mean one of them is always
 		// absent, and a caller cannot tell which shape it got.
-		Entries: res.Entries,
+		Entries:   res.Entries,
+		Truncated: res.Truncated,
 	}
-	if len(res.Entries) == 0 {
+	if len(res.Entries) == 0 && !res.Truncated {
 		entry := res.Entry
 		resp.Entry = &entry
 	}

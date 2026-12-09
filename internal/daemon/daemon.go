@@ -660,6 +660,7 @@ func (d *Daemon) RemoteFiles(ctx context.Context, peerID, dir string) ([]lantern
 
 // PushResult describes a completed push and the digests that prove it.
 type PushResult struct {
+	Truncated bool
 	// Entry describes the stored file. It is the zero value when Entries is
 	// set, because a directory push reports a tree rather than a file.
 	Entry       lantern.Entry
@@ -817,6 +818,7 @@ func (d *Daemon) pushDir(ctx context.Context, ref, path, remotePath string, over
 	}
 	return PushResult{
 		Entries:     res.Entries,
+		Truncated:   res.Truncated,
 		Bytes:       res.Bytes,
 		SHA256:      res.SHA256,
 		LocalSHA256: localDigest,

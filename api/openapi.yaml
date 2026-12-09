@@ -695,7 +695,8 @@ paths:
         success.
 
         A file push returns `entry`. A directory push returns `entries`,
-        the tree the receiver created, and omits `entry`.
+        a listing of the tree the receiver created, and omits `entry`.
+        If `truncated` is true, the tree landed and the listing is partial.
       requestBody:
         required: true
         content:
@@ -1213,7 +1214,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FileEntry'
-          description: The tree the receiver created. Present on a directory push; omitted on a file push.
+          description: A listing of the tree the receiver created. Omitted on a file push.
+        truncated:
+          type: boolean
+          description: True when the directory landed and only part of its listing is included.
     EventDTO:
       type: object
       required: [type, id]

@@ -41,7 +41,8 @@ func pushDirOver(t *testing.T, requester *Node, pi peer.AddrInfo, dest string, o
 	if err != nil {
 		t.Fatal(err)
 	}
-	return requester.WriteDirFS(fsCtx(t), pi, dest, archive, overwrite)
+	entries, digest, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, overwrite)
+	return entries, digest, err
 }
 
 // writeTree builds a directory holding files, keyed by slash-separated
@@ -220,7 +221,7 @@ func TestFSDirWriteRefusesNonArchive(t *testing.T) {
 	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
 
 	dest := filepath.Join(root, "bogus")
-	if _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, []byte("this is not a zip"), false); err == nil {
+	if _, _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, []byte("this is not a zip"), false); err == nil {
 		t.Fatal("content that is not an archive must be refused")
 	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
@@ -248,7 +249,7 @@ func TestFSDirWriteRefusesArchiveEscape(t *testing.T) {
 	defer cleanup()
 
 	dest := filepath.Join(root, "evil")
-	if _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false); err == nil {
+	if _, _, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false); err == nil {
 		t.Fatal("an archive escaping the destination must be refused")
 	}
 	if got, _ := os.ReadFile(victim); string(got) != "original" {
@@ -273,7 +274,7 @@ func TestFSDirWriteLeavesNoDebris(t *testing.T) {
 	if _, _, err := pushDirOver(t, requester, pi, filepath.Join(inbox, "garbage"), false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := requester.WriteDirFS(fsCtx(t), pi, filepath.Join(inbox, "bad"), []byte("not a zip"), false); err == nil {
+	if _, _, _, err := requester.WriteDirFS(fsCtx(t), pi, filepath.Join(inbox, "bad"), []byte("not a zip"), false); err == nil {
 		t.Fatal("expected a refusal")
 	}
 
@@ -506,7 +507,7 @@ func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "big")
-	entries, digest, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false)
+	entries, digest, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false)
 	if err != nil {
 		t.Fatalf("a tree whose receipt needs more than one frame should still land: %v", err)
 	}
@@ -565,7 +566,7 @@ func TestFSDirStreamsAnArchiveFromAReader(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "streamed")
-	if _, digest, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive)), staged.SHA256, bytes.NewReader(archive), false); err != nil {
+	if _, digest, _, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive)), staged.SHA256, bytes.NewReader(archive), false); err != nil {
 		t.Fatalf("a streamed directory push failed: %v", err)
 	} else if digest != staged.SHA256 {
 		t.Fatalf("digest = %q, want %q", digest, staged.SHA256)
@@ -598,7 +599,7 @@ func TestFSDirRefusesAStreamThatEndsShort(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "short")
-	if _, _, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive))+5, staged.SHA256, bytes.NewReader(archive), false); err == nil {
+	if _, _, _, err := requester.WriteStreamDirFS(fsCtx(t), pi, dest, int64(len(archive))+5, staged.SHA256, bytes.NewReader(archive), false); err == nil {
 		t.Fatal("a stream that ended before the promised length was accepted")
 	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {

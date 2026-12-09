@@ -161,10 +161,11 @@ func (l *Lantern) StatRemote(ctx context.Context, ref, path string) (Entry, erro
 // For a directory push, Entries lists the tree that landed and Entry is the
 // zero value, because the result is a directory rather than a stored file.
 type PushResult struct {
-	Entry   Entry
-	Entries []Entry
-	Bytes   int64
-	SHA256  string
+	Truncated bool // Entries is a partial listing when true.
+	Entry     Entry
+	Entries   []Entry
+	Bytes     int64
+	SHA256    string
 }
 
 // PushRemote writes content to path on a paired device. The sending device
@@ -198,11 +199,11 @@ func (l *Lantern) PushDirRemote(ctx context.Context, ref, path string, archive [
 	if err != nil {
 		return PushResult{}, err
 	}
-	entries, sum, err := l.node.WriteDirFS(ctx, pi, path, archive, overwrite)
+	entries, sum, truncated, err := l.node.WriteDirFS(ctx, pi, path, archive, overwrite)
 	if err != nil {
 		return PushResult{}, err
 	}
-	return PushResult{Entries: entries, Bytes: int64(len(archive)), SHA256: sum}, nil
+	return PushResult{Entries: entries, Truncated: truncated, Bytes: int64(len(archive)), SHA256: sum}, nil
 }
 
 // PushStreamRemote is PushRemote with the content read from body instead of
@@ -229,11 +230,11 @@ func (l *Lantern) PushStreamDirRemote(ctx context.Context, ref, path string, siz
 	if err != nil {
 		return PushResult{}, err
 	}
-	entries, sum, err := l.node.WriteStreamDirFS(ctx, pi, path, size, digest, body, overwrite)
+	entries, sum, truncated, err := l.node.WriteStreamDirFS(ctx, pi, path, size, digest, body, overwrite)
 	if err != nil {
 		return PushResult{}, err
 	}
-	return PushResult{Entries: entries, Bytes: size, SHA256: sum}, nil
+	return PushResult{Entries: entries, Truncated: truncated, Bytes: size, SHA256: sum}, nil
 }
 
 // ListRemoteEntries lists one directory level on a paired device. Empty dir

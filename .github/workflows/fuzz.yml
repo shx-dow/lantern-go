@@ -44,6 +44,8 @@ jobs:
             label: protocol
           - package: ./internal/crypto
             label: crypto
+          - package: ./internal/p2p
+            label: p2p
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

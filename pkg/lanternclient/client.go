@@ -679,6 +679,7 @@ type PushResult struct {
 	LocalSHA256 string      `json:"local_sha256"`
 	Entry       *FileEntry  `json:"entry,omitempty"`
 	Entries     []FileEntry `json:"entries,omitempty"`
+	Truncated   bool        `json:"truncated,omitempty"`
 }
 
 // Push sends a local file or directory to another device. to is a paired

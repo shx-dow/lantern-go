@@ -37,10 +37,18 @@ func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
 			"sha256":       res.SHA256,
 			"local_sha256": res.LocalSHA256,
 		}
-		if len(res.Entries) > 0 {
+		if len(res.Entries) > 0 || res.Truncated {
 			out["entries"] = len(res.Entries)
 		}
+		if res.Truncated {
+			out["truncated"] = true
+		}
 		_ = json.NewEncoder(os.Stdout).Encode(out)
+		return
+	}
+	if res.Truncated {
+		fmt.Printf("pushed %s to %s:%s (%d bytes sent, partial receipt with %d entries)\n",
+			local, device, res.RemotePath, res.Bytes, len(res.Entries))
 		return
 	}
 	if len(res.Entries) > 0 {
