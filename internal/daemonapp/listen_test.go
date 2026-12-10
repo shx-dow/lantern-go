@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +49,7 @@ func TestStartupPrintsRealHTTPAddr(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- Run(ctx, []string{
+		errCh <- RunWithLocalPeers(ctx, []string{
 			"--addr", "127.0.0.1:0",
 			"--p2p-port", "0",
 			"--data-dir", dir,
@@ -115,7 +117,7 @@ func TestNonLoopbackAddrRefusedWithoutOptIn(t *testing.T) {
 	runCtx, runCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer runCancel()
 
-	err := Run(runCtx, []string{
+	err := RunWithLocalPeers(runCtx, []string{
 		"--addr", "0.0.0.0:0",
 		"--p2p-port", "0",
 		"--data-dir", t.TempDir(),
@@ -156,12 +158,15 @@ func TestRequireLoopbackAddr(t *testing.T) {
 // With the opt-in, a non-loopback bind starts and says what it exposes. This
 // is a regression net, not a control: the flag did not exist before the fix.
 func TestAllowRemoteBindsAndWarns(t *testing.T) {
+	if runtime.GOOS == "windows" && os.Getenv("LANTERN_TEST_LAN") != "1" {
+		t.Skip("set LANTERN_TEST_LAN=1 to test an HTTP listener on all interfaces")
+	}
 	dir := t.TempDir()
 	stderr := new(syncWriter)
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- Run(ctx, []string{
+		errCh <- RunWithLocalPeers(ctx, []string{
 			"--addr", "0.0.0.0:0",
 			"--allow-remote",
 			"--p2p-port", "0",

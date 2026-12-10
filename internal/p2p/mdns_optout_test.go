@@ -17,7 +17,7 @@ import "testing"
 func TestWithoutMDNSStopsTheAnnouncement(t *testing.T) {
 	calls := countMDNSStarts(t)
 
-	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS()); err != nil {
+	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS(), ListenOnLoopback()); err != nil {
 		t.Fatal(err)
 	}
 	if calls() != 0 {
@@ -31,7 +31,7 @@ func TestWithoutMDNSStopsTheAnnouncement(t *testing.T) {
 func TestANodeAnnouncesByDefault(t *testing.T) {
 	calls := countMDNSStarts(t)
 
-	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir()); err != nil {
+	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback()); err != nil {
 		t.Fatal(err)
 	}
 	if calls() != 1 {
@@ -44,10 +44,10 @@ func TestANodeAnnouncesByDefault(t *testing.T) {
 func TestWithoutMDNSAppliesToOneNodeOnly(t *testing.T) {
 	calls := countMDNSStarts(t)
 
-	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS()); err != nil {
+	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS(), ListenOnLoopback()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir()); err != nil {
+	if _, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback()); err != nil {
 		t.Fatal(err)
 	}
 	if calls() != 1 {

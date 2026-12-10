@@ -168,7 +168,7 @@ func lyingReceiverDaemon(t *testing.T, reportedDigest, content string) (*Daemon,
 	t.Helper()
 	dir := t.TempDir()
 
-	node, err := p2p.NewNode(0, []string{"none"}, nil, filepath.Join(dir, "receiver"))
+	node, err := p2p.NewNode(0, []string{"none"}, nil, filepath.Join(dir, "receiver"), p2p.ListenOnLoopback(), p2p.WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,24 +199,10 @@ func lyingReceiverDaemon(t *testing.T, reportedDigest, content string) (*Daemon,
 		})
 	})
 
-	// The sender dials, so the sender carries the timeout. NewNode listens on
-	// 0.0.0.0, so the receiver advertises this runner's real interfaces and the
-	// trust store correctly refuses to keep a loopback address for it — which
-	// leaves the dial going over the network stack, on whatever private
-	// addresses the runner happens to have.
-	//
-	// Under -race on a loaded Windows runner the security handshake on those
-	// addresses outlasts go-libp2p's 5-second private-address limit, and the
-	// test then fails on the dial instead of on the digest it exists to check.
-	// Raising the swarm's limit is the only lever: it is enforced inside
-	// go-libp2p, and writeFS caps its own context at fsiOTimeout, so a longer
-	// caller context is discarded rather than honoured. testDialTimeout is that
-	// limit, shared with the other fixtures in this package so the two cannot
-	// drift apart.
 	ln, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     filepath.Join(dir, "sender"),
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		DataDir:      filepath.Join(dir, "sender"),
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		node.Close()
@@ -238,18 +224,16 @@ func lyingReceiverDaemon(t *testing.T, reportedDigest, content string) (*Daemon,
 	for _, a := range node.Host.Addrs() {
 		addrs = append(addrs, a.String())
 	}
-	if err := store.UpdateAddrs(peerID, addrs); err != nil {
-		t.Fatal(err)
-	}
 	d.Trust = store
 	d.SharedDirs = []string{dir}
-	// The daemon wires the trust store's address cache into the session layer
-	// so a restart reaches a paired device before the network announces it.
-	// The test must do the same or resolvePeer has nowhere to dial from.
-	d.ln.WithKnownAddrs(d.PeerAddrs)
-	if len(d.PeerAddrs(peerID)) == 0 {
-		t.Fatalf("the receiver has no usable address; it advertised %v", addrs)
-	}
+	// The fake peer only listens on localhost. Supply its address directly
+	// because the trust store discards loopback addresses learned from peers.
+	d.ln.WithKnownAddrs(func(id string) []string {
+		if id == peerID {
+			return addrs
+		}
+		return nil
+	})
 
 	return d, peerID, func() {
 		d.ln.Close()

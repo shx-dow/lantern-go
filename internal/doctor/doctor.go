@@ -540,6 +540,8 @@ func quotePaths(paths []string) []string {
 	return out
 }
 
+var openMDNSSocket = listenMDNS
+
 // checkMDNS tests whether mDNS announcements can leave this host at all.
 //
 // It deliberately does not ask whether a peer answered. A silent two-second
@@ -561,7 +563,7 @@ func checkMDNS(ctx context.Context, addrs []string, local bool) Check {
 		return Check{Name: "mdns", Status: Skip, Detail: "no addresses to announce"}
 	}
 
-	conn, err := listenMDNS()
+	conn, err := openMDNSSocket()
 	if err != nil {
 		return Check{
 			Name:   "mdns",

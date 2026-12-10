@@ -57,7 +57,7 @@ func startDaemon(t *testing.T, extra ...string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	var stderr bytes.Buffer
 	errCh := make(chan error, 1)
-	go func() { errCh <- Run(ctx, args, &stderr) }()
+	go func() { errCh <- RunWithLocalPeers(ctx, args, &stderr) }()
 
 	t.Cleanup(func() {
 		cancel()
@@ -160,7 +160,7 @@ func TestSecondDaemonOnOneIdentityIsRefused(t *testing.T) {
 	stderrBuf := new(syncWriter)
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- Run(ctx, args, stderrBuf) }()
+	go func() { errCh <- RunWithLocalPeers(ctx, args, stderrBuf) }()
 
 	// The lock file appears before the API serves; wait on it so the second
 	// run can never win a race against the first. The identity key comes
@@ -186,7 +186,7 @@ func TestSecondDaemonOnOneIdentityIsRefused(t *testing.T) {
 	// not hang until the test runner's global timeout.
 	runCtx, runCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer runCancel()
-	err := Run(runCtx, []string{
+	err := RunWithLocalPeers(runCtx, []string{
 		"--addr", "127.0.0.1:" + freePort(t),
 		"--data-dir", dir,
 		"--device-name", "second",
@@ -233,7 +233,9 @@ func TestStartupPrintsSecondDeviceCommand(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stderr := new(syncWriter)
 	errCh := make(chan error, 1)
-	go func() { errCh <- Run(ctx, []string{"--addr", addrPort, "--data-dir", dir, "--lan"}, stderr) }()
+	go func() {
+		errCh <- RunWithLocalPeers(ctx, []string{"--addr", addrPort, "--data-dir", dir, "--lan"}, stderr)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -285,7 +287,7 @@ func TestStartupPrintsSecondDeviceCommand(t *testing.T) {
 	runCtx, runCancel := context.WithCancel(context.Background())
 	defer runCancel()
 	runErr := make(chan error, 1)
-	go func() { runErr <- Run(runCtx, tokens[2:], second) }()
+	go func() { runErr <- RunWithLocalPeers(runCtx, tokens[2:], second) }()
 	select {
 	case err := <-runErr:
 		t.Fatalf("the printed second-device command did not stay up:\n%v\nstderr:\n%s", err, second.String())
@@ -378,7 +380,7 @@ func TestDaemonAcceptsItsOwnFlags(t *testing.T) {
 
 func TestDaemonRejectsUnknownFlag(t *testing.T) {
 	var stderr bytes.Buffer
-	if err := Run(context.Background(), []string{"--not-a-real-flag"}, &stderr); err == nil {
+	if err := RunWithLocalPeers(context.Background(), []string{"--not-a-real-flag"}, &stderr); err == nil {
 		t.Fatal("expected an error for an unknown flag")
 	}
 	if !strings.Contains(stderr.String(), "not-a-real-flag") {

@@ -29,6 +29,8 @@ type Config struct {
 	// happens to be on, and competes for the same multicast traffic as every
 	// other test process.
 	NoMDNS bool
+	// LoopbackOnly listens on localhost without LAN discovery or router mapping.
+	LoopbackOnly bool
 	// Relay holds static relay/circuit multiaddrs dialed after boot for
 	// NAT traversal. Empty means no static relays.
 	Relay []string
@@ -230,8 +232,14 @@ func New(cfg Config) (*Lantern, error) {
 		return nil, fmt.Errorf("init identity: %w", err)
 	}
 	opts := []p2p.NodeOption{p2p.WithDialTimeout(cfg.DialTimeout)}
-	if cfg.NoMDNS {
+	if cfg.NoMDNS || cfg.LoopbackOnly {
 		opts = append(opts, p2p.WithoutMDNS())
+	}
+	if cfg.LoopbackOnly {
+		opts = append(opts, p2p.ListenOnLoopback())
+		if len(cfg.Bootstrap) == 0 {
+			cfg.Bootstrap = []string{"none"}
+		}
 	}
 	node, err := p2p.NewNode(cfg.Port, cfg.Bootstrap, key, cfg.DataDir, opts...)
 	if err != nil {

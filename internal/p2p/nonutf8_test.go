@@ -236,7 +236,7 @@ func TestListRemoteCarriesNonUTF8Names(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := testListNode(t, root, nil)
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestResolveShareCarriesANonUTF8Path(t *testing.T) {
 func TestMalformedCompanionIsReportedNotIgnored(t *testing.T) {
 	root := t.TempDir()
 	provider := testListNode(t, root, map[string]bool{})
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}

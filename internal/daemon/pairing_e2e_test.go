@@ -9,6 +9,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,10 +33,11 @@ type pairingDevice struct {
 func newPairingDevice(t *testing.T, base, dir, name string) *pairingDevice {
 	t.Helper()
 	ln, err := lantern.New(lantern.Config{
-		Port:      0,
-		DataDir:   filepath.Join(base, dir),
-		Bootstrap: []string{"none"},
-		NoMDNS:    true,
+		LoopbackOnly: os.Getenv("LANTERN_TEST_LAN") != "1",
+		NoMDNS:       true,
+		Port:         0,
+		DataDir:      filepath.Join(base, dir),
+		Bootstrap:    []string{"none"},
 		// The devices dial each other over loopback. The swarm's own limit for
 		// a private address is 5 seconds, which a security handshake under
 		// -race on a loaded runner can outlast; a longer caller context does
@@ -134,8 +136,12 @@ func TestPairingOnePastePairsBothDevices(t *testing.T) {
 	if onDesktop.Alias != "laptop" || onDesktop.Tier != TierRead {
 		t.Errorf("desktop recorded %+v, want laptop at read", onDesktop)
 	}
-	if len(onDesktop.Addrs) == 0 {
-		t.Error("the desktop did not keep the laptop's address from the invitation")
+	if os.Getenv("LANTERN_TEST_LAN") == "1" {
+		if len(onDesktop.Addrs) == 0 {
+			t.Error("the desktop did not keep the laptop's discovered address")
+		}
+	} else if len(onDesktop.Addrs) != 0 {
+		t.Errorf("the desktop saved localhost addresses for a remote device: %v", onDesktop.Addrs)
 	}
 
 	// The same string cannot pair a third device, or re-pair this one.

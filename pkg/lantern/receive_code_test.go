@@ -16,7 +16,7 @@ import (
 // before the fix the context expires, after it the code is refused with the
 // context still live.
 func TestReceiveRejectsMalformedCodeBeforeDiscovery(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir(), NoMDNS: true})
+	ln, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

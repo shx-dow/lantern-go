@@ -31,9 +31,10 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	base := t.TempDir()
 
 	server, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     filepath.Join(base, "server"),
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      filepath.Join(base, "server"),
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -60,9 +61,10 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 
 	clientDir := filepath.Join(base, "client")
 	client, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     clientDir,
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      clientDir,
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,9 +102,10 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     restoredDir,
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      restoredDir,
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,9 +128,10 @@ func TestARestoredIdentityKeepsItsPairing(t *testing.T) {
 	// Negative control: without the archive, a new identity on the same
 	// machine and the same address is a stranger to the server.
 	fresh, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     filepath.Join(base, "fresh"),
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      filepath.Join(base, "fresh"),
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)

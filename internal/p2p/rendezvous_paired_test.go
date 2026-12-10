@@ -46,7 +46,7 @@ func TestPairedLookupKeyIsSymmetricAndJoint(t *testing.T) {
 
 func newTestNode(t *testing.T) *Node {
 	t.Helper()
-	n, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS())
+	n, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithoutMDNS(), ListenOnLoopback())
 	if err != nil {
 		t.Fatal(err)
 	}

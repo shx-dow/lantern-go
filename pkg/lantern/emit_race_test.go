@@ -20,7 +20,7 @@ import (
 // instruction wide, so the loop below is a way of exercising it many times
 // rather than a guarantee. The guarantee is the lock.
 func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
-	l, err := New(Config{DataDir: t.TempDir()})
+	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 // must keep receiving. The fix for the race narrows neither: the fan-out still
 // runs under the lock, it just does not release it first.
 func TestASubscribedChannelStillReceivesAfterTheFix(t *testing.T) {
-	l, err := New(Config{DataDir: t.TempDir()})
+	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestASubscribedChannelStillReceivesAfterTheFix(t *testing.T) {
 // Unsubscribing must still close the channel, or a reader ranging over it would
 // block forever. Holding the lock across emit must not change that.
 func TestUnsubscribingStillClosesTheChannel(t *testing.T) {
-	l, err := New(Config{DataDir: t.TempDir()})
+	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
