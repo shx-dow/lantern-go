@@ -98,7 +98,7 @@ func WithoutMDNS() NodeOption {
 }
 
 // ListenOnLoopback limits the node's listeners to this machine and disables
-// router port mapping and hole punching. Use WithoutMDNS for local fixtures.
+// relay, router port mapping, and hole punching. Use WithoutMDNS for local fixtures.
 func ListenOnLoopback() NodeOption {
 	return func(o *nodeOptions) { o.loopback = true }
 }
@@ -154,10 +154,11 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	hostOpts := []libp2p.Option{
 		libp2p.Identity(priv),
 		libp2p.ListenAddrStrings(tcpAddr, quicAddr),
-		libp2p.EnableRelay(),
 	}
-	if !o.loopback {
-		hostOpts = append(hostOpts, libp2p.EnableHolePunching(), libp2p.NATPortMap())
+	if o.loopback {
+		hostOpts = append(hostOpts, libp2p.DisableRelay())
+	} else {
+		hostOpts = append(hostOpts, libp2p.EnableRelay(), libp2p.EnableHolePunching(), libp2p.NATPortMap())
 	}
 	if o.dialTimeout > 0 {
 		// Both, not just the general timeout: the swarm picks the shorter of
