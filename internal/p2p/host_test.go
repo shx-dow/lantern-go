@@ -14,6 +14,31 @@ import (
 	"github.com/multiformats/go-multiaddr"
 )
 
+func TestListenOnLoopbackBindsTCPAndQUICLocally(t *testing.T) {
+	n, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+
+	var tcp, quic bool
+	for _, addr := range n.Host.Network().ListenAddresses() {
+		ip, err := addr.ValueForProtocol(multiaddr.P_IP4)
+		if err != nil || ip != "127.0.0.1" {
+			t.Errorf("expected a localhost listener, got %s", addr)
+		}
+		if _, err := addr.ValueForProtocol(multiaddr.P_TCP); err == nil {
+			tcp = true
+		}
+		if _, err := addr.ValueForProtocol(multiaddr.P_QUIC_V1); err == nil {
+			quic = true
+		}
+	}
+	if !tcp || !quic {
+		t.Errorf("expected TCP and QUIC listeners, got %v", n.Host.Network().ListenAddresses())
+	}
+}
+
 // WithDialTimeout has to reach go-libp2p's swarm, because nothing else can
 // move the dial deadline: every FS operation caps its own context, and
 // context.WithTimeout with a later deadline than its parent is discarded.
@@ -82,7 +107,7 @@ func TestWithDialTimeoutMovesTheDialDeadline(t *testing.T) {
 func dialElapsed(t *testing.T, target net.Listener, target2 peer.ID, d time.Duration) time.Duration {
 	t.Helper()
 
-	n, err := NewNode(0, []string{"none"}, nil, t.TempDir(), WithDialTimeout(d))
+	n, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS(), WithDialTimeout(d))
 	if err != nil {
 		t.Fatalf("build node with a %s dial timeout: %v", d, err)
 	}

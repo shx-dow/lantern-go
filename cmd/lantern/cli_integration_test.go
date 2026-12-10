@@ -190,7 +190,7 @@ func TestStatusFindsDaemonTokenFile(t *testing.T) {
 	stderr := new(lockedWriter)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- daemonapp.Run(ctx, []string{"--addr", addr, "--p2p-port", "0", "--lan"}, stderr)
+		errCh <- daemonapp.RunWithLocalPeers(ctx, []string{"--addr", addr, "--p2p-port", "0", "--lan"}, stderr)
 	}()
 	t.Cleanup(func() {
 		cancel()

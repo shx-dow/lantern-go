@@ -76,12 +76,12 @@ func TestNodesSharePeerIDWithSameKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewNode(0, []string{"none"}, key, t.TempDir())
+	a, err := NewNode(0, []string{"none"}, key, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	b, err := NewNode(0, []string{"none"}, key, t.TempDir())
+	b, err := NewNode(0, []string{"none"}, key, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +92,12 @@ func TestNodesSharePeerIDWithSameKey(t *testing.T) {
 }
 
 func TestNilKeyGivesEphemeralIdentity(t *testing.T) {
-	a, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	a, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	b, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	b, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}

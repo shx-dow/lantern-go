@@ -252,10 +252,10 @@ func TestSweepUploadsRemovesAnUnclaimedUpload(t *testing.T) {
 // the daemon's terminal handling are exercised together.
 func TestBrowserUploadIsRemovedWhenItsShareIsRevoked(t *testing.T) {
 	ln, err := lantern.New(lantern.Config{
-		Port:      0,
-		DataDir:   t.TempDir(),
-		Bootstrap: []string{"none"},
-		NoMDNS:    true,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      t.TempDir(),
+		Bootstrap:    []string{"none"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -401,10 +401,10 @@ func TestPostSharesDoesNotDeleteAnUnregisteredFile(t *testing.T) {
 // the share must still remove the stored copy.
 func TestPostSharesClaimsASymlinkAlias(t *testing.T) {
 	ln, err := lantern.New(lantern.Config{
-		Port:      0,
-		DataDir:   t.TempDir(),
-		Bootstrap: []string{"none"},
-		NoMDNS:    true,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      t.TempDir(),
+		Bootstrap:    []string{"none"},
 	})
 	if err != nil {
 		t.Fatal(err)

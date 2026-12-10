@@ -3,6 +3,7 @@ package doctor
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,14 @@ import (
 
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
+
+func init() {
+	if runtime.GOOS == "windows" && os.Getenv("LANTERN_TEST_LAN") != "1" {
+		openMDNSSocket = func() (net.PacketConn, error) {
+			return nil, errors.New("live multicast disabled for this test run")
+		}
+	}
+}
 
 // stubDaemon serves the subset of the v1 API doctor reads, so the checks can
 // be exercised without a libp2p node.
@@ -386,6 +395,9 @@ func TestTCPAddr(t *testing.T) {
 // broken network is precisely the false alarm this command must not produce,
 // so the probe binds an ephemeral port and a second probe must also open.
 func TestListenMDNSIsReentrant(t *testing.T) {
+	if runtime.GOOS == "windows" && os.Getenv("LANTERN_TEST_LAN") != "1" {
+		t.Skip("set LANTERN_TEST_LAN=1 to test live multicast")
+	}
 	first, err := listenMDNS()
 	if err != nil {
 		t.Skipf("no multicast-capable interface in this environment: %v", err)
@@ -402,6 +414,9 @@ func TestListenMDNSIsReentrant(t *testing.T) {
 // malformed one is simply ignored, which would look identical to a blocked
 // network.
 func TestSendMDNSQuerySucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" && os.Getenv("LANTERN_TEST_LAN") != "1" {
+		t.Skip("set LANTERN_TEST_LAN=1 to test live multicast")
+	}
 	conn, err := listenMDNS()
 	if err != nil {
 		t.Skipf("no multicast-capable interface in this environment: %v", err)

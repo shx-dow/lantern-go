@@ -163,13 +163,13 @@ func TestEmitDoesNotBlockOnSlowSubscriber(t *testing.T) {
 // A peer the network has not announced must still be dialable from the
 // cached addresses, so a restart can reach a paired device immediately.
 func TestResolvePeerUsesCachedAddrs(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
+	ln, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	other, err := New(Config{DataDir: t.TempDir()})
+	other, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestResolvePeerUsesCachedAddrs(t *testing.T) {
 }
 
 func TestResolvePeerFailsCleanlyWhenUnknown(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
+	ln, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestResolvePeerFailsCleanlyWhenUnknown(t *testing.T) {
 }
 
 func TestResolvePeerRejectsGarbage(t *testing.T) {
-	ln, err := New(Config{DataDir: t.TempDir()})
+	ln, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,13 +248,13 @@ func TestResolvePeerRecoversFromAStaleAddress(t *testing.T) {
 
 func checkPairedLookup(t *testing.T, stale bool) {
 	t.Helper()
-	ln, err := New(Config{DataDir: t.TempDir(), Bootstrap: []string{"none"}, NoMDNS: true})
+	ln, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir(), Bootstrap: []string{"none"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	other, err := New(Config{DataDir: t.TempDir(), Bootstrap: []string{"none"}, NoMDNS: true})
+	other, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir(), Bootstrap: []string{"none"}})
 	if err != nil {
 		t.Fatal(err)
 	}

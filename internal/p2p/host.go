@@ -77,6 +77,7 @@ type NodeOption func(*nodeOptions)
 type nodeOptions struct {
 	dialTimeout time.Duration
 	noMDNS      bool
+	loopback    bool
 }
 
 // WithoutMDNS brings the node up with no multicast announcement.
@@ -94,6 +95,12 @@ type nodeOptions struct {
 // share code.
 func WithoutMDNS() NodeOption {
 	return func(o *nodeOptions) { o.noMDNS = true }
+}
+
+// ListenOnLoopback limits the node's listeners to this machine and disables
+// router port mapping and hole punching. Use WithoutMDNS for local fixtures.
+func ListenOnLoopback() NodeOption {
+	return func(o *nodeOptions) { o.loopback = true }
 }
 
 // WithDialTimeout sets how long a single dial to one address may take.
@@ -127,12 +134,12 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 
-	tcpAddr := fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", port)
-	quicAddr := fmt.Sprintf("/ip4/0.0.0.0/udp/%d/quic-v1", port)
-	if port == 0 {
-		tcpAddr = "/ip4/0.0.0.0/tcp/0"
-		quicAddr = "/ip4/0.0.0.0/udp/0/quic-v1"
+	ip := "0.0.0.0"
+	if o.loopback {
+		ip = "127.0.0.1"
 	}
+	tcpAddr := fmt.Sprintf("/ip4/%s/tcp/%d", ip, port)
+	quicAddr := fmt.Sprintf("/ip4/%s/udp/%d/quic-v1", ip, port)
 
 	priv := key
 	if priv == nil {
@@ -148,8 +155,9 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		libp2p.Identity(priv),
 		libp2p.ListenAddrStrings(tcpAddr, quicAddr),
 		libp2p.EnableRelay(),
-		libp2p.EnableHolePunching(),
-		libp2p.NATPortMap(),
+	}
+	if !o.loopback {
+		hostOpts = append(hostOpts, libp2p.EnableHolePunching(), libp2p.NATPortMap())
 	}
 	if o.dialTimeout > 0 {
 		// Both, not just the general timeout: the swarm picks the shorter of

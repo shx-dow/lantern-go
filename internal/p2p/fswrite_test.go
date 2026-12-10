@@ -74,7 +74,7 @@ func TestFSWriteDeniedByDefault(t *testing.T) {
 
 func TestFSWriteDeniedWhenUnpaired(t *testing.T) {
 	root := t.TempDir()
-	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestFSWriteDeniedWhenUnpaired(t *testing.T) {
 	provider.SetWriteAccess(grantEveryone(writePolicy(root, 0)))
 	provider.RegisterFSHandler()
 
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}

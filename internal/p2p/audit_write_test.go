@@ -497,7 +497,7 @@ func TestAuditNoRootsFailsClosed(t *testing.T) {
 // peer learns nothing about the write configuration.
 func TestAuditUnpairedPeerCannotProbeWriteConfig(t *testing.T) {
 	root := t.TempDir()
-	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +506,7 @@ func TestAuditUnpairedPeerCannotProbeWriteConfig(t *testing.T) {
 	provider.SetWriteAccess(grantEveryone(writePolicy(root, 1024)))
 	provider.RegisterFSHandler()
 
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir())
+	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
 	if err != nil {
 		t.Fatal(err)
 	}

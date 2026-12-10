@@ -58,17 +58,8 @@ func New(t *testing.T, roots ...string) *Device {
 
 	dataDir := t.TempDir()
 	ln, err := lantern.New(lantern.Config{
-		Port: 0,
-		// LAN-only. The default joins the public libp2p DHT, which for a test
-		// means every device here competes with every other node on the planet
-		// for the same routing table — slow, and the reason a transfer test
-		// could fail under load and pass when run alone.
-		Bootstrap: []string{"none"},
-		// No LAN announcement either. Two devices in a test reach each other by
-		// known address or by a bridged share code, so mDNS buys nothing here
-		// and costs every other device on the network a packet.
-		NoMDNS:  true,
-		DataDir: dataDir,
+		LoopbackOnly: true,
+		DataDir:      dataDir,
 		// The swarm's own per-dial limit, so a dial this fixture allows for
 		// DialTimeout is not cut short at 5 seconds underneath.
 		DialTimeout: DialTimeout,

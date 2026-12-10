@@ -92,6 +92,15 @@ func (f mdnsFilter) Write(p []byte) (int, error) {
 // gracefully. All failure modes are returned rather than fatal, so a caller
 // decides how to exit.
 func Run(ctx context.Context, args []string, stderr io.Writer) error {
+	return run(ctx, args, stderr, false)
+}
+
+// RunWithLocalPeers runs the daemon with a localhost-only peer listener.
+func RunWithLocalPeers(ctx context.Context, args []string, stderr io.Writer) error {
+	return run(ctx, args, stderr, true)
+}
+
+func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, Usage) }
@@ -192,7 +201,7 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 	defer listener.Close()
 	httpAddr := listener.Addr().String()
 
-	ln, err := lantern.New(lantern.Config{Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, StaticPeers: r.PeerAddrs})
+	ln, err := lantern.New(lantern.Config{LoopbackOnly: localPeers, Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, StaticPeers: r.PeerAddrs})
 	if err != nil {
 		return fmt.Errorf("init p2p: %w", err)
 	}

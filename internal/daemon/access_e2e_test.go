@@ -72,17 +72,19 @@ func tierPair(t *testing.T, root string, deviceRoots []string, writesEnabled boo
 	base := t.TempDir()
 
 	ln, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     filepath.Join(base, "server"),
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      filepath.Join(base, "server"),
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	client, err := lantern.New(lantern.Config{
-		Port:        0,
-		DataDir:     filepath.Join(base, "client"),
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		Port:         0,
+		DataDir:      filepath.Join(base, "client"),
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		ln.Close()

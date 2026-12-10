@@ -29,10 +29,10 @@ const testDialTimeout = 60 * time.Second
 func newTestNode(t *testing.T, dir, name string) *Lantern {
 	t.Helper()
 	ln, err := New(Config{
-		DataDir:     filepath.Join(dir, name),
-		Bootstrap:   []string{"none"},
-		NoMDNS:      true,
-		DialTimeout: testDialTimeout,
+		LoopbackOnly: true,
+		DataDir:      filepath.Join(dir, name),
+		Bootstrap:    []string{"none"},
+		DialTimeout:  testDialTimeout,
 	})
 	if err != nil {
 		t.Fatalf("bringing up the %s device: %v", name, err)
