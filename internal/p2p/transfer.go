@@ -886,43 +886,9 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return errors.Join(fmt.Errorf("unexpected end of transfer at %d of %d bytes", received, meta.Size), saveCheckpoint())
 	}
 
-	// The body has arrived; all that is left is whether these particular bytes are
-	// the ones the sender promised. An absent digest was already refused before
-	// any of this was read.
-	//
-	// saveCheckpoint runs before cleanupPartial on purpose: errors.Join evaluates
-	// its arguments left to right, so the checkpoint is written and then cleared.
-	// The other order would clear it and immediately write it back, leaving the
-	// stale resume state this refuses to leave.
 	closed = true
-	if got := fmt.Sprintf("%x", h.Sum(nil)); !strings.EqualFold(got, meta.Hash) {
-		_ = out.Close()
-		return errors.Join(
-			fmt.Errorf("hash mismatch: expected %s, got %s; nothing was placed", meta.Hash, got),
-			saveCheckpoint(), cleanupPartial(outPath, outputDir, code))
-	}
-	// The mode passed to OpenFile only applies on creation and is masked by the
-	// process umask, so it is set explicitly. Chmod goes through the open
-	// descriptor, not the path: the descriptor is the file this download
-	// verified, while the path could have been swapped for a symlink since.
-	// This is the same reason the push path chmods its staging file.
-	if err := out.Chmod(perm.file); err != nil {
-		_ = out.Close()
-		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
-	}
-	if err := out.Close(); err != nil {
-		return fmt.Errorf("close output file: %w", err)
-	}
-	closed = true
-	// Publishing is atomic and refuses an occupied destination. The check above
-	// saved the download; this is what decides, because a check-then-rename
-	// leaves a window a concurrent download or another process can slip into.
-	if err := publishIfAbsent(outPath, finalPath); err != nil {
-		return errors.Join(err, cleanupPartial(outPath, outputDir, code))
-	}
-
-	if err := storage.ClearResume(outputDir, code); err != nil {
-		return fmt.Errorf("clear resume state: %w", err)
+	if err := finishDownload(out, perm.file, outputDir, finalPath, code, meta.Hash, fmt.Sprintf("%x", h.Sum(nil)), saveCheckpoint); err != nil {
+		return err
 	}
 	// The file has already landed, so a consumer that has gone away costs
 	// nothing to ignore here.
@@ -1116,37 +1082,43 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 			saveCheckpoint())
 	}
 
-	// Verify against the sender's own hash, so a corrupted read is reported as
-	// a failure rather than landing on disk as a completed file. An absent
-	// digest was already refused before the content was requested.
 	closed = true
-	if got := fmt.Sprintf("%x", h.Sum(nil)); !strings.EqualFold(got, info.SHA256) {
-		_ = out.Close()
-		return errors.Join(
-			fmt.Errorf("hash mismatch: expected %s, got %s; nothing was placed", info.SHA256, got),
-			saveCheckpoint(), cleanupPartial(outPath, outputDir, code))
+	if err := finishDownload(out, perm.file, outputDir, finalPath, code, info.SHA256, fmt.Sprintf("%x", h.Sum(nil)), saveCheckpoint); err != nil {
+		return err
 	}
-	// Explicit, for the same reason as the share route: the mode given to
-	// OpenFile applies only on creation and is masked by the process umask,
-	// and the change goes through the descriptor rather than the path.
-	if err := out.Chmod(perm.file); err != nil {
+	// The file has already landed; a consumer that has gone away costs nothing.
+	reportProgress(ctx, progress, TransferProgress{FileName: info.Name, Bytes: received, Total: received, Done: true})
+	return nil
+}
+
+// finishDownload takes ownership of out. The caller must hold the download
+// claim until the verified file is placed and its resume state is cleared.
+func finishDownload(out *os.File, mode os.FileMode, outputDir, finalPath, code, expected, actual string, saveCheckpoint func() error) error {
+	partialPath := out.Name()
+	if !strings.EqualFold(actual, expected) {
 		_ = out.Close()
-		return errors.Join(fmt.Errorf("set permissions on %s: %w", outPath, err), cleanupPartial(outPath, outputDir, code))
+		// Save before cleanup so a failed save can be reported without leaving
+		// the checkpoint for a corrupt file behind.
+		checkpointErr := saveCheckpoint()
+		return errors.Join(
+			fmt.Errorf("hash mismatch: expected %s, got %s; nothing was placed", expected, actual),
+			checkpointErr, cleanupPartial(partialPath, outputDir, code))
+	}
+	// Set permissions through the descriptor for the file we just verified.
+	if err := out.Chmod(mode); err != nil {
+		_ = out.Close()
+		return errors.Join(fmt.Errorf("set permissions on %s: %w", partialPath, err), cleanupPartial(partialPath, outputDir, code))
 	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close output file: %w", err)
 	}
-	closed = true
-	// Atomic publish, for the same reason as the share route: the check above
-	// saved the download, this decides.
-	if err := publishIfAbsent(outPath, finalPath); err != nil {
-		return errors.Join(err, cleanupPartial(outPath, outputDir, code))
+	// The destination may have appeared while the download was running.
+	if err := publishIfAbsent(partialPath, finalPath); err != nil {
+		return errors.Join(err, cleanupPartial(partialPath, outputDir, code))
 	}
 	if err := storage.ClearResume(outputDir, code); err != nil {
 		return fmt.Errorf("clear resume state: %w", err)
 	}
-	// The file has already landed; a consumer that has gone away costs nothing.
-	reportProgress(ctx, progress, TransferProgress{FileName: info.Name, Bytes: received, Total: received, Done: true})
 	return nil
 }
 
