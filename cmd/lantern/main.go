@@ -18,10 +18,7 @@ import (
 	"time"
 
 	"github.com/shx-dow/lantern-go/internal/daemon"
-	"github.com/shx-dow/lantern-go/internal/daemonapp"
 	"github.com/shx-dow/lantern-go/internal/format"
-	"github.com/shx-dow/lantern-go/internal/mcpserver"
-	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -40,18 +37,6 @@ func init() {
 }
 
 const defaultDaemonURL = "http://127.0.0.1:43782"
-
-// ownedSubcommands are handled here rather than by parseArgs, because each
-// carries its own flags and its own output contract.
-var ownedSubcommands = map[string]bool{
-	"daemon":   true,
-	"doctor":   true,
-	"identity": true,
-	"mcp":      true,
-	"onboard":  true,
-	"setup":    true,
-	"version":  true,
-}
 
 // globalFlagsWithValues are the CLI flags that consume the argument after
 // them. The subcommand scan needs this so `--out daemon send x` is read as a
@@ -84,8 +69,7 @@ var globalBoolFlags = map[string]bool{
 //
 // Global flags before the name are accepted and belong to the CLI; a
 // subcommand's own flags follow its name, as in `lantern daemon --data-dir X`.
-// Doctor is deliberately not matched here: it also reads the CLI's daemon
-// flags, so parseArgs routes it.
+// Doctor uses parseArgs when a global flag precedes it.
 func ownedSubcommandAfterFlags(args []string) (name string, rest []string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -111,7 +95,8 @@ func ownedSubcommandAfterFlags(args []string) (name string, rest []string, ok bo
 			}
 			continue
 		}
-		if !ownedSubcommands[a] || a == "doctor" {
+		spec := commands[a]
+		if spec.run == nil || (spec.leadingOnly && i > 0) {
 			return "", nil, false
 		}
 		return a, args[i+1:], true
@@ -130,37 +115,6 @@ func wantsHelp(args []string) bool {
 		}
 	}
 	return false
-}
-
-// usageFor returns the help text for a command, or "" when it is unknown.
-// An alias names the same help as its command, so `lantern help ls` explains
-// what `lantern ls` actually does.
-func usageFor(name string) string {
-	switch name {
-	case "ls":
-		name = "files"
-	case "devices":
-		name = "trust"
-	}
-	switch name {
-	case "daemon":
-		return daemonapp.Usage
-	case "doctor":
-		return doctorUsage
-	case "mcp":
-		return mcpserver.Usage
-	case "onboard":
-		return onboardUsage
-	case "setup":
-		return setupUsage
-	case "service":
-		return serviceUsage
-	case "identity":
-		return identityUsage
-	case "version":
-		return versionUsage
-	}
-	return commandUsage(name)
 }
 
 // runOrExit exits non-zero on failure, keeping the exit codes in one place.
@@ -209,78 +163,20 @@ type cliOptions struct {
 	helpForCommand bool
 }
 
-// commandNeedsDaemon reports whether a command is served only by
-// runDaemonCommand, and so goes to the daemon whether or not --daemon was
-// passed.
-//
-// send and receive run either way — --daemon chooses between lanternd and a
-// fresh in-process node for them — so they are deliberately absent.
-func commandNeedsDaemon(command string) bool {
-	switch command {
-	case "status", "discover", "peers", "list", "trust", "files", "remote-files", "get", "push", "pair":
-		return true
-	}
-	return false
-}
-
 func main() {
 	args := os.Args[1:]
 
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 
-	// doctor owns its flags, but it also reads the CLI's daemon flags. When it
-	// comes first, run it directly; when global flags precede it, parseArgs
-	// routes it below.
-	if len(args) > 0 && args[0] == "doctor" {
-		runOrExit(runDoctor(ctx, args[1:], os.Stdout))
-		return
-	}
-
-	// Subcommands that own their own argument grammar run before the CLI
-	// parser sees them, so `lantern daemon --lan` does not have to be
-	// spelled in a way parseArgs understands. Global flags may come first.
 	if name, rest, ok := ownedSubcommandAfterFlags(args); ok {
-		switch name {
-		case "daemon":
-			runOrExit(daemonapp.Run(ctx, rest, os.Stderr))
-			return
-		case "mcp":
-			if wantsHelp(rest) {
-				fmt.Fprint(os.Stderr, mcpserver.Usage)
-				return
-			}
-			runOrExit(runMCP(ctx, rest, os.Stdin, os.Stdout))
-			return
-		case "onboard":
-			if wantsHelp(rest) {
-				fmt.Fprint(os.Stderr, onboardUsage)
-				return
-			}
-			runOrExit(runOnboard(ctx, rest, os.Stdout))
-			return
-		case "setup":
-			if wantsHelp(rest) {
-				fmt.Fprint(os.Stderr, setupUsage)
-				return
-			}
-			runOrExit(runSetupContext(ctx, rest, os.Stdin, os.Stdout))
-			return
-		case "identity":
-			if wantsHelp(rest) {
-				fmt.Fprint(os.Stderr, identityUsage)
-				return
-			}
-			runOrExit(runIdentity(rest, os.Stdin, os.Stdout, os.Stderr))
-			return
-		case "version":
-			if wantsHelp(rest) {
-				fmt.Fprint(os.Stderr, versionUsage)
-				return
-			}
-			fmt.Println(version.Get())
+		spec := commands[name]
+		if !spec.ownHelp && wantsHelp(rest) {
+			fmt.Fprint(os.Stderr, spec.usage)
 			return
 		}
+		runOrExit(spec.run(ctx, rest))
+		return
 	}
 
 	opts, err := parseArgs(args)

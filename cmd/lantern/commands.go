@@ -1,5 +1,15 @@
 package main
 
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/shx-dow/lantern-go/internal/daemonapp"
+	"github.com/shx-dow/lantern-go/internal/mcpserver"
+	"github.com/shx-dow/lantern-go/internal/version"
+)
+
 // versionUsage is the help text for `lantern version`.
 const versionUsage = `lantern version
 
@@ -7,13 +17,45 @@ Prints the version, commit, build date, Go toolchain, and platform of this
 binary.
 `
 
-// commandUsage returns the help text for a command the CLI parses itself, or
-// "" for a name it does not know. Every text names its command on the first
-// line, so `<command> --help` says which command it describes.
-func commandUsage(name string) string {
-	switch name {
-	case "send":
-		return `lantern send <path> [flags]
+type commandSpec struct {
+	usage       string
+	needsDaemon bool
+	aliasFor    string
+	aliasArg    string
+	run         func(context.Context, []string) error
+	ownHelp     bool
+	leadingOnly bool
+}
+
+var commands = map[string]commandSpec{
+	"daemon": {usage: daemonapp.Usage, ownHelp: true, run: func(ctx context.Context, args []string) error {
+		return daemonapp.Run(ctx, args, os.Stderr)
+	}},
+	// Doctor uses its own flags when it comes first, and the global parser
+	// when flags precede it.
+	"doctor": {usage: doctorUsage, ownHelp: true, leadingOnly: true, run: func(ctx context.Context, args []string) error {
+		return runDoctor(ctx, args, os.Stdout)
+	}},
+	"mcp": {usage: mcpserver.Usage, run: func(ctx context.Context, args []string) error {
+		return runMCP(ctx, args, os.Stdin, os.Stdout)
+	}},
+	"onboard": {usage: onboardUsage, run: func(ctx context.Context, args []string) error {
+		return runOnboard(ctx, args, os.Stdout)
+	}},
+	"setup": {usage: setupUsage, run: func(ctx context.Context, args []string) error {
+		return runSetupContext(ctx, args, os.Stdin, os.Stdout)
+	}},
+	"identity": {usage: identityUsage, run: func(_ context.Context, args []string) error {
+		return runIdentity(args, os.Stdin, os.Stdout, os.Stderr)
+	}},
+	"version": {usage: versionUsage, run: func(context.Context, []string) error {
+		fmt.Println(version.Get())
+		return nil
+	}},
+	"service": {usage: serviceUsage},
+	"ls":      {aliasFor: "files"},
+	"devices": {aliasFor: "trust", aliasArg: "list"},
+	"send": {usage: `lantern send <path> [flags]
 
 Shares a file or directory and prints a one-time code for the receiver. A
 directory is sent as <name>.zip.
@@ -23,9 +65,8 @@ Flags:
   --daemon[=URL]   use lanternd instead of starting an in-process node
   --port N         in-process listen port (0 = random)
   --data-dir DIR   in-process local advertisement directory
-`
-	case "receive":
-		return `lantern receive <code> [output-dir] [flags]
+`},
+	"receive": {usage: `lantern receive <code> [output-dir] [flags]
 
 Fetches the file behind a share code. The output directory defaults to the
 current directory, or to --out DIR.
@@ -36,24 +77,20 @@ Flags:
   --daemon[=URL]   use lanternd instead of starting an in-process node
   --port N         in-process listen port (0 = random)
   --data-dir DIR   in-process local advertisement directory
-`
-	case "status":
-		return `lantern status [--json]
+`},
+	"status": {usage: `lantern status [--json]
 
 Prints the daemon's status. Always talks to lanternd.
-`
-	case "list":
-		return `lantern list [transfers|history] [--json]
+`, needsDaemon: true},
+	"list": {usage: `lantern list [transfers|history] [--json]
 
 Lists the daemon's transfers, or its recent history. Always talks to lanternd.
-`
-	case "peers":
-		return `lantern peers [--json]
+`, needsDaemon: true},
+	"peers": {usage: `lantern peers [--json]
 
 Lists the devices currently connected to the daemon.
-`
-	case "discover":
-		return `lantern discover [--json]
+`, needsDaemon: true},
+	"discover": {usage: `lantern discover [--json]
 
 Prints this device, the devices paired with it, and the peers it is connected
 to.
@@ -62,9 +99,8 @@ A paired device is listed even when it is not connected: pairing does not open
 a connection, and Lantern dials when a command needs the device. "not
 connected, no known address" means this device has never seen it on the
 network -- check that both are on the same LAN, or pass --peer on the daemon.
-`
-	case "trust":
-		return `lantern trust <command> [args] [flags]
+`, needsDaemon: true},
+	"trust": {usage: `lantern trust <command> [args] [flags]
 
 Manages paired devices.
 
@@ -84,11 +120,9 @@ Flags:
   --writable-roots DIRS   comma-separated directories a paired device may write
 
 "lantern devices" is the same as "lantern trust list".
-`
-	case "pair":
-		return pairUsage
-	case "files":
-		return `lantern files [dir] [--json]
+`, needsDaemon: true},
+	"pair": {usage: pairUsage, needsDaemon: true},
+	"files": {usage: `lantern files [dir] [--json]
 
 Lists the daemon's shared roots, or the files under one.
 
@@ -96,18 +130,16 @@ With no dir, prints the roots themselves. With a dir, prints that directory:
 a name ending in "/" is a directory, and "lantern get" copies files only.
 
 "lantern ls" is the same command.
-`
-	case "remote-files":
-		return `lantern remote-files <peer-id|alias> [dir] [--json]
+`, needsDaemon: true},
+	"remote-files": {usage: `lantern remote-files <peer-id|alias> [dir] [--json]
 
 Lists a peer's shared roots, or the files under one of them.
 
 With no dir, prints the roots the peer exposes. With a dir, prints that
 directory: a name ending in "/" is a directory, and "lantern get" copies
 files only.
-`
-	case "get":
-		return `lantern get <device>:<path> [dest] [--json]
+`, needsDaemon: true},
+	"get": {usage: `lantern get <device>:<path> [dest] [--json]
 
 Copies one file from a paired device. <device> is a paired alias or a peer ID;
 <path> is resolved by that device inside its shared dirs, so a name a listing
@@ -124,9 +156,8 @@ anything is placed, so a corrupted or truncated copy leaves nothing behind.
 Flags:
   --json           machine-readable JSONL on stdout
   --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
-`
-	case "push":
-		return `lantern push <device>:<path> <local> [--overwrite] [--json]
+`, needsDaemon: true},
+	"push": {usage: `lantern push <device>:<path> <local> [--overwrite] [--json]
 
 Copies one local file or directory onto a paired device. <device> is a paired
 alias or a peer ID, <path> is the destination there, and <local> is the source
@@ -142,9 +173,8 @@ Flags:
   --overwrite      replace an existing destination
   --json           machine-readable JSONL on stdout
   --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
-`
-	case "ui":
-		return `lantern ui [--daemon-url URL]
+`, needsDaemon: true},
+	"ui": {usage: `lantern ui [--daemon-url URL]
 
 Opens the daemon's web page in the default browser. The page is public and
 holds no secrets; the API calls it makes carry the daemon token from browser
@@ -153,12 +183,22 @@ storage.
 The address comes from --daemon[=URL], --daemon-url, or LANTERND_URL, and
 defaults to http://127.0.0.1:43782. If no browser can be started, the URL is
 printed so it can be opened by hand.
-`
-	case "help":
-		return `lantern help [command]
+`},
+	"help": {usage: `lantern help [command]
 
 Shows the top-level help, or the help for one command.
-`
+`},
+}
+
+// usageFor resolves aliases to their canonical help topic.
+func usageFor(name string) string {
+	spec := commands[name]
+	if spec.aliasFor != "" {
+		spec = commands[spec.aliasFor]
 	}
-	return ""
+	return spec.usage
+}
+
+func commandNeedsDaemon(name string) bool {
+	return commands[name].needsDaemon
 }
