@@ -159,31 +159,12 @@ func (d *Daemon) Share(path string, ttl time.Duration) (*Record, error) {
 		cancel()
 		return nil, err
 	}
-	now := time.Now()
-	rec := &Record{
-		ID:        session.ID(),
-		Kind:      KindShare,
-		Code:      peer.Code,
-		FileName:  peer.FileName,
-		FileSize:  peer.FileSize,
-		Total:     peer.FileSize,
-		State:     StateRunning,
-		PeerID:    peer.ID,
-		StartedAt: now,
-		UpdatedAt: now,
-		session:   session,
-		cancel:    cancel,
-	}
-	d.mu.Lock()
-	d.records[rec.ID] = rec
-	if ttl > 0 {
-		exp := now.Add(ttl)
-		rec.ExpiresAt = &exp
-		rec.ttlTimer = time.AfterFunc(ttl, func() { d.Cancel(rec.ID) })
-	}
-	d.mu.Unlock()
-	go d.watch(session.Events(), rec.ID)
-	return rec, nil
+	return d.trackTransfer(session, peer, cancel, ttl, Record{
+		Kind:     KindShare,
+		FileName: peer.FileName,
+		FileSize: peer.FileSize,
+		Total:    peer.FileSize,
+	}), nil
 }
 
 // Fetch pulls code into outDir (".." defaults to ".") and tracks it.
@@ -211,24 +192,29 @@ func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 		cancel()
 		return nil, err
 	}
+	return d.trackTransfer(session, peer, cancel, 0, Record{Kind: KindFetch, OutDir: outDir}), nil
+}
+
+// trackTransfer registers a running record before starting its expiry or event watcher.
+func (d *Daemon) trackTransfer(session *lantern.Session, peer *lantern.Peer, cancel context.CancelFunc, ttl time.Duration, rec Record) *Record {
 	now := time.Now()
-	rec := &Record{
-		ID:        session.ID(),
-		Kind:      KindFetch,
-		Code:      peer.Code,
-		PeerID:    peer.ID,
-		OutDir:    outDir,
-		State:     StateRunning,
-		StartedAt: now,
-		UpdatedAt: now,
-		session:   session,
-		cancel:    cancel,
-	}
+	rec.ID = session.ID()
+	rec.Code = peer.Code
+	rec.PeerID = peer.ID
+	rec.State = StateRunning
+	rec.StartedAt, rec.UpdatedAt = now, now
+	rec.session, rec.cancel = session, cancel
+
 	d.mu.Lock()
-	d.records[rec.ID] = rec
+	d.records[rec.ID] = &rec
+	if ttl > 0 {
+		expires := now.Add(ttl)
+		rec.ExpiresAt = &expires
+		rec.ttlTimer = time.AfterFunc(ttl, func() { d.Cancel(rec.ID) })
+	}
 	d.mu.Unlock()
 	go d.watch(session.Events(), rec.ID)
-	return rec, nil
+	return &rec
 }
 
 // RemoveWhenDone arranges for cleanup to run when transfer id ends. A browser
