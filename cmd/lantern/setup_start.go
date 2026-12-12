@@ -24,15 +24,23 @@ import (
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
+// setupResult is the JSON response read by both setup callers and onboard over SSH.
+type setupResult struct {
+	Daemon    *lanternclient.Status `json:"daemon,omitempty"`
+	Ready     bool                  `json:"daemon_ready"`
+	Error     string                `json:"error,omitempty"`
+	ErrorCode string                `json:"error_code,omitempty"`
+}
+
 func reportSetup(out io.Writer, jsonOut bool, ensure func() (lanternclient.Status, error)) error {
 	st, err := ensure()
 	if jsonOut {
-		result := map[string]any{"daemon_ready": err == nil}
+		result := setupResult{Ready: err == nil}
 		if err != nil {
-			result["error_code"] = "setup_failed"
-			result["error"] = err.Error()
+			result.ErrorCode = "setup_failed"
+			result.Error = err.Error()
 		} else {
-			result["daemon"] = st
+			result.Daemon = &st
 		}
 		if encodeErr := json.NewEncoder(out).Encode(result); encodeErr != nil {
 			return encodeErr

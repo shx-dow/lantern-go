@@ -159,12 +159,19 @@ func existingPairing(c *lanternclient.Client, peerID string) (lanternclient.Pair
 	if err != nil {
 		return lanternclient.PairResult{}, err
 	}
-	for _, entry := range entries {
-		if entry.PeerID == peerID {
-			return lanternclient.PairResult{PeerID: entry.PeerID, DeviceName: entry.Alias, Tier: entry.Tier}, nil
-		}
+	if entry, ok := findPairing(entries, peerID); ok {
+		return lanternclient.PairResult{PeerID: entry.PeerID, DeviceName: entry.Alias, Tier: entry.Tier}, nil
 	}
 	return lanternclient.PairResult{}, fmt.Errorf("no local pairing for peer %s", peerID)
+}
+
+func findPairing(entries []lanternclient.TrustEntry, peerID string) (lanternclient.TrustEntry, bool) {
+	for _, entry := range entries {
+		if entry.PeerID == peerID {
+			return entry, true
+		}
+	}
+	return lanternclient.TrustEntry{}, false
 }
 
 func verifyPairRead(ctx context.Context, c *lanternclient.Client, peerID, path string) error {

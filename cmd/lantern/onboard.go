@@ -87,23 +87,22 @@ func onboard(ctx context.Context, source, readPath, dirs string, result *onboard
 	if dirs != "" {
 		setupArgs = append(setupArgs, "--shared-dirs="+dirs)
 	}
-	var remote struct {
-		Ready  bool                 `json:"daemon_ready"`
-		Daemon lanternclient.Status `json:"daemon"`
-		Error  string               `json:"error"`
-	}
+	var remote setupResult
 	if err := sshLantern(ctx, source, &remote, setupArgs...); err != nil {
 		if remote.Error != "" {
 			return errors.New(remote.Error)
 		}
 		return err
 	}
+	if !remote.Ready || remote.Daemon == nil {
+		return errors.New("serving device did not return ready daemon status")
+	}
 	sourceID, err := peer.Decode(remote.Daemon.PeerID)
-	if !remote.Ready || err != nil || !path.IsAbs(remote.Daemon.StateDir) ||
+	if err != nil || !path.IsAbs(remote.Daemon.StateDir) ||
 		!lanternclient.IsLoopbackURL("http://"+remote.Daemon.HTTPAddr) {
 		return errors.New("serving device did not return ready daemon status")
 	}
-	result.Source = &remote.Daemon
+	result.Source = remote.Daemon
 
 	result.FailedStep = "reader_setup"
 	local, err := ensureDaemon(ctx, daemon.DefaultConfigPath(), "", "")
@@ -133,7 +132,7 @@ func onboard(ctx context.Context, source, readPath, dirs string, result *onboard
 	if err != nil {
 		return fmt.Errorf("read local pairings: %w", err)
 	}
-	result.ReaderPaired = hasPairing(localTrust, sourceID.String())
+	_, result.ReaderPaired = findPairing(localTrust, sourceID.String())
 	remoteFlags := []string{"--json", "--daemon-url=http://" + remote.Daemon.HTTPAddr,
 		"--token-file=" + path.Join(remote.Daemon.StateDir, daemon.TokenFileName)}
 	var remoteTrust struct {
@@ -142,7 +141,7 @@ func onboard(ctx context.Context, source, readPath, dirs string, result *onboard
 	if err := sshLantern(ctx, source, &remoteTrust, append([]string{"trust", "list"}, remoteFlags...)...); err != nil {
 		return fmt.Errorf("read serving device pairings: %w", err)
 	}
-	result.SourcePaired = hasPairing(remoteTrust.Trusted, readerID.String())
+	_, result.SourcePaired = findPairing(remoteTrust.Trusted, readerID.String())
 	if !result.SourcePaired || !result.ReaderPaired {
 		result.FailedStep = "pairing"
 		var inv lanternclient.PairInvitation
@@ -169,15 +168,6 @@ func onboard(ctx context.Context, source, readPath, dirs string, result *onboard
 	result.ReadVerified = true
 	result.FailedStep = ""
 	return nil
-}
-
-func hasPairing(entries []lanternclient.TrustEntry, id string) bool {
-	for _, entry := range entries {
-		if entry.PeerID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func sshLantern(ctx context.Context, destination string, result any, args ...string) error {
