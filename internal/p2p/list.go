@@ -21,25 +21,9 @@ import (
 // read-only, and gated by pairing without touching share codes.
 const ListProtocolID = "/lantern/list/1.0.0"
 
-// ListEntry describes one file or directory in a listing.
-type ListEntry struct {
-	Name string `json:"name"`
-	// NameB64 carries Name when it is not valid UTF-8, which encoding/json
-	// would otherwise silently replace with U+FFFD.
-	NameB64 string `json:"name_b64,omitempty"`
-	Size    int64  `json:"size"`
-	ModTime string `json:"mod_time"`
-	IsDir   bool   `json:"is_dir"`
-}
-
-func (e *ListEntry) name() (string, error) {
-	return protocol.FromBase64(e.Name, e.NameB64, "name_b64")
-}
-
-func (e *ListEntry) setName(n string) {
-	e.Name = n
-	e.NameB64 = protocol.Base64Of(n)
-}
+// ListEntry describes one file or directory in a listing. Both protocols
+// use the same fields, but ListEntry keeps its own Go type for callers.
+type ListEntry FSEntry
 
 // ListRequest asks for one level of dir ("": list the shared roots).
 type ListRequest struct {
@@ -242,16 +226,10 @@ func (n *Node) ListRemote(ctx context.Context, pi peer.AddrInfo, dir string) ([]
 	if resp.Error != "" {
 		return nil, fmt.Errorf("remote: %s", resp.Error)
 	}
-	// Restore names the serving device could not put in JSON. A companion that
-	// does not decode is an error: the serving device set it because the plain
-	// name was not faithful, so using the plain one would report a file the
-	// peer never named.
 	for i := range resp.Files {
-		n, err := resp.Files[i].name()
-		if err != nil {
+		if err := (*FSEntry)(&resp.Files[i]).restoreName(); err != nil {
 			return nil, fmt.Errorf("remote file %d: %w", i, err)
 		}
-		resp.Files[i].setName(n)
 	}
 	return resp.Files, nil
 }
@@ -269,10 +247,10 @@ func listRootsLocal(roots []string, dir string) ([]ListEntry, error) {
 			if err != nil {
 				continue
 			}
-			var le ListEntry
+			var le FSEntry
 			le.setName(abs)
 			le.ModTime, le.IsDir = fi.ModTime().UTC().Format(time.RFC3339), fi.IsDir()
-			out = append(out, le)
+			out = append(out, ListEntry(le))
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 		return out, nil
@@ -292,10 +270,10 @@ func listRootsLocal(roots []string, dir string) ([]ListEntry, error) {
 		if len(out) >= maxListEntries {
 			break
 		}
-		var le ListEntry
+		var le FSEntry
 		le.setName(fi.Name())
 		le.Size, le.ModTime, le.IsDir = fi.Size(), fi.ModTime().UTC().Format(time.RFC3339), fi.IsDir()
-		out = append(out, le)
+		out = append(out, ListEntry(le))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

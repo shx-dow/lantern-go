@@ -27,6 +27,29 @@ func testListNode(t *testing.T, root string, trusted map[string]bool) *Node {
 	return n
 }
 
+func TestListingProtocolsKeepTheirRootNames(t *testing.T) {
+	root := t.TempDir()
+	requester, provider := fsRootsPair(t, []string{root})
+	ctx := fsCtx(t)
+	files, err := requester.ListRemote(ctx, provider, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Name != root {
+		t.Fatalf("dedicated listing should return the full root path %q, got %v", root, files)
+	}
+
+	result, err := requester.ReadFSResult(ctx, provider, FSRequest{Op: OpList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := FSEntry(files[0])
+	want.setName(filepath.Base(root))
+	if len(result.Entries) != 1 || result.Entries[0] != want {
+		t.Fatalf("filesystem listing should return the basename and the same metadata: want %v, got %v", want, result.Entries)
+	}
+}
+
 func TestListRemoteAllowed(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi"), 0600); err != nil {

@@ -166,6 +166,16 @@ func (e *FSEntry) setName(n string) {
 	e.NameB64 = protocol.Base64Of(n)
 }
 
+// restoreName restores the original filename when JSON could not carry its bytes.
+func (e *FSEntry) restoreName() error {
+	name, err := e.name()
+	if err != nil {
+		return err
+	}
+	e.setName(name)
+	return nil
+}
+
 // FSResponse is the reply header, written as one length-delimited JSON
 // frame. When Op was OpRead and Err is empty, exactly Bytes of raw file
 // content follow the frame on the stream.
@@ -435,11 +445,9 @@ func (n *Node) ResolveShare(ctx context.Context, pi peer.AddrInfo, code string) 
 		return nil, fmt.Errorf("remote share path: %w", err)
 	}
 	if resp.Entry != nil {
-		n, err := resp.Entry.name()
-		if err != nil {
+		if err := resp.Entry.restoreName(); err != nil {
 			return nil, fmt.Errorf("remote entry: %w", err)
 		}
-		resp.Entry.setName(n)
 	}
 	out := &SharedFile{
 		Path:   sharedPath,
@@ -488,9 +496,8 @@ func (n *Node) fsList(roots []string, path string) FSResponse {
 	}
 	entries := make([]FSEntry, 0, len(files))
 	for _, f := range files {
-		var e FSEntry
-		e.setName(filepath.Base(f.Name))
-		e.Size, e.ModTime, e.IsDir = f.Size, f.ModTime, f.IsDir
+		e := FSEntry(f)
+		e.setName(filepath.Base(e.Name))
 		entries = append(entries, e)
 	}
 	return stamped(FSResponse{Entries: entries})
@@ -1349,11 +1356,9 @@ func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string,
 	}
 	var entry FSEntry
 	if resp.Entry != nil {
-		n, err := resp.Entry.name()
-		if err != nil {
+		if err := resp.Entry.restoreName(); err != nil {
 			return FSEntry{}, nil, "", false, fmt.Errorf("remote entry: %w", err)
 		}
-		resp.Entry.setName(n)
 		entry = *resp.Entry
 	}
 	return entry, resp.Entries, resp.SHA256, resp.Truncated, nil
@@ -1459,18 +1464,14 @@ func (n *Node) ReadFSResult(ctx context.Context, pi peer.AddrInfo, req FSRequest
 	// because the plain one was not faithful, so trusting it would resolve
 	// against a path the sender never meant.
 	for i := range resp.Entries {
-		n, err := resp.Entries[i].name()
-		if err != nil {
+		if err := resp.Entries[i].restoreName(); err != nil {
 			return FSResult{}, fmt.Errorf("remote entry %d: %w", i, err)
 		}
-		resp.Entries[i].setName(n)
 	}
 	if resp.Entry != nil {
-		n, err := resp.Entry.name()
-		if err != nil {
+		if err := resp.Entry.restoreName(); err != nil {
 			return FSResult{}, fmt.Errorf("remote entry: %w", err)
 		}
-		resp.Entry.setName(n)
 	}
 	out := FSResult{
 		Entries: resp.Entries,
