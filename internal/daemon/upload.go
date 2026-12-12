@@ -131,33 +131,24 @@ func (r *uploadRegistry) release(path string) {
 	// directory is still owned, and does not re-register it mid-removal.
 	entry.sweeping = true
 	r.mu.Unlock()
-	if err := os.RemoveAll(entry.dir); err != nil {
-		// Put it back unclaimed so the sweep retries rather than leaving the
-		// copy behind with nothing pointing at it.
-		r.restore(entry)
+	r.deleteUpload(entry)
+}
+
+// deleteUpload removes a marked upload without holding the registry lock.
+// A failed deletion leaves it unclaimed so a later sweep can retry.
+func (r *uploadRegistry) deleteUpload(entry *uploadEntry) {
+	err := os.RemoveAll(entry.dir)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byPath[entry.path] != entry {
 		return
 	}
-	r.remove(entry)
-}
-
-// restore re-registers an entry whose directory could not be removed, unless a
-// new upload has since taken the same path.
-func (r *uploadRegistry) restore(entry *uploadEntry) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if current, ok := r.byPath[entry.path]; ok && current == entry {
+	if err != nil {
 		entry.sweeping = false
 		entry.refs = 0
+		return
 	}
-}
-
-// remove drops an entry after its directory was deleted.
-func (r *uploadRegistry) remove(entry *uploadEntry) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if current, ok := r.byPath[entry.path]; ok && current == entry {
-		delete(r.byPath, entry.path)
-	}
+	delete(r.byPath, entry.path)
 }
 
 // stale marks and returns unclaimed uploads older than cutoff. An entry stays
@@ -232,11 +223,7 @@ func (h *Handler) SweepUploads() {
 	}
 	cutoff := time.Now().Add(-uploadRetention)
 	for _, entry := range registry.stale(cutoff) {
-		if err := os.RemoveAll(entry.dir); err != nil {
-			registry.restore(entry)
-			continue
-		}
-		registry.remove(entry)
+		registry.deleteUpload(entry)
 	}
 }
 
