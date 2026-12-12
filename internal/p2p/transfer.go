@@ -818,33 +818,17 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		if offset > meta.Size || info.Size() < offset {
 			return fmt.Errorf("resume offset %d is invalid for output size %d and source size %d", offset, info.Size(), meta.Size)
 		}
-		if err := out.Truncate(offset); err != nil {
-			return fmt.Errorf("truncate partial output: %w", err)
-		}
-		if _, err := out.Seek(offset, io.SeekStart); err != nil {
-			return fmt.Errorf("seek output: %w", err)
-		}
-	} else if err := out.Truncate(0); err != nil {
-		return fmt.Errorf("truncate partial output: %w", err)
 	}
 
 	h := sha256.New()
+	if err := preparePartial(out, offset, h); err != nil {
+		return err
+	}
 	received := offset
 	// saveCheckpoint persists resume state; failures are joined with the
 	// error being returned so a lost checkpoint never masks the cause.
 	saveCheckpoint := func() error {
 		return storage.SaveResume(outputDir, storage.ResumeState{Code: code, FileName: meta.Name, FileSize: meta.Size, Offset: received})
-	}
-	if offset > 0 {
-		if _, err := out.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("seek output for hash: %w", err)
-		}
-		if _, err := io.CopyN(h, out, offset); err != nil {
-			return fmt.Errorf("hash resumed output: %w", err)
-		}
-		if _, err := out.Seek(offset, io.SeekStart); err != nil {
-			return fmt.Errorf("restore output position: %w", err)
-		}
 	}
 
 	if err := saveCheckpoint(); err != nil {
@@ -1003,10 +987,6 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		}
 	}()
 
-	// Hash what a previous attempt already wrote, so the final digest covers
-	// the whole file rather than only this run's bytes.
-	h := sha256.New()
-	var received int64
 	if offset > 0 {
 		fi, err := out.Stat()
 		if err != nil {
@@ -1015,22 +995,13 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		if offset > fi.Size() {
 			return fmt.Errorf("resume offset %d is past the end of the output (%d bytes)", offset, fi.Size())
 		}
-		if err := out.Truncate(offset); err != nil {
-			return fmt.Errorf("truncate partial output: %w", err)
-		}
-		if _, err := out.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("seek output for hash: %w", err)
-		}
-		if _, err := io.CopyN(h, out, offset); err != nil {
-			return fmt.Errorf("hash resumed output: %w", err)
-		}
-		received = offset
-		if _, err := out.Seek(offset, io.SeekStart); err != nil {
-			return fmt.Errorf("restore output position: %w", err)
-		}
-	} else if err := out.Truncate(0); err != nil {
-		return fmt.Errorf("truncate partial output: %w", err)
 	}
+
+	h := sha256.New()
+	if err := preparePartial(out, offset, h); err != nil {
+		return err
+	}
+	received := offset
 
 	saveCheckpoint := func() error {
 		return storage.SaveResume(outputDir, storage.ResumeState{
@@ -1088,6 +1059,21 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 	}
 	// The file has already landed; a consumer that has gone away costs nothing.
 	reportProgress(ctx, progress, TransferProgress{FileName: info.Name, Bytes: received, Total: received, Done: true})
+	return nil
+}
+
+// preparePartial discards bytes past the checkpoint and includes the saved
+// prefix in the digest before the caller writes the remaining bytes.
+func preparePartial(out *os.File, offset int64, digest io.Writer) error {
+	if err := out.Truncate(offset); err != nil {
+		return fmt.Errorf("truncate partial output: %w", err)
+	}
+	if offset == 0 {
+		return nil
+	}
+	if _, err := io.CopyN(digest, out, offset); err != nil {
+		return fmt.Errorf("hash resumed output: %w", err)
+	}
 	return nil
 }
 
