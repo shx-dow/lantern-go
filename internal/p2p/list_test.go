@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,25 +29,34 @@ func testListNode(t *testing.T, root string, trusted map[string]bool) *Node {
 }
 
 func TestListingProtocolsKeepTheirRootNames(t *testing.T) {
-	root := t.TempDir()
-	requester, provider := fsRootsPair(t, []string{root})
+	base := t.TempDir()
+	roots := []string{filepath.Join(base, "first", "shared"), filepath.Join(base, "second", "shared")}
+	for _, root := range roots {
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requester, provider := fsRootsPair(t, roots)
 	ctx := fsCtx(t)
 	files, err := requester.ListRemote(ctx, provider, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 1 || files[0].Name != root {
-		t.Fatalf("dedicated listing should return the full root path %q, got %v", root, files)
+	if len(files) != len(roots) || files[0].Name != roots[0] || files[1].Name != roots[1] {
+		t.Fatalf("dedicated listing should distinguish roots with the same basename: want %v, got %v", roots, files)
 	}
 
 	result, err := requester.ReadFSResult(ctx, provider, FSRequest{Op: OpList})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := FSEntry(files[0])
-	want.setName(filepath.Base(root))
-	if len(result.Entries) != 1 || result.Entries[0] != want {
-		t.Fatalf("filesystem listing should return the basename and the same metadata: want %v, got %v", want, result.Entries)
+	want := make([]FSEntry, len(files))
+	for i, file := range files {
+		want[i] = FSEntry(file)
+		want[i].setName(filepath.Base(file.Name))
+	}
+	if !slices.Equal(result.Entries, want) {
+		t.Fatalf("filesystem listing should return basenames and the same metadata: want %v, got %v", want, result.Entries)
 	}
 }
 
