@@ -19,6 +19,10 @@ import (
 // ListProtocolID is the libp2p stream protocol for remote file listings.
 // It is separate from the transfer protocol so listings stay small,
 // read-only, and gated by pairing without touching share codes.
+//
+// Released alpha clients use this stream for remote-files. Keep the listener
+// while those clients can connect. A replacement also needs to preserve full
+// shared-root paths, since filesystem listings return only the final component.
 const ListProtocolID = "/lantern/list/1.0.0"
 
 // ListEntry describes one file or directory in a listing. Both protocols
