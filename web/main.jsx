@@ -1,33 +1,23 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowUpRight, ArrowRight, Download, Terminal, ShieldCheck, Network, Laptop, Monitor, BookOpen } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Download, Plus, Laptop, Monitor, BookOpen } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import './style.css'
 import logo from './lantern.svg'
 import github from './github.svg'
+import Transfer from './Transfer.jsx'
 import Stack from './Stack.jsx'
 
 const repo = 'https://github.com/shx-dow/lantern-go'
 const docs = repo + '#readme'
-const features = [
-  [Network, 'Peer-to-peer', 'Files travel directly between devices over libp2p. No cloud storage or account required.'],
-  [Terminal, 'Agent-ready', 'Use the CLI, connect your AI agent via MCP, or build with the local HTTP API.'],
-  [ShieldCheck, 'Scoped access', 'Choose which folders to share. Paired devices get read access by default.']
-]
-const steps = [
-  ['Set up both devices', 'Run setup on both machines. On your laptop, share the folder containing notes.md.', 'lantern setup'],
-  ['Pair once', 'Run the first command on your laptop. Use the invitation on your desktop within ten minutes while both devices are online.', '# Laptop\nlantern pair\n\n# Desktop\nlantern pair <invitation>'],
-  ['Fetch a file', 'On your desktop, use the paired device name to fetch notes.md into the current directory. Here the device is named laptop.', 'lantern get laptop:notes.md']
-]
-
 function Header() {
   return <header>
     <div className="wrap bar">
       <a className="brand" href="./"><img src={logo} alt="" />Lantern</a>
       <nav>
-        <a href="#features">Features</a>
-        <a href="#how">How it works</a>
+        <a href="#features">Demo</a>
+        <a href="#how">Quickstart</a>
         <a href={docs}>Docs <ArrowUpRight size={14}/></a>
       </nav>
       <a className="github" href={repo}><img src={github} alt="" />GitHub</a>
@@ -55,26 +45,71 @@ function Hero() {
   </section>
 }
 
+function Command({ children }) {
+  const [status, setStatus] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(children)
+      setStatus('Copied')
+    } catch {
+      setStatus('Select the command to copy it manually.')
+    }
+  }
+  return <div className="command">
+    <code>{children}</code>
+    <button onClick={copy} onBlur={() => setStatus('')} aria-label={`Copy ${children}`} title="Copy command">
+      {status === 'Copied' ? <Check/> : <Copy/>}
+    </button>
+    <small role="status">{status}</small>
+  </div>
+}
+
 function Quickstart() {
-  const [step, select] = useState(0)
-  const [, description, command] = steps[step]
-  return <section id="how">
-    <div className="eyebrow">Quickstart</div>
-    <h2>How it works</h2>
-    <div className="demo">
-      <div className="steps">
-        {steps.map(([title], i) =>
-          <button key={title} aria-pressed={step === i} onClick={() => select(i)}>
-            <code>0{i+1}</code>{title}<ArrowRight size={18}/>
-          </button>
-        )}
-      </div>
-      <div className="terminal" aria-live="polite">
-        <p>{description}</p>
-        <pre>{command}</pre>
-      </div>
+  return <section id="how" className="split setup">
+    <div>
+      <h2>Your first transfer</h2>
+      <p>Start with two devices online. In this example, the laptop shares a folder and the desktop fetches a file.</p>
+      <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
     </div>
-    <a className="guide" href={repo + '#use-it-from-an-agent'}>Connect your agent via MCP <ArrowUpRight size={16}/></a>
+    <ol>
+      <li>
+        <h3>Set up both devices</h3>
+        <p>Install Lantern on both machines. Run setup on each one. On the laptop, choose a folder to share and put notes.md inside.</p>
+        <Command>lantern setup</Command>
+      </li>
+      <li>
+        <h3>Pair the desktop with the laptop</h3>
+        <p>On the laptop, create a single-use invitation.</p>
+        <Command>lantern pair</Command>
+        <p>On the desktop, replace <code>&lt;invitation&gt;</code> with the invitation and run this within ten minutes.</p>
+        <code className="template">lantern pair &lt;invitation&gt;</code>
+      </li>
+      <li>
+        <h3>Fetch notes.md</h3>
+        <p>On the desktop, use your laptop’s paired name in place of <code>laptop</code>. Lantern saves the file in the current folder.</p>
+        <Command>lantern get laptop:notes.md</Command>
+      </li>
+    </ol>
+  </section>
+}
+
+const questions = [
+  ['Do both devices need to be online?', <>Yes. Lantern connects directly to the other device when you request a file. Nothing waits in cloud storage for a device to come back online.</>],
+  ['What can a paired device access?', <>Pairing lets each device read files inside the folders the other device shares. To accept uploads, you must enable writes on the receiver and grant the sender read-write access.</>],
+  ['How do I connect my AI agent?', <>After pairing, run <code>lantern mcp --print-config</code>. Paste the result into your MCP client’s server configuration and restart the client. <a href={repo + '#use-it-from-an-agent'}>Read the agent guide</a>.</>],
+  ['Can I send a file without pairing?', <>Yes. Run <code>lantern send ./notes.md</code> on the sender. Share the code privately and run <code>lantern receive &lt;share-code&gt;</code> on the other device.</>],
+  ['What if my laptop is unreachable?', <>Check that both devices are online and running Lantern. Run <code>lantern doctor --probe-peers</code> to test connectivity. <a href={repo + '#when-something-is-not-working'}>Troubleshoot a connection</a>.</>]
+]
+
+function Questions() {
+  return <section className="split questions" id="questions">
+    <h2>Common questions</h2>
+    <div>{questions.map(([question, answer]) =>
+      <details key={question}>
+        <summary>{question}<Plus/></summary>
+        <p>{answer}</p>
+      </details>
+    )}</div>
   </section>
 }
 
@@ -83,15 +118,21 @@ function App() {
     <Header/>
     <main className="wrap">
       <Hero/>
-      <section id="features" aria-label="Features">
-        {features.map(([Icon,title,body]) => <article key={title}>
-          <Icon size={26} strokeWidth={1.65}/>
-          <h3>{title}</h3><p>{body}</p>
-        </article>)}
-      </section>
+      <Transfer/>
       <Quickstart/>
+      <Questions/>
     </main>
-    <footer className="wrap">Lantern is pre-alpha. The write path hasn’t been independently audited. <a href={repo + '/security'}>Security ↗</a></footer>
+    <footer className="wrap">
+      <a className="brand" href="#"><img src={logo} alt=""/>Lantern</a>
+      <div className="resources">
+        <a href={repo + '/releases'}>Releases</a>
+        <a href={docs}>Docs</a>
+        <a href={repo + '/blob/main/docs/daemon-api.md'}>HTTP API</a>
+        <a href={repo + '/security'}>Security</a>
+        <a href={repo}>GitHub</a>
+      </div>
+      <p>Lantern is pre-alpha. The write path hasn’t been independently audited.</p>
+    </footer>
   </>
 }
 

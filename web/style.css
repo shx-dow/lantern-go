@@ -18,7 +18,7 @@ a { color: inherit; text-decoration: none; gap: 6px }
 .brand { font-size: 25px; font-weight: 660; letter-spacing: -1.1px; gap: 9px }
 .brand img { width: 34px; margin-top: 4px }
 nav { gap: 38px; color: #bec0c5; font-size: 14px; font-weight: 490 }
-.github, .secondary, button {
+.github, .secondary {
   background: #141517;
   border: 1px solid #343538;
   border-radius: 9px;
@@ -28,11 +28,11 @@ nav { gap: 38px; color: #bec0c5; font-size: 14px; font-weight: 490 }
 .hero { display: grid; grid-template-columns: 51% 49%; align-items: center; min-height: clamp(570px,45vw,700px) }
 .intro { position: relative; z-index: 1; padding: 64px 0 }
 .eyebrow, .platforms, .device, code, pre { font: 13px var(--mono) }
-.eyebrow { color: var(--lime); text-transform: uppercase; letter-spacing: 1.45px; gap: 12px; font-size: 12px }
+.eyebrow { color: var(--lime); letter-spacing: .25px; gap: 12px; font-size: 14px }
 i { width: 7px; height: 7px; background: var(--lime); box-shadow: 0 0 12px #aaff50aa; border-radius: 50% }
 b { color: #606467; font-weight: normal }
 h1 { font-size: clamp(52px,6.1vw,87px); line-height: 1.045; letter-spacing: -.072em; font-weight: 625; margin: 26px 0 23px }
-span, article svg, .guide, button[aria-pressed=true] code { color: var(--lime) }
+h1 span { color: var(--lime) }
 p { color: #aaadb5; line-height: 1.65 }
 .intro p { font-size: clamp(17px,1.4vw,20px); max-width: 26em; letter-spacing: -.018em }
 .actions { margin: 34px 0 18px; gap: 14px }
@@ -45,28 +45,9 @@ p { color: #aaadb5; line-height: 1.65 }
 .device i { width: 5px; height: 5px }
 .laptop { top: 26%; left: 13%; transform: translate(-50%,-60%) }
 .desktop { top: 74%; left: 86%; transform: translate(-50%,-40%) }
-#features { display: grid; grid-template-columns: repeat(3,1fr); border-block: 1px solid var(--line); padding: 46px 0 }
-article { padding: 0 3vw }
-article:first-child { padding-left: 0 }
-article:last-child { padding-right: 0 }
-article + article { border-left: 1px solid var(--line) }
-h3 { font-size: 21px; font-weight: 590; letter-spacing: -.04em; margin: 18px 0 10px }
-article p, .terminal p, .guide { font-size: 15px }
-#how { padding: 96px 0 }
-h2 { font-weight: 570; font-size: 46px; letter-spacing: -.055em; margin: 14px 0 32px }
-.demo { display: grid; grid-template-columns: 38% 1fr; gap: 5% }
-button { width: 100%; padding: 22px; color: #a2a4ac; font: inherit; gap: 16px; margin-bottom: 10px; cursor: pointer; background: transparent; border-color: transparent }
-button svg { margin-left: auto }
-button[aria-pressed=true] { background: #141517; border-color: #363b35; color: white }
-.terminal { border: 1px solid var(--line); border-radius: 12px; padding: 28px; min-height: 260px }
-pre { white-space: pre-wrap; color: var(--lime); line-height: 1.6; margin: 24px 0 0 }
-.guide { margin-top: 22px; width: fit-content }
-footer { padding: 30px 0; border-top: 1px solid var(--line); color: #a2a4ac; font-size: 14px; line-height: 1.7 }
-footer a { display: inline; color: white }
 nav a:hover, footer a:hover { color: var(--lime) }
-.secondary:hover, .github:hover, button:hover { filter: brightness(1.15); background-color: #202124 }
+.secondary:hover, .github:hover { filter: brightness(1.15); background-color: #202124 }
 .primary:hover { background: #c6ff8d }
-.guide:hover { text-decoration: underline }
 @media(max-width: 1050px) {
   .wrap { width: 90% }
   .scene { width: 108% }
@@ -74,18 +55,13 @@ nav a:hover, footer a:hover { color: var(--lime) }
   .actions a { padding: 0 15px; font-size: 14px }
 }
 @media(max-width: 840px) {
-  .hero, .demo { display: block }
+  .hero { display: block }
   .intro { text-align: center; padding: 64px 0 0 }
   .intro p { margin: auto }
   .intro .eyebrow, .actions { justify-content: center }
   h1 { font-size: clamp(40px,10.9vw,76px) }
   .scene { width: min(100%,560px); margin: auto }
-  #features { grid-template-columns: 1fr; padding: 10px 0 }
-  article { padding: 24px 0 }
-  article + article { border: 0; border-top: 1px solid var(--line) }
-  h3 { margin-top: 12px }
   nav { gap: 18px }
-  #how { padding: 64px 0 }
 }
 @media(max-width: 620px) {
   .bar { height: 70px }
@@ -100,7 +76,6 @@ nav a:hover, footer a:hover { color: var(--lime) }
   .device { font-size: 10px; padding: 5px; gap: 4px }
   .device svg { width: 13px }
   .scene { margin: 14px auto }
-  .terminal { padding: 18px }
 }
 @media(max-width: 360px) {
   .actions svg { display: none }
@@ -147,4 +122,126 @@ nav a:hover, footer a:hover { color: var(--lime) }
   0%, 9% { stroke-dashoffset: 5; opacity: 0 }
   12%, 86% { opacity: 1 }
   90%, 100% { stroke-dashoffset: -100; opacity: 0 }
+}
+
+:focus-visible { outline: 3px solid #91bfff; outline-offset: 5px }
+button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; justify-content: center }
+button svg, .text-link svg { width: 18px; height: 18px }
+.split {
+  display: grid;
+  grid-template-columns: 39% minmax(0, 1fr);
+  gap: 8%;
+  padding-block: clamp(64px, 8vw, 120px);
+  border-top: 1px solid var(--line);
+}
+h2 { font-size: clamp(36px, 3.75vw, 56px); line-height: 1.08; font-weight: 580; letter-spacing: -.058em; text-wrap: balance }
+h2 + p { margin-top: 22px; max-width: 40ch; font-size: 17px }
+.transfer { align-items: center; gap: 4% }
+.modes { display: flex; gap: 24px; margin-top: 32px }
+.modes button { padding: 0 0 10px; gap: 8px; color: #a9afb9; border-bottom: 2px solid transparent; font-size: 15px }
+.modes button[aria-pressed=true] { border-color: var(--lime); color: white }
+.modes button:hover, .command button:hover { color: var(--lime) }
+.example, .command, .template {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 18px;
+  border: 1px solid #303338;
+  background: #121417;
+  min-height: 62px;
+  overflow-wrap: anywhere;
+}
+.example { border-radius: 0 10px 10px 10px; font-size: 16px }
+.example button, .command button { flex: 0 0 40px; height: 40px; margin-left: auto; border-radius: 50% }
+.example button { background: var(--lime); color: #101508 }
+.example button:hover { background: #ceff9b }
+.result { margin-top: 12px; font-size: 14px; color: #a1abbc; min-height: 2.5em }
+.diagram { position: relative }
+.displays { width: 100%; display: block }
+.file {
+  position: absolute;
+  left: 50%;
+  top: 53.5%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+}
+.file svg { width: clamp(23px, 3vw, 44px); filter: drop-shadow(0 0 15px #b4fb6640) }
+.file code { position: absolute; top: 110%; padding: 3px 6px; border-radius: 5px; background: #090a0cf0; font-size: clamp(11px, 1vw, 15px) }
+.moving { left: 78.7% }
+@media(prefers-reduced-motion: no-preference) {
+  .moving { animation: travel 1.3s ease-in-out }
+  .request:has(+ .diagram .moving) .result { animation: arrive .25s 1.2s backwards }
+}
+@keyframes travel {
+  0% { left: 22% }
+  50% { left: 50%; top: 44% }
+  100% { left: 78.7% }
+}
+.text-link { color: var(--lime); margin-top: 24px; width: fit-content }
+.text-link:hover { text-decoration: underline }
+.setup > div { align-self: start; position: sticky; top: 52px }
+ol { list-style: none; margin: 0; padding: 0; counter-reset: step }
+li { position: relative; padding-left: 58px; counter-increment: step }
+li:not(:last-child) { padding-bottom: 52px }
+li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset: 44px auto 10px 17px;
+  border-left: 1px dashed #434b54;
+}
+li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1c2817;
+  color: var(--lime);
+  font: 16px var(--mono);
+}
+h3 { font-size: 23px; font-weight: 550; letter-spacing: -.035em; line-height: 34px }
+li p { margin: 12px 0 18px }
+.command, .template { position: relative; border-radius: 8px; color: #e2eaf2 }
+.command code, .template, .example code { font-size: 15px; user-select: all }
+.command button { color: #bbc3cf }
+.command small { position: absolute; top: 100%; right: 0; color: var(--lime); padding-top: 4px; background: #090a0c }
+.command + p { margin-top: 32px }
+p code { color: #bed9ff; font-size: .93em; overflow-wrap: anywhere }
+details { border-bottom: 1px solid var(--line) }
+summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 0; font-size: 19px; letter-spacing: -.025em }
+summary::-webkit-details-marker { display: none }
+summary svg { width: 20px; flex: none; color: var(--lime) }
+details:first-child summary { padding-top: 10px }
+details[open] svg { transform: rotate(45deg) }
+details p { padding: 0 32px 24px 0 }
+details a { color: #91bfff; display: inline; text-decoration: underline; text-underline-offset: 3px }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 28px; padding: 44px 0; border-top: 1px solid var(--line) }
+.resources { display: flex; flex-wrap: wrap; gap: 20px; color: #c5cbd2; font-size: 15px }
+footer p { width: 100%; font-size: 14px }
+@media(max-width: 900px) {
+  .split { grid-template-columns: 1fr; gap: 32px }
+  .setup > div { position: static }
+  h2 + p { max-width: 52ch }
+  .diagram { width: min(100%, 600px); margin: auto }
+  .transfer { gap: 0 }
+  .request { max-width: 530px }
+}
+@media(max-width: 540px) {
+  .split { padding-block: 54px }
+  .displays text { font-size: 24px }
+  h3 { font-size: 20px; line-height: 1.35 }
+  h2 + p { font-size: 16px }
+  li { padding: 0 }
+  li::before { width: 27px; height: 27px; font-size: 14px }
+  li:not(:last-child)::after { display: none }
+  li h3 { margin-left: 38px }
+  .command code, .template, .example code { font-size: clamp(12px, 3.35vw, 14px) }
+  .example, .command, .template { padding-inline: 12px 6px; font-size: 14px }
+  summary { font-size: 17px }
+  .resources { gap: 16px }
 }
