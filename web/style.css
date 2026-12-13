@@ -1,0 +1,112 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --lime: #b4fb66;
+  --line: #27292b;
+  --mono: "IBM Plex Mono", monospace;
+  font-family: "Inter Variable", sans-serif;
+  color: #f6f7f8;
+  background: #090a0c;
+  scroll-behavior: smooth;
+}
+body, h1, h2, h3, p { margin: 0 }
+.wrap { width: min(86%, 1220px); margin: auto }
+header { border-bottom: 1px solid var(--line) }
+.bar, nav, a, .actions, .eyebrow, .device, button { display: flex; align-items: center }
+.bar { height: 84px; justify-content: space-between }
+a { color: inherit; text-decoration: none; gap: 6px }
+.brand { font-size: 25px; font-weight: 660; letter-spacing: -1.1px; gap: 9px }
+.brand img { width: 34px; margin-top: 4px }
+nav { gap: 38px; color: #bec0c5; font-size: 14px; font-weight: 490 }
+.github, .secondary, button {
+  background: #141517;
+  border: 1px solid #343538;
+  border-radius: 9px;
+}
+.github { padding: 10px 17px; gap: 9px; font-size: 14px; font-weight: 560 }
+.github img { filter: invert(1); width: 18px }
+.hero { display: grid; grid-template-columns: 51% 49%; align-items: center; min-height: clamp(570px,45vw,700px) }
+.intro { position: relative; z-index: 1; padding: 64px 0 }
+.eyebrow, .platforms, .device, code, pre { font: 13px var(--mono) }
+.eyebrow { color: var(--lime); text-transform: uppercase; letter-spacing: 1.45px; gap: 12px; font-size: 12px }
+i { width: 7px; height: 7px; background: var(--lime); box-shadow: 0 0 12px #aaff50aa; border-radius: 50% }
+b { color: #606467; font-weight: normal }
+h1 { font-size: clamp(52px,6.1vw,87px); line-height: 1.045; letter-spacing: -.072em; font-weight: 625; margin: 26px 0 23px }
+span, article svg, .guide, button[aria-pressed=true] code { color: var(--lime) }
+p { color: #aaadb5; line-height: 1.65 }
+.intro p { font-size: clamp(17px,1.4vw,20px); max-width: 26em; letter-spacing: -.018em }
+.actions { margin: 34px 0 18px; gap: 14px }
+.actions a { border-radius: 9px; height: 52px; padding: 0 22px; font-size: 15px; font-weight: 600; gap: 10px }
+.primary { background: var(--lime); color: #101508 }
+.platforms { color: #96999f; word-spacing: 5px }
+.scene { position: relative; width: 115%; margin-left: -5%; pointer-events: none }
+.scene img { display: block; width: 100% }
+.device { position: absolute; background: #111416; gap: 10px; border: 1px solid #363c37; padding: 10px 14px; border-radius: 9px; box-shadow: 0 8px 22px #0005 }
+.device i { width: 5px; height: 5px }
+.laptop { top: 26%; left: 13%; transform: translate(-50%,-60%) }
+.desktop { top: 74%; left: 86%; transform: translate(-50%,-40%) }
+#features { display: grid; grid-template-columns: repeat(3,1fr); border-block: 1px solid var(--line); padding: 46px 0 }
+article { padding: 0 3vw }
+article:first-child { padding-left: 0 }
+article:last-child { padding-right: 0 }
+article + article { border-left: 1px solid var(--line) }
+h3 { font-size: 21px; font-weight: 590; letter-spacing: -.04em; margin: 18px 0 10px }
+article p, .terminal p, .guide { font-size: 15px }
+#how { padding: 96px 0 }
+h2 { font-weight: 570; font-size: 46px; letter-spacing: -.055em; margin: 14px 0 32px }
+.demo { display: grid; grid-template-columns: 38% 1fr; gap: 5% }
+button { width: 100%; padding: 22px; color: #a2a4ac; font: inherit; gap: 16px; margin-bottom: 10px; cursor: pointer; background: transparent; border-color: transparent }
+button svg { margin-left: auto }
+button[aria-pressed=true] { background: #141517; border-color: #363b35; color: white }
+.terminal { border: 1px solid var(--line); border-radius: 12px; padding: 28px; min-height: 260px }
+pre { white-space: pre-wrap; color: var(--lime); line-height: 1.6; margin: 24px 0 0 }
+.guide { margin-top: 22px; width: fit-content }
+footer { padding: 30px 0; border-top: 1px solid var(--line); color: #a2a4ac; font-size: 14px; line-height: 1.7 }
+footer a { display: inline; color: white }
+nav a:hover, footer a:hover { color: var(--lime) }
+.secondary:hover, .github:hover, button:hover { filter: brightness(1.15); background-color: #202124 }
+.primary:hover { background: #c6ff8d }
+.guide:hover { text-decoration: underline }
+@media(max-width: 1050px) {
+  .wrap { width: 90% }
+  .scene { width: 108% }
+  .device { padding: 7px 9px; font-size: 11px; gap: 6px }
+  .actions a { padding: 0 15px; font-size: 14px }
+}
+@media(max-width: 840px) {
+  .hero, .demo { display: block }
+  .intro { text-align: center; padding: 64px 0 0 }
+  .intro p { margin: auto }
+  .intro .eyebrow, .actions { justify-content: center }
+  h1 { font-size: clamp(40px,10.9vw,76px) }
+  .scene { width: min(100%,560px); margin: auto }
+  #features { grid-template-columns: 1fr; padding: 10px 0 }
+  article { padding: 24px 0 }
+  article + article { border: 0; border-top: 1px solid var(--line) }
+  h3 { margin-top: 12px }
+  nav { gap: 18px }
+  #how { padding: 64px 0 }
+}
+@media(max-width: 620px) {
+  .bar { height: 70px }
+  .brand { font-size: 21px }
+  .brand img { width: 27px }
+  nav { margin-left: auto; margin-right: 18px }
+  nav a:not(:last-child) { display: none }
+  .github { padding: 8px 10px }
+  .actions { gap: 9px; margin-top: 26px }
+  .actions a { padding: 0 12px; gap: 7px; height: 46px; font-size: 13px }
+  .intro p { font-size: 16px; text-wrap: balance }
+  .device { font-size: 10px; padding: 5px; gap: 4px }
+  .device svg { width: 13px }
+  .scene { margin: 14px auto }
+  .terminal { padding: 18px }
+}
+@media(max-width: 360px) {
+  .actions svg { display: none }
+  .device i { display: none }
+  .eyebrow { font-size: 10px }
+}
+@media(prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+}

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 560" fill="none">
+  <defs>
+    <pattern id="grid" width="92" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 0 92 50M0 50 92 0" stroke="#bce3cc" stroke-opacity=".15" stroke-width=".8"/>
+      <circle cx="46" cy="25" r="1.4" fill="#bce3cc" opacity=".4"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".35" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="edges"><ellipse cx="320" cy="285" rx="338" ry="285" fill="url(#fade)"/></mask>
+    <radialGradient id="bloom">
+      <stop stop-color="#9aff45" stop-opacity=".63"/><stop offset="1" stop-color="#80ff24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="metal">
+      <stop stop-color="#58635d"/><stop offset=".035" stop-color="#24292a"/>
+      <stop offset=".44" stop-color="#141719"/><stop offset=".5" stop-color="#4a514d"/>
+      <stop offset=".55" stop-color="#202325"/><stop offset=".95" stop-color="#0b0d10"/><stop offset="1" stop-color="#575b5a"/>
+    </linearGradient>
+    <linearGradient id="surface" x2=".32" y2="1">
+      <stop stop-color="#42494a"/><stop offset=".47" stop-color="#292e30"/><stop offset="1" stop-color="#111516"/>
+    </linearGradient>
+    <linearGradient id="light">
+      <stop stop-color="#e6ffbd"/><stop offset=".08" stop-color="#88ed23"/><stop offset=".46" stop-color="#b6ff5f"/>
+      <stop offset=".5" stop-color="#f4ffe0"/><stop offset=".55" stop-color="#c1ff73"/><stop offset=".94" stop-color="#74e51f"/><stop offset="1" stop-color="#eaffbc"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="14"/></filter>
+    <path id="plate" d="M-182 -13 -24 -99Q0 -112 24 -99L182 -13Q206 0 182 13L24 99Q0 112 -24 99L-182 13Q-206 0 -182 -13Z"/>
+    <path id="rim" d="M-194 0H194V18Q194 25 182 31L24 117Q0 130 -24 117L-182 31Q-194 25 -194 18Z"/>
+    <g id="slab">
+      <use href="#rim" fill="url(#metal)" stroke="#747e76" stroke-width=".8"/>
+      <use href="#plate" fill="url(#surface)" stroke="#949f98" stroke-width="1.2"/>
+      <use href="#plate" transform="scale(.94)" stroke="#bec9ba" stroke-opacity=".23"/>
+      <path d="M-161 36l35 19" stroke="#0b0c0c" stroke-width="5" stroke-linecap="round"/>
+      <path d="M-161 36l19 10" stroke="#b4fb66" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M135 52l2 -1m6 -3 2 -1m6 -3 2 -1" stroke="#c2ff85" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+    <g id="cross" stroke="#acfd60"><path d="M-4 0H4M0 -4V4"/></g>
+  </defs>
+  <rect width="640" height="560" fill="url(#grid)" mask="url(#edges)"/>
+  <ellipse cx="320" cy="282" rx="299" ry="224" fill="url(#bloom)" opacity=".43"/>
+  <g stroke="#b4fb66" stroke-width="1.2">
+    <path d="M83 147v88l130 70M550 413v-84l-116 -64" stroke-dasharray="4 5"/>
+    <circle cx="83" cy="235" r="4" fill="#b4fb66"/><circle cx="550" cy="329" r="4" fill="#b4fb66"/>
+  </g>
+  <use href="#cross" x="185" y="100"/><use href="#cross" x="538" y="175"/><use href="#cross" x="94" y="374"/>
+  <use href="#cross" x="410" y="463"/>
+  <g transform="translate(320 356)">
+    <use href="#slab"/>
+    <use href="#plate" transform="translate(0 -10) scale(.94)" fill="#89fd32" opacity=".58" filter="url(#blur)"/>
+  </g>
+  <g transform="translate(320 268)">
+    <use href="#plate" fill="#9cff32" filter="url(#blur)"/>
+    <use href="#rim" fill="url(#light)" stroke="#e4ffba"/>
+    <use href="#plate" fill="#acff51" stroke="#f5ffe9" stroke-width="2"/>
+    <use href="#plate" transform="scale(.94)" stroke="#e8ffce"/>
+    <use href="#plate" transform="translate(0 -10) scale(.9)" fill="#24490a" filter="url(#blur)"/>
+  </g>
+  <g transform="translate(320 177)">
+    <use href="#rim" y="3" fill="#aaff45" filter="url(#blur)"/>
+    <use href="#slab"/>
+    <g transform="matrix(1 .54 -1 .54 0 0)" fill="#b4fb66">
+      <path d="M-48 -29Q-48 -36 -41 -36H-15L-4 -25H41Q48 -25 48 -18V-12H-48Z"/>
+      <rect x="-48" y="-7" width="96" height="47" rx="6"/>
+    </g>
+  </g>
+</svg>
