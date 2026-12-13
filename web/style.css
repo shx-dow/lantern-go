@@ -24,7 +24,7 @@ nav { gap: 38px; color: #bec0c5; font-size: 14px; font-weight: 490 }
   border-radius: 9px;
 }
 .github { padding: 10px 17px; gap: 9px; font-size: 14px; font-weight: 560 }
-.github img { filter: invert(1); width: 18px }
+.github img { width: 18px; height: 18px }
 .hero { display: grid; grid-template-columns: 51% 49%; align-items: center; min-height: clamp(570px,45vw,700px) }
 .intro { position: relative; z-index: 1; padding: 64px 0 }
 .eyebrow, .platforms, .device, code, pre { font: 13px var(--mono) }
