@@ -6,7 +6,7 @@ import '@fontsource/ibm-plex-mono/latin-400.css'
 import './style.css'
 import logo from './lantern.svg'
 import github from './github.svg'
-import stack from './stack.svg'
+import Stack from './Stack.jsx'
 
 const repo = 'https://github.com/shx-dow/lantern-go'
 const docs = repo + '#readme'
@@ -48,7 +48,7 @@ function Hero() {
       <div className="platforms">macOS <b>·</b> Linux <b>·</b> Windows</div>
     </div>
     <div className="scene" aria-hidden="true">
-      <img src={stack} alt="" />
+      <Stack/>
       <div className="device laptop"><Laptop size={17}/> laptop <i/></div>
       <div className="device desktop"><Monitor size={16}/> desktop <i/></div>
     </div>

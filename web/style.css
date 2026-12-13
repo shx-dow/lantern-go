@@ -40,7 +40,7 @@ p { color: #aaadb5; line-height: 1.65 }
 .primary { background: var(--lime); color: #101508 }
 .platforms { color: #96999f; word-spacing: 5px }
 .scene { position: relative; width: 115%; margin-left: -5%; pointer-events: none }
-.scene img { display: block; width: 100% }
+.scene > svg { display: block; width: 100% }
 .device { position: absolute; background: #111416; gap: 10px; border: 1px solid #363c37; padding: 10px 14px; border-radius: 9px; box-shadow: 0 8px 22px #0005 }
 .device i { width: 5px; height: 5px }
 .laptop { top: 26%; left: 13%; transform: translate(-50%,-60%) }
@@ -107,6 +107,44 @@ nav a:hover, footer a:hover { color: var(--lime) }
   .device i { display: none }
   .eyebrow { font-size: 10px }
 }
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(12px) }
+}
+@keyframes receive {
+  82%, 100% { box-shadow: 0 0 12px #aaff50aa }
+  89% { box-shadow: 0 0 0 6px #b4fb6626, 0 0 16px #b4fb66 }
+}
+@media(prefers-reduced-motion: no-preference) {
+  .intro > *, .scene { animation: arrive .55s cubic-bezier(.2,.8,.3,1) backwards }
+  h1 { animation-delay: 60ms }
+  .intro p { animation-delay: 120ms }
+  .intro .actions, .intro .platforms { animation-delay: 180ms }
+  .device i { animation: receive 5s ease-in-out infinite }
+  .laptop i { animation-delay: -3.8s }
+  .actions a { transition: transform .2s, background-color .2s }
+  .actions a:hover { transform: translateY(-2px) }
+}
 @media(prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto }
+}
+
+.scene .packet { opacity: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .scene .top { animation: lift 5s ease-in-out infinite }
+  .scene .core { animation: lift 5s ease-in-out -.35s infinite; --height: -5px }
+  .scene .glow { animation: pulse 5s ease-in-out infinite }
+  .scene .packet { animation: transfer 5s linear infinite }
+  .scene .trail { animation-delay: .07s }
+}
+@keyframes lift {
+  50% { translate: 0 var(--height, -13px) }
+}
+@keyframes pulse {
+  0%, 100% { opacity: .32 }
+  50% { opacity: .82 }
+}
+@keyframes transfer {
+  0%, 9% { stroke-dashoffset: 5; opacity: 0 }
+  12%, 86% { opacity: 1 }
+  90%, 100% { stroke-dashoffset: -100; opacity: 0 }
 }
