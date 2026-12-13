@@ -52,7 +52,7 @@ func TestCORSLeavesSameOriginAlone(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	req := httptest.NewRequest(http.MethodGet, "/ui", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
 	rec := httptest.NewRecorder()
 	CORS(next).ServeHTTP(rec, req)
 

@@ -223,14 +223,6 @@ func main() {
 		runOrExit(runDoctorFlags(ctx, opts, os.Stdout))
 		return
 	}
-	// ui opens the daemon's page. It needs the address from --daemon/--daemon-url
-	// but not the daemon itself: /ui is public, so this works with lanternd
-	// stopped and with no token file. Routing it before the daemon branch also
-	// keeps it from bringing up an in-process node.
-	if opts.command == "ui" {
-		runOrExit(runUIFlags(opts, os.Stdout, openBrowser))
-		return
-	}
 	// service manages a local registration and never talks to the daemon API,
 	// so it runs here rather than in runDaemonCommand and works while the
 	// daemon is stopped.
@@ -530,7 +522,6 @@ func usage() {
     remote-files <peer-id> [dir] list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
     push <device>:<path> <local> copy a local file or directory to a paired device
-    ui                           open the daemon's page in a browser
     setup                        configure and start this device
     onboard                      set up two devices over SSH and verify a read
     service install|uninstall|status  run the daemon as an always-on user service

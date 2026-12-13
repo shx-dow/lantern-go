@@ -737,12 +737,11 @@ paths:
           description: The remote refused the write, was unreachable, or returned a mismatched digest.
   /v1/uploads:
     post:
-      summary: Store a browser upload for sharing
+      summary: Store an upload for sharing
       description: |-
         Accepts one multipart `file` (max 1 GiB), stores it under
         `<data-dir>/uploads/` with a random prefix, and returns the
-        daemon-side path to pass to POST /v1/shares. Powers the /ui
-        drop zone, which cannot see local paths directly.
+        daemon-side path to pass to POST /v1/shares.
       requestBody:
         required: true
         content:

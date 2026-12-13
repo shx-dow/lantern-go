@@ -418,10 +418,6 @@ If the agent says no device matches, run `lantern discover` and `lantern doctor`
 on both devices. The pairing or the daemon is usually what needs attention, not
 the MCP client.
 
-The browser page (`lantern ui`) is a share-code utility: it sends and receives
-codes, and has no pairing or named-device controls. Use the CLI or an agent for
-paired reads.
-
 Unpaired peers and whole directories use the share code:
 
 ```sh
