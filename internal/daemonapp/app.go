@@ -326,22 +326,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	handler.StartUploadSweeper(ctx)
 	handler.Routes(mux)
 
-	// The UI page is public (it holds no secrets; API calls carry the token
-	// from browser storage). Everything under /v1/ stays authed.
 	top := http.NewServeMux()
-	page, contentType := daemon.UI()
-	top.HandleFunc("GET /ui", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", contentType)
-		_, _ = w.Write(page)
-	})
-	// Unqualified so it never conflicts with the authed /v1/ subtree.
-	top.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		http.Redirect(w, r, "/ui", http.StatusFound)
-	})
 	top.Handle("/v1/", daemon.RequireAuth(mux, token))
 
 	srv := &http.Server{
@@ -355,7 +340,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 		if !isLoopbackAddr(httpAddr) {
 			fmt.Fprintf(stderr, "warning: HTTP API is not loopback-only at %s; the bearer token crosses the network in cleartext\n", httpAddr)
 		}
-		fmt.Fprintf(stderr, "lantern daemon listening on http://%s/ui (lan_only=%v)\n", httpAddr, lanOnly)
+		fmt.Fprintf(stderr, "lantern daemon listening on http://%s (lan_only=%v)\n", httpAddr, lanOnly)
 		fmt.Fprintf(stderr, "  identity and pairings: %s\n", dir)
 		// An agent client needs this token and nothing else reveals it, so
 		// say where it is rather than making people search the filesystem.
