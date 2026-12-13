@@ -39,9 +39,6 @@ var commands = map[string]commandSpec{
 	"mcp": {usage: mcpserver.Usage, run: func(ctx context.Context, args []string) error {
 		return runMCP(ctx, args, os.Stdin, os.Stdout)
 	}},
-	"onboard": {usage: onboardUsage, run: func(ctx context.Context, args []string) error {
-		return runOnboard(ctx, args, os.Stdout)
-	}},
 	"setup": {usage: setupUsage, run: func(ctx context.Context, args []string) error {
 		return runSetupContext(ctx, args, os.Stdin, os.Stdout)
 	}},

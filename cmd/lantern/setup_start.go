@@ -24,7 +24,7 @@ import (
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
-// setupResult is the JSON response read by both setup callers and onboard over SSH.
+// setupResult is the JSON response from noninteractive setup.
 type setupResult struct {
 	Daemon    *lanternclient.Status `json:"daemon,omitempty"`
 	Ready     bool                  `json:"daemon_ready"`

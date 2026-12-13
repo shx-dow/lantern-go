@@ -26,7 +26,7 @@ device is reachable now.
 ## Redeem an invitation from a known device
 
 Use `POST /v1/pairing/redeem-from/{peer_id}` when you learned the inviter's
-peer ID through a trusted channel, as `lantern onboard` does over SSH.
+peer ID through a trusted channel.
 
 ## Read a file
 

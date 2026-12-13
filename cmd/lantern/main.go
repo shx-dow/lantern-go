@@ -532,7 +532,6 @@ func usage() {
     push <device>:<path> <local> copy a local file or directory to a paired device
     ui                           open the daemon's page in a browser
     setup                        configure and start this device
-    onboard                      set up two devices over SSH and verify a read
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)

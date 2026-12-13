@@ -154,7 +154,7 @@ func TestDaemonCommandUsesTheDaemonWithoutLocalSetup(t *testing.T) {
 
 // The daemon prints the token file path on startup, and that file is the only
 // credential a fresh client has. A command run with no token flag and no token
-// environment variable must find it on its own, or onboarding stops at a 401
+// environment variable must find it on its own, or setup automation stops at a 401
 // the user has no reason to understand.
 //
 // Control: without the token-file fallback the CLI sends no bearer token, the
