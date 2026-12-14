@@ -127,7 +127,7 @@ func TestPushForwardsOverwriteAsBool(t *testing.T) {
 				args["overwrite"] = tc.send
 			}
 			params, _ := json.Marshal(map[string]any{"name": "push", "arguments": args})
-			s.handle(rpcRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: params})
+			s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: params})
 
 			if lastResponse(t, buf).Error != nil {
 				t.Fatalf("tools/call errored: %+v", lastResponse(t, buf).Error)
