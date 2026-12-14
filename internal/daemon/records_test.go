@@ -68,9 +68,9 @@ func TestUploadIsRemovedWhenTheShareEnds(t *testing.T) {
 	d.mu.Unlock()
 
 	events := make(chan lantern.Event, 1)
-	events <- lantern.Event{Type: lantern.EventTransferDone}
+	events <- lantern.Event{TransferID: "share-1", Type: lantern.EventTransferDone}
 	close(events)
-	d.watch(events, "share-1")
+	d.watch(events, d.records["share-1"])
 
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("the upload still exists after the share finished: %v", err)
@@ -99,7 +99,7 @@ func TestUploadIsRemovedWhenTheShareIsRevoked(t *testing.T) {
 
 	events := make(chan lantern.Event)
 	close(events)
-	d.watch(events, "share-1")
+	d.watch(events, d.records["share-1"])
 
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("the upload still exists after the share was revoked: %v", err)
@@ -151,7 +151,7 @@ func TestCleanupRunsAtMostOnce(t *testing.T) {
 
 	events := make(chan lantern.Event)
 	close(events)
-	d.watch(events, "share-1")
+	d.watch(events, d.records["share-1"])
 
 	if calls != 1 {
 		t.Errorf("cleanup ran %d times, want exactly once", calls)

@@ -35,7 +35,7 @@ func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// The transfer reporting its own completion as it finishes.
-			l.emit(Event{TransferID: "t", Type: EventTransferDone})
+			l.emit(nil, Event{TransferID: "t", Type: EventTransferDone})
 		}()
 		go func() {
 			defer wg.Done()
@@ -63,7 +63,7 @@ func TestASubscribedChannelStillReceivesAfterTheFix(t *testing.T) {
 	ch, unsubscribe := l.subscribe(4, nil)
 	defer unsubscribe()
 
-	l.emit(Event{TransferID: "t", Type: EventTransferProgress, Bytes: 7})
+	l.emit(nil, Event{TransferID: "t", Type: EventTransferProgress, Bytes: 7})
 
 	select {
 	case e := <-ch:

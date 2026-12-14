@@ -164,10 +164,11 @@ func (d *Daemon) Share(path string, ttl time.Duration) (*Record, error) {
 		FileName: peer.FileName,
 		FileSize: peer.FileSize,
 		Total:    peer.FileSize,
-	}), nil
+	})
 }
 
-// Fetch pulls code into outDir (".." defaults to ".") and tracks it.
+// Fetch registers a transfer before discovery and downloads in the background.
+// Discovery and stream failures are reported through the record and history.
 func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 	if d.ln == nil {
 		return nil, fmt.Errorf("node not ready")
@@ -187,16 +188,21 @@ func (d *Daemon) Fetch(code, outDir string) (*Record, error) {
 		return nil, fmt.Errorf("resolve output directory: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	session, peer, err := d.ln.ReceiveSession(ctx, code, outDir)
+	session, start, err := d.ln.PrepareReceive(ctx, code, outDir)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return d.trackTransfer(session, peer, cancel, 0, Record{Kind: KindFetch, OutDir: outDir}), nil
+	rec, err := d.trackTransfer(session, &lantern.Peer{Code: code}, cancel, 0, Record{Kind: KindFetch, OutDir: outDir})
+	if err != nil {
+		return nil, err
+	}
+	go start()
+	return rec, nil
 }
 
 // trackTransfer registers a running record before starting its expiry or event watcher.
-func (d *Daemon) trackTransfer(session *lantern.Session, peer *lantern.Peer, cancel context.CancelFunc, ttl time.Duration, rec Record) *Record {
+func (d *Daemon) trackTransfer(session *lantern.Session, peer *lantern.Peer, cancel context.CancelFunc, ttl time.Duration, rec Record) (*Record, error) {
 	now := time.Now()
 	rec.ID = session.ID()
 	rec.Code = peer.Code
@@ -206,15 +212,22 @@ func (d *Daemon) trackTransfer(session *lantern.Session, peer *lantern.Peer, can
 	rec.session, rec.cancel = session, cancel
 
 	d.mu.Lock()
+	if current := d.records[rec.ID]; current != nil && current.State == StateRunning {
+		d.mu.Unlock()
+		session.Close()
+		cancel()
+		return nil, fmt.Errorf("transfer %s already running", rec.ID)
+	}
 	d.records[rec.ID] = &rec
 	if ttl > 0 {
 		expires := now.Add(ttl)
 		rec.ExpiresAt = &expires
-		rec.ttlTimer = time.AfterFunc(ttl, func() { d.Cancel(rec.ID) })
+		rec.ttlTimer = time.AfterFunc(ttl, func() { d.cancelRecord(rec.ID, &rec) })
 	}
+	initial := rec
 	d.mu.Unlock()
-	go d.watch(session.Events(), rec.ID)
-	return &rec
+	go d.watch(session.Events(), &rec)
+	return &initial, nil
 }
 
 // RemoveWhenDone arranges for cleanup to run when transfer id ends. A browser
@@ -367,43 +380,29 @@ func (d *Daemon) History() []Record {
 // Cancel stops a transfer and marks it canceled unless already terminal.
 // Revoking a share also clears its local advertisement via the session.
 func (d *Daemon) Cancel(id string) bool {
+	return d.cancelRecord(id, nil)
+}
+
+func (d *Daemon) cancelRecord(id string, expected *Record) bool {
 	d.mu.Lock()
-	rec, ok := d.records[id]
-	if !ok {
+	rec := d.records[id]
+	if rec == nil || (expected != nil && rec != expected) {
 		d.mu.Unlock()
 		return false
 	}
-	terminal := rec.State != StateRunning
-	if rec.ttlTimer != nil {
-		rec.ttlTimer.Stop()
-	}
-	cleanup := rec.takeCleanupLocked()
-	d.mu.Unlock()
-	if terminal {
-		if cleanup != nil {
-			cleanup()
-		}
+	if rec.State != StateRunning {
+		d.mu.Unlock()
 		return true
 	}
 	rec.session.Close()
 	rec.cancel()
-	changed := false
-	d.mu.Lock()
-	if rec.State == StateRunning {
-		rec.State = StateCanceled
-		rec.UpdatedAt = time.Now()
-		changed = true
-	}
+	rec.State = StateCanceled
+	rec.UpdatedAt = time.Now()
+	cleanup := d.finishRecordLocked(rec)
+	d.broadcast(EventDTO{Type: "cancelled", ID: id})
 	d.mu.Unlock()
 	if cleanup != nil {
 		cleanup()
-	}
-	// Only announce a cancellation that actually happened. The transfer can
-	// finish between the check above and this point; broadcasting "cancelled"
-	// then would tell a client the opposite of the terminal event it already
-	// received.
-	if changed {
-		d.broadcast(EventDTO{Type: "cancelled", ID: id})
 	}
 	return true
 }
@@ -487,16 +486,32 @@ func isTerminalEvent(t string) bool {
 	return t == "done" || t == "error" || t == "cancelled"
 }
 
-func (d *Daemon) watch(events <-chan lantern.Event, id string) {
+func (d *Daemon) watch(events <-chan lantern.Event, rec *Record) {
+	id := rec.ID
 	for e := range events {
-		d.mu.Lock()
-		rec, ok := d.records[id]
-		if !ok {
-			d.mu.Unlock()
+		if e.TransferID != id {
 			continue
+		}
+		d.mu.Lock()
+		if d.records[id] != rec {
+			d.mu.Unlock()
+			return
+		}
+		if rec.State != StateRunning {
+			cleanup := rec.takeCleanupLocked()
+			d.mu.Unlock()
+			if cleanup != nil {
+				cleanup()
+			}
+			return
 		}
 		event := EventDTO{ID: id}
 		switch e.Type {
+		case lantern.EventPeerConnected:
+			rec.PeerID = e.PeerID
+			rec.UpdatedAt = time.Now()
+			d.mu.Unlock()
+			continue
 		case lantern.EventTransferProgress:
 			rec.Bytes = e.Bytes
 			rec.Total = e.Total
@@ -506,8 +521,8 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 			rec.UpdatedAt = time.Now()
 			event.Type = "progress"
 			event.FileName, event.Bytes, event.Total = rec.FileName, rec.Bytes, rec.Total
-			d.mu.Unlock()
 			d.broadcast(event)
+			d.mu.Unlock()
 			continue
 		case lantern.EventTransferDone:
 			if e.FileName != "" {
@@ -537,34 +552,35 @@ func (d *Daemon) watch(events <-chan lantern.Event, id string) {
 		}
 		rec.UpdatedAt = time.Now()
 		cleanup := d.finishRecordLocked(rec)
+		d.broadcast(event)
 		d.mu.Unlock()
 		if cleanup != nil {
 			cleanup()
 		}
-		d.broadcast(event)
 		return
 	}
 
-	// Cancel may have set the state and broadcast before the channel closed.
-	// Otherwise this watcher is responsible for announcing the cancellation.
+	// A closed stream without a terminal event means the session was stopped.
 	d.mu.Lock()
-	rec, ok := d.records[id]
-	if !ok {
+	if d.records[id] != rec {
 		d.mu.Unlock()
 		return
 	}
-	cancelled := rec.State == StateRunning
-	if cancelled {
-		rec.State = StateCanceled
-		rec.UpdatedAt = time.Now()
+	if rec.State != StateRunning {
+		cleanup := rec.takeCleanupLocked()
+		d.mu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+		return
 	}
+	rec.State = StateCanceled
+	rec.UpdatedAt = time.Now()
 	cleanup := d.finishRecordLocked(rec)
+	d.broadcast(EventDTO{Type: "cancelled", ID: id})
 	d.mu.Unlock()
 	if cleanup != nil {
 		cleanup()
-	}
-	if cancelled {
-		d.broadcast(EventDTO{Type: "cancelled", ID: id})
 	}
 }
 
