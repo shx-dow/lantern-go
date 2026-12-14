@@ -97,7 +97,35 @@ const (
 	defaultDiscoverTimeout    = 30 * time.Second
 	dhtLookupTimeout          = 3 * time.Second
 	discoverPollInterval      = 500 * time.Millisecond
+	mdnsExpiryKey             = "lantern/mdns-expiry"
+	maxLANAttempts            = 4
 )
+
+// Seed an empty routing table one peer per poll. A connection only gives
+// the DHT a route. Only a provider lookup can select the rendezvous peer.
+func (n *Node) seedLAN(ctx context.Context, tried map[peer.ID]bool) {
+	// Once started, continue after misses. The first LAN peer may itself
+	// have no route to the advertiser.
+	if len(tried) >= maxLANAttempts || (len(tried) == 0 && n.DHT.RoutingTable().Size() != 0) {
+		return
+	}
+	ps := n.Host.Peerstore()
+	for _, id := range ps.PeersWithAddrs() {
+		if tried[id] || id == n.Host.ID() {
+			continue
+		}
+		value, _ := ps.Get(id, mdnsExpiryKey)
+		expiry, ok := value.(time.Time)
+		if !ok || time.Now().After(expiry) {
+			continue
+		}
+		tried[id] = true
+		dialCtx, cancel := context.WithTimeout(ctx, dhtLookupTimeout)
+		_ = n.Host.Connect(dialCtx, peer.AddrInfo{ID: id})
+		cancel()
+		return
+	}
+}
 
 // Advertise re-provides code on the DHT until ctx ends, refreshing on
 // advertiseInterval. Provide failures are best-effort: the share stays up
@@ -150,17 +178,19 @@ func (n *Node) Discover(ctx context.Context, code string) (peer.AddrInfo, error)
 func (n *Node) discover(ctx context.Context, code string, keepLocal bool) (peer.AddrInfo, error) {
 	c := codeToCID(code)
 
-	deadline, ok := ctx.Deadline()
-	if !ok {
+	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, defaultDiscoverTimeout)
 		defer cancel()
-		deadline, _ = ctx.Deadline()
 	}
 
-	poll := time.NewTimer(0)
+	tried := make(map[peer.ID]bool)
+	poll := time.NewTimer(discoverPollInterval)
 	defer poll.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return peer.AddrInfo{}, fmt.Errorf("no peers found for code: %w", err)
+		}
 		if pi, err := n.DiscoverLocal(ctx, code); err == nil {
 			if !keepLocal {
 				n.ClearLocal(code)
@@ -172,6 +202,7 @@ func (n *Node) discover(ctx context.Context, code string, keepLocal bool) (peer.
 		// only rendezvous it can offer, so do not dereference it.
 		var peers []peer.AddrInfo
 		if n.DHT != nil {
+			n.seedLAN(ctx, tried)
 			dhtCtx, dhtCancel := context.WithTimeout(ctx, dhtLookupTimeout)
 			var err error
 			peers, err = n.DHT.FindProviders(dhtCtx, c)
@@ -191,11 +222,7 @@ func (n *Node) discover(ctx context.Context, code string, keepLocal bool) (peer.
 		case <-poll.C:
 			poll.Reset(discoverPollInterval)
 		case <-ctx.Done():
-			return peer.AddrInfo{}, fmt.Errorf("no peers found for code: %s (timeout)", code)
-		}
-
-		if time.Now().After(deadline) {
-			return peer.AddrInfo{}, fmt.Errorf("no peers found for code: %s (timeout)", code)
+			return peer.AddrInfo{}, fmt.Errorf("no peers found for code: %w", ctx.Err())
 		}
 	}
 }
