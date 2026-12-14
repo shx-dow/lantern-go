@@ -42,11 +42,14 @@ var DefaultBootstrapPeers = []string{
 // Construct via NewNode; Host and DHT stay exported for dialing and
 // providing until the transport seam is extracted.
 type Node struct {
-	Host     host.Host
-	DHT      *dht.IpfsDHT
-	ctx      context.Context
-	cancel   context.CancelFunc
-	localDir string
+	Host        host.Host
+	DHT         *dht.IpfsDHT
+	ctx         context.Context
+	cancel      context.CancelFunc
+	localDir    string
+	mdnsService mdns.Service
+	closeOnce   sync.Once
+	closeErr    error
 
 	mu          sync.Mutex
 	shares      map[string]*shareState
@@ -189,6 +192,7 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		bootstrapPeers = DefaultBootstrapPeers
 	}
 
+	var peers []peer.AddrInfo
 	for _, bp := range bootstrapPeers {
 		ma, err := multiaddr.NewMultiaddr(bp)
 		if err != nil {
@@ -198,8 +202,11 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		if err != nil {
 			continue
 		}
-		dhtOpts = append(dhtOpts, dht.BootstrapPeers(*ai))
+		peers = append(peers, *ai)
 	}
+
+	// Each BootstrapPeers option replaces the entire list.
+	dhtOpts = append(dhtOpts, dht.BootstrapPeers(peers...))
 
 	// dht.New stopped taking a context in v0.43: the DHT derives its own from
 	// context.Background and cancels it in Close. Node.Close still closes the
@@ -224,24 +231,19 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	}
 
 	if !o.noMDNS {
-		startMDNS(node)
+		service := newMDNSService(node)
+		if err := service.Start(); err != nil {
+			fmt.Printf("mDNS warning: %v\n", errors.Join(err, service.Close()))
+		} else {
+			node.mdnsService = service
+		}
 	}
 	return node, nil
 }
 
-// startMDNS announces a node on the LAN. It is a variable so a test can see
-// whether the option reached it.
-//
-// The first version of this asserted on a field the starter set, which broke on
-// any runner where mDNS fails to start: the announcement never began, the field
-// stayed false, and the test failed even though WithoutMDNS had done its job.
-// Asking whether the starter was called does not depend on multicast working
-// where the test runs.
-var startMDNS = func(n *Node) {
-	s := mdns.NewMdnsService(n.Host, "lantern", &mdnsDiscovery{node: n})
-	if err := s.Start(); err != nil {
-		fmt.Printf("mDNS warning: %v\n", err)
-	}
+// Tests substitute a service to exercise startup and shutdown without multicast.
+var newMDNSService = func(n *Node) mdns.Service {
+	return mdns.NewMdnsService(n.Host, "lantern", &mdnsDiscovery{node: n})
 }
 
 // SeenAddressTTL bounds how long an address learned from a network
@@ -279,15 +281,23 @@ func (m *mdnsDiscovery) HandlePeerFound(pi peer.AddrInfo) {
 // Close cancels discovery, then closes the DHT and host, joining errors.
 // A zero-value Node (as built in tests) is safe to close.
 func (n *Node) Close() error {
-	n.cancel()
-	var dhtErr, hostErr error
-	if n.DHT != nil {
-		dhtErr = n.DHT.Close()
-	}
-	if n.Host != nil {
-		hostErr = n.Host.Close()
-	}
-	return errors.Join(dhtErr, hostErr)
+	n.closeOnce.Do(func() {
+		if n.cancel != nil {
+			n.cancel()
+		}
+		var mdnsErr, dhtErr, hostErr error
+		if n.mdnsService != nil {
+			mdnsErr = n.mdnsService.Close()
+		}
+		if n.DHT != nil {
+			dhtErr = n.DHT.Close()
+		}
+		if n.Host != nil {
+			hostErr = n.Host.Close()
+		}
+		n.closeErr = errors.Join(mdnsErr, dhtErr, hostErr)
+	})
+	return n.closeErr
 }
 
 // GenerateCode mints a CodeBytes-entropy hex share code.
