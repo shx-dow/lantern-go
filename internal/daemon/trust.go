@@ -270,6 +270,22 @@ var ErrNotPersisted = errors.New("pairing change could not be saved")
 
 // Add pairs peerID, validating the tier and confining the writable roots.
 func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
+	return s.add(spec, false)
+}
+
+func (s *TrustStore) aliasTakenLocked(id, alias string) bool {
+	if alias == "" {
+		return false
+	}
+	for other, entry := range s.byID {
+		if other != id && strings.EqualFold(strings.TrimSpace(entry.Alias), alias) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *TrustStore) add(spec TrustSpec, invitation bool) (TrustEntry, error) {
 	peerID := strings.TrimSpace(spec.PeerID)
 	if peerID == "" {
 		return TrustEntry{}, fmt.Errorf("peer_id must not be empty")
@@ -296,6 +312,17 @@ func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
 	// Re-pairing an existing device keeps its added date and cached addresses,
 	// so granting a tier back does not read as a brand new pairing.
 	prev, existed := s.byID[peerID]
+	if invitation && existed {
+		return prev, nil
+	}
+	if s.aliasTakenLocked(peerID, e.Alias) {
+		if !invitation {
+			return TrustEntry{}, fmt.Errorf("device alias %q is already in use", e.Alias)
+		}
+		// The inviter may already have saved its half. Keep the pairing
+		// addressable by ID without claiming another device's name.
+		e.Alias = ""
+	}
 	if existed {
 		e.AddedAt = prev.AddedAt
 		e.Addrs = prev.Addrs
@@ -329,6 +356,9 @@ func (s *TrustStore) mutate(peerID string, change func(*TrustEntry) error) (Trus
 	next := prev
 	if err := change(&next); err != nil {
 		return TrustEntry{}, err
+	}
+	if next.Alias != prev.Alias && s.aliasTakenLocked(peerID, next.Alias) {
+		return TrustEntry{}, fmt.Errorf("device alias %q is already in use", next.Alias)
 	}
 	s.byID[peerID] = next
 	if err := s.saveLocked(); err != nil {
@@ -423,7 +453,6 @@ func (s *TrustStore) Patch(peerID string, patch TrustPatch, deviceRoots []string
 // paths at all: a peer cannot name its way past --writable-dirs, even if the
 // record is edited by hand or synced in from another machine.
 func confineRoots(wanted, deviceRoots []string) ([]string, error) {
-	wanted = splitNonEmpty(wanted)
 	if len(wanted) == 0 {
 		return nil, nil
 	}
@@ -444,6 +473,10 @@ func confineRoots(wanted, deviceRoots []string) ([]string, error) {
 	}
 	var kept []string
 	for _, w := range wanted {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			return nil, fmt.Errorf("writable roots cannot contain blank paths")
+		}
 		abs, err := filepath.Abs(w)
 		if err != nil {
 			return nil, fmt.Errorf("resolve writable root: %w", err)
@@ -502,16 +535,6 @@ func canonicalPath(p string) string {
 // /srv/inbox. Case is decided per component by the filesystem that holds it.
 func pathInside(path, root string) bool {
 	return paths.Within(path, root)
-}
-
-func splitNonEmpty(in []string) []string {
-	var out []string
-	for _, v := range in {
-		if strings.TrimSpace(v) != "" {
-			out = append(out, strings.TrimSpace(v))
-		}
-	}
-	return out
 }
 
 // Remove unpairs peerID. The bool reports whether the device was paired. If the

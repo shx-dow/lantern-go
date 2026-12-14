@@ -99,7 +99,7 @@ func tools() []toolDef {
 		}, "device")},
 		{"trust_remove", "Unpair a device", obj(map[string]any{"peer_id": str("Peer ID or alias to unpair")}, "peer_id")},
 		{"files", "List local shared-dir files", obj(map[string]any{"dir": str("Subdirectory (omit for roots)")})},
-		{"remote_files", "List files on a connected peer", obj(map[string]any{"peer_id": str("Connected peer ID"), "dir": str("Subdirectory (omit for roots)")}, "peer_id")},
+		{"remote_files", "List files on a paired peer, connecting if needed", obj(map[string]any{"peer_id": str("Paired peer ID"), "dir": str("Subdirectory (omit for roots)")}, "peer_id")},
 		{"devices", "List paired devices with aliases and status. Start here when the user names a device. Probe=true dials each one to test real reachability; by default 'online' only means a connection is open right now, so an idle device looks offline.", obj(map[string]any{"probe": boolean("Dial each device and report reachability (default false)")})},
 		{"read", "Read a file from a paired device. Device may be an alias or a peer ID. Text comes back as text, binary as base64.", obj(map[string]any{
 			"device": str("Device alias (e.g. laptop) or peer ID"),
@@ -126,7 +126,7 @@ func newDaemonClient() (*daemonClient, error) {
 	return lanternclient.NewFromEnvChecked()
 }
 
-func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
+func callTool(ctx context.Context, c *daemonClient, name string, args map[string]any) (any, error) {
 	str := func(k string) string {
 		v, _ := args[k].(string)
 		return v
@@ -212,10 +212,6 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		}
 		_, err := c.Do(http.MethodDelete, "/v1/transfers/"+str("id"), nil)
 		if err != nil {
-			// DELETE returns 204 with empty body: treat EOF as success.
-			if strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "decode") {
-				return map[string]any{"cancelled": str("id")}, nil
-			}
 			return nil, err
 		}
 		return map[string]any{"cancelled": str("id")}, nil
@@ -229,8 +225,8 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		if t := str("tier"); t != "" {
 			body["tier"] = t
 		}
-		if roots, ok := stringList(args["writable_roots"]); ok {
-			body["writable_roots"] = roots
+		if err := copyWritableRoots(body, args); err != nil {
+			return nil, err
 		}
 		return c.Do(http.MethodPost, "/v1/trust", body)
 	case "trust_set":
@@ -242,8 +238,8 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		if t := str("tier"); t != "" {
 			body["tier"] = t
 		}
-		if roots, ok := stringList(args["writable_roots"]); ok {
-			body["writable_roots"] = roots
+		if err := copyWritableRoots(body, args); err != nil {
+			return nil, err
 		}
 		if len(body) == 0 {
 			return nil, fmt.Errorf("nothing to change: pass tier and/or writable_roots")
@@ -255,9 +251,6 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		}
 		_, err := c.Do(http.MethodDelete, "/v1/trust/"+str("peer_id"), nil)
 		if err != nil {
-			if strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "decode") {
-				return map[string]any{"removed": str("peer_id")}, nil
-			}
 			return nil, err
 		}
 		return map[string]any{"removed": str("peer_id")}, nil
@@ -298,7 +291,7 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 		if v := num("length"); v > 0 {
 			q.Set("length", strconv.FormatInt(v, 10))
 		}
-		return c.Do(http.MethodGet, "/v1/peers/"+url.PathEscape(dev)+"/read?"+q.Encode(), nil)
+		return c.DoTransferContext(ctx, http.MethodGet, "/v1/peers/"+url.PathEscape(dev)+"/read?"+q.Encode(), nil)
 	case "stat":
 		dev, path := str("device"), str("path")
 		if dev == "" || path == "" {
@@ -320,27 +313,32 @@ func callTool(c *daemonClient, name string, args map[string]any) (any, error) {
 			body["remote_path"] = rp
 		}
 		body["overwrite"] = isTruthyArg(args["overwrite"])
-		return c.Do(http.MethodPost, "/v1/pushes", body)
+		return c.DoTransferContext(ctx, http.MethodPost, "/v1/pushes", body)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
 }
 
-// stringList reads an optional array-of-strings argument. The second result
-// distinguishes "absent" from "present but empty", which matters: clearing a
-// restriction sends an empty list, while leaving it alone sends nothing.
-func stringList(v any) ([]string, bool) {
+// Only an explicitly empty array may clear a restriction.
+func copyWritableRoots(body, args map[string]any) error {
+	v, present := args["writable_roots"]
+	if !present {
+		return nil
+	}
 	items, ok := v.([]any)
 	if !ok {
-		return nil, false
+		return fmt.Errorf("writable_roots must be an array of strings")
 	}
-	out := make([]string, 0, len(items))
-	for _, it := range items {
-		if s, ok := it.(string); ok && s != "" {
-			out = append(out, s)
+	roots := make([]string, len(items))
+	for i, item := range items {
+		root, ok := item.(string)
+		if !ok || strings.TrimSpace(root) == "" {
+			return fmt.Errorf("writable_roots[%d] must be a non-blank string", i)
 		}
+		roots[i] = root
 	}
-	return out, true
+	body["writable_roots"] = roots
+	return nil
 }
 
 // isTruthyArg reads a flag that may arrive as a bool, a string, or a number.
@@ -385,7 +383,7 @@ func (s *server) respondErr(id any, code int, msg string) {
 	_ = s.out.Flush()
 }
 
-func (s *server) handle(req rpcRequest) {
+func (s *server) handle(ctx context.Context, req rpcRequest) {
 	// Notifications carry no id and get no response.
 	isNotification := req.ID == nil
 	switch req.Method {
@@ -427,7 +425,7 @@ func (s *server) handle(req rpcRequest) {
 		if p.Arguments == nil {
 			p.Arguments = map[string]any{}
 		}
-		v, err := callTool(s.dc, p.Name, p.Arguments)
+		v, err := callTool(ctx, s.dc, p.Name, p.Arguments)
 		if err != nil {
 			text, _ := json.Marshal(map[string]any{"error": err.Error()})
 			s.respond(req.ID, map[string]any{"content": []any{map[string]any{"type": "text", "text": string(text)}}, "isError": true})
@@ -541,7 +539,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 				releaseReader(in)
 				return ctx.Err()
 			}
-			s.handle(req)
+			s.handle(ctx, req)
 		}
 	}
 }

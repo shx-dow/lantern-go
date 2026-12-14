@@ -45,12 +45,12 @@ func lastResponse(t *testing.T, buf *bytes.Buffer) rpcResponse {
 
 func TestInitializeAndToolsList(t *testing.T) {
 	s, buf := testServer(t, envClient(t))
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 1, Method: "initialize"})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 1, Method: "initialize"})
 	resp := lastResponse(t, buf)
 	if resp.Error != nil {
 		t.Fatalf("initialize error: %+v", resp.Error)
 	}
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 2, Method: "tools/list"})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 2, Method: "tools/list"})
 	resp = lastResponse(t, buf)
 	m, _ := json.Marshal(resp.Result)
 	var got struct {
@@ -74,7 +74,7 @@ func TestToolsCallStatusProxiesDaemon(t *testing.T) {
 	dc := lanternclient.New(srv.URL, "")
 	s, buf := testServer(t, dc)
 	params, _ := json.Marshal(map[string]any{"name": "status", "arguments": map[string]any{}})
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 3, Method: "tools/call", Params: params})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 3, Method: "tools/call", Params: params})
 	resp := lastResponse(t, buf)
 	if resp.Error != nil {
 		t.Fatalf("tools/call error: %+v", resp.Error)
@@ -106,7 +106,7 @@ func TestToolsCallDiscoverIncludesPairedDevices(t *testing.T) {
 
 	s, buf := testServer(t, lanternclient.New(srv.URL, ""))
 	params, _ := json.Marshal(map[string]any{"name": "discover", "arguments": map[string]any{}})
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: params})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: params})
 	resp := lastResponse(t, buf)
 	if resp.Error != nil {
 		t.Fatalf("tools/call error: %+v", resp.Error)
@@ -138,7 +138,7 @@ func TestToolsCallDiscoverToleratesNoDeviceListing(t *testing.T) {
 
 	s, buf := testServer(t, lanternclient.New(srv.URL, ""))
 	params, _ := json.Marshal(map[string]any{"name": "discover", "arguments": map[string]any{}})
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 6, Method: "tools/call", Params: params})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 6, Method: "tools/call", Params: params})
 	resp := lastResponse(t, buf)
 	if resp.Error != nil {
 		t.Fatalf("discover failed on a daemon without a trust store: %+v", resp.Error)
@@ -151,7 +151,7 @@ func TestToolsCallDiscoverToleratesNoDeviceListing(t *testing.T) {
 
 func TestUnknownMethodErrors(t *testing.T) {
 	s, buf := testServer(t, envClient(t))
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 4, Method: "nope/method"})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 4, Method: "nope/method"})
 	resp := lastResponse(t, buf)
 	if resp.Error == nil || resp.Error.Code != -32601 {
 		t.Fatalf("expected -32601, got %+v", resp)
@@ -206,7 +206,7 @@ func TestMCPClientFindsLoopbackTokenFile(t *testing.T) {
 
 	s, buf := testServer(t, envClient(t))
 	params, _ := json.Marshal(map[string]any{"name": "status", "arguments": map[string]any{}})
-	s.handle(rpcRequest{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: params})
+	s.handle(t.Context(), rpcRequest{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: params})
 	resp := lastResponse(t, buf)
 	m, _ := json.Marshal(resp.Result)
 	if strings.Contains(string(m), "isError") || strings.Contains(string(m), "401") {
