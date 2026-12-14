@@ -77,10 +77,17 @@ func TestFSReadWholeFileDigestRejectsChangeDuringHash(t *testing.T) {
 	path := filepath.Join(root, "notes.md")
 	writeFile(t, path, "hello world")
 	requester, pi := fsPair(t, root)
+	// The server reports the resolved path. On macOS the temporary directory
+	// is reached through the /var symlink, so comparing the raw path would
+	// never match and the file would never be modified.
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := afterReadHash
 	called := false
 	afterReadHash = func(got string) {
-		if got == path && !called {
+		if got == canonical && !called {
 			called = true
 			if err := os.WriteFile(path, []byte("HELLO WORLD"), 0600); err != nil {
 				t.Error(err)
@@ -88,7 +95,7 @@ func TestFSReadWholeFileDigestRejectsChangeDuringHash(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { afterReadHash = old })
-	_, err := requester.ReadFSResult(fsCtx(t), pi, FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true})
+	_, err = requester.ReadFSResult(fsCtx(t), pi, FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true})
 	if err == nil || !strings.Contains(err.Error(), "changed while") {
 		t.Fatalf("got %v", err)
 	}
