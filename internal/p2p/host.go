@@ -274,6 +274,7 @@ func (m *mdnsDiscovery) HandlePeerFound(pi peer.AddrInfo) {
 		return
 	}
 	m.node.Host.Peerstore().AddAddrs(pi.ID, pi.Addrs, SeenAddressTTL)
+	_ = m.node.Host.Peerstore().Put(pi.ID, mdnsExpiryKey, time.Now().Add(SeenAddressTTL))
 }
 
 // Close cancels discovery, then closes the DHT and host, joining errors.
