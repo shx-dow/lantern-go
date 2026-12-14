@@ -74,8 +74,11 @@ function Quickstart() {
     <ol>
       <li>
         <h3>Set up both devices</h3>
-        <p>Install Lantern on both machines. Run setup on each one. On the laptop, choose a folder to share and put notes.md inside.</p>
+        <p>Install Lantern on both devices. On a fresh laptop, share the Share folder in your home directory.</p>
+        <Command>lantern setup --shared-dirs "$HOME/Share"</Command>
+        <p>Create <code>$HOME/Share/notes.md</code> on the laptop. On the desktop, run setup without sharing a folder.</p>
         <Command>lantern setup</Command>
+        <p>Already configured? Plain setup reuses your settings. On the laptop, put <code>notes.md</code> in an existing shared folder. To add a folder, update <code>shared_dirs</code> in <code>lanternd.json</code> and restart the daemon.</p>
       </li>
       <li>
         <h3>Pair the desktop with the laptop</h3>

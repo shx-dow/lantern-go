@@ -1,0 +1,53 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestLandingQuickstart(t *testing.T) {
+	page, err := os.ReadFile("../../web/main.jsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const laptop = `lantern setup --shared-dirs "$HOME/Share"`
+	_, steps, ok := strings.Cut(string(page), "function Quickstart()")
+	if !ok {
+		t.Fatal("missing landing quickstart")
+	}
+	steps, _, _ = strings.Cut(steps, "</section>")
+	for _, step := range []string{
+		"<Command>" + laptop + "</Command>",
+		"$HOME/Share/notes.md",
+		"<Command>lantern setup</Command>",
+		"shared_dirs", "lanternd.json",
+		"<Command>lantern get laptop:notes.md</Command>",
+	} {
+		_, steps, ok = strings.Cut(steps, step)
+		if !ok {
+			t.Fatalf("missing or out-of-order quickstart step %q", step)
+		}
+	}
+
+	// Use the CLI's config-only mode to check the advertised flag and
+	// directory creation without registering a service on the test host.
+	home := t.TempDir()
+	path := filepath.Join(home, "lanternd.json")
+	args := strings.Fields(laptop)[2:]
+	args[1] = filepath.FromSlash(strings.ReplaceAll(strings.Trim(args[1], `"`), "$HOME", home))
+	args = append(args, "--config-only", "--config", path, "--device-name", "laptop")
+	if err := runSetup(args, strings.NewReader(""), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(home, "Share")
+	if got := loadSetupConfig(t, path).SharedDirs; !slices.Equal(got, []string{root}) {
+		t.Fatalf("shared directories = %v, want [%s]", got, root)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes.md"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
