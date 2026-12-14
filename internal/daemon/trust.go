@@ -270,6 +270,22 @@ var ErrNotPersisted = errors.New("pairing change could not be saved")
 
 // Add pairs peerID, validating the tier and confining the writable roots.
 func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
+	return s.add(spec, false)
+}
+
+func (s *TrustStore) aliasTakenLocked(id, alias string) bool {
+	if alias == "" {
+		return false
+	}
+	for other, entry := range s.byID {
+		if other != id && strings.EqualFold(strings.TrimSpace(entry.Alias), alias) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *TrustStore) add(spec TrustSpec, invitation bool) (TrustEntry, error) {
 	peerID := strings.TrimSpace(spec.PeerID)
 	if peerID == "" {
 		return TrustEntry{}, fmt.Errorf("peer_id must not be empty")
@@ -296,6 +312,17 @@ func (s *TrustStore) Add(spec TrustSpec) (TrustEntry, error) {
 	// Re-pairing an existing device keeps its added date and cached addresses,
 	// so granting a tier back does not read as a brand new pairing.
 	prev, existed := s.byID[peerID]
+	if invitation && existed {
+		return prev, nil
+	}
+	if s.aliasTakenLocked(peerID, e.Alias) {
+		if !invitation {
+			return TrustEntry{}, fmt.Errorf("device alias %q is already in use", e.Alias)
+		}
+		// The inviter may already have saved its half. Keep the pairing
+		// addressable by ID without claiming another device's name.
+		e.Alias = ""
+	}
 	if existed {
 		e.AddedAt = prev.AddedAt
 		e.Addrs = prev.Addrs
@@ -329,6 +356,9 @@ func (s *TrustStore) mutate(peerID string, change func(*TrustEntry) error) (Trus
 	next := prev
 	if err := change(&next); err != nil {
 		return TrustEntry{}, err
+	}
+	if next.Alias != prev.Alias && s.aliasTakenLocked(peerID, next.Alias) {
+		return TrustEntry{}, fmt.Errorf("device alias %q is already in use", next.Alias)
 	}
 	s.byID[peerID] = next
 	if err := s.saveLocked(); err != nil {

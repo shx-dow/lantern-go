@@ -73,7 +73,7 @@ func TestWatchEmitsTerminalWhenSessionCloses(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d.watch(stream, id)
+		d.watch(stream, d.records[id])
 	}()
 	close(stream)
 

@@ -724,17 +724,18 @@ func (c *Client) PushContext(ctx context.Context, to, path, remotePath string, o
 // device's digest of exactly those bytes; a caller that writes them somewhere
 // must verify it first.
 type ReadChunk struct {
-	Device   string     `json:"device"`
-	Path     string     `json:"path"`
-	Offset   int64      `json:"offset"`
-	Length   int64      `json:"length"`
-	Total    int64      `json:"total"`
-	EOF      bool       `json:"eof"`
-	Encoding string     `json:"encoding"`
-	Content  string     `json:"content"`
-	SHA256   string     `json:"sha256"`
-	Entry    *FileEntry `json:"entry,omitempty"`
-	Warning  string     `json:"warning,omitempty"`
+	Device     string     `json:"device"`
+	Path       string     `json:"path"`
+	Offset     int64      `json:"offset"`
+	Length     int64      `json:"length"`
+	Total      int64      `json:"total"`
+	EOF        bool       `json:"eof"`
+	Encoding   string     `json:"encoding"`
+	Content    string     `json:"content"`
+	SHA256     string     `json:"sha256"`
+	FileSHA256 string     `json:"file_sha256,omitempty"`
+	Entry      *FileEntry `json:"entry,omitempty"`
+	Warning    string     `json:"warning,omitempty"`
 
 	// Data is Content decoded: raw bytes, whatever the encoding was.
 	Data []byte `json:"-"`
@@ -755,7 +756,18 @@ func (c *Client) Read(peer, path string, offset, length int64) (ReadChunk, error
 // link slower than about 270 KB/s outlived DefaultTimeout and every chunk
 // failed, so a slow-but-working transfer could never finish.
 func (c *Client) ReadContext(ctx context.Context, peer, path string, offset, length int64) (ReadChunk, error) {
+	return c.readContext(ctx, peer, path, offset, length, false)
+}
+
+// ReadDownloadContext requests the whole-file digest when starting a download.
+func (c *Client) ReadDownloadContext(ctx context.Context, peer, path string, offset, length int64) (ReadChunk, error) {
+	return c.readContext(ctx, peer, path, offset, length, offset == 0)
+}
+func (c *Client) readContext(ctx context.Context, peer, path string, offset, length int64, want bool) (ReadChunk, error) {
 	q := url.Values{}
+	if want {
+		q.Set("want_file_sha256", "true")
+	}
 	q.Set("path", path)
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	if length != 0 {
