@@ -675,10 +675,13 @@ type PushResult struct {
 // ReadFile pulls a byte range from a paired device. It is the read path an
 // agent uses to "get me xyz from the laptop" without a share code.
 func (d *Daemon) ReadFile(ctx context.Context, ref, path string, offset, length int64) (lantern.ReadResult, error) {
+	return d.readFile(ctx, ref, path, offset, length, false)
+}
+func (d *Daemon) readFile(ctx context.Context, ref, path string, offset, length int64, want bool) (lantern.ReadResult, error) {
 	if d.ln == nil {
 		return lantern.ReadResult{}, fmt.Errorf("node not ready")
 	}
-	res, err := d.ln.ReadRemote(ctx, ref, path, offset, length)
+	res, err := d.ln.ReadRemoteWithDigest(ctx, ref, path, offset, length, want)
 	if err == nil {
 		// The read proved the peer was reachable, so whatever addresses it
 		// came in on are worth keeping.

@@ -112,11 +112,12 @@ type FSRequest struct {
 	// PathB64 carries Path when Path is not valid UTF-8, which encoding/json
 	// cannot represent exactly. Empty when Path is representable, so the
 	// common case costs nothing on the wire. See protocol.Base64Of.
-	PathB64    string `json:"path_b64,omitempty"`
-	Offset     int64  `json:"offset,omitempty"`
-	Length     int64  `json:"length,omitempty"`
-	Overwrite  bool   `json:"overwrite,omitempty"`
-	ContentLen int64  `json:"content_len,omitempty"`
+	PathB64        string `json:"path_b64,omitempty"`
+	Offset         int64  `json:"offset,omitempty"`
+	Length         int64  `json:"length,omitempty"`
+	WantFileSHA256 bool   `json:"want_file_sha256,omitempty"`
+	Overwrite      bool   `json:"overwrite,omitempty"`
+	ContentLen     int64  `json:"content_len,omitempty"`
 	// SHA256 is the sender's hex digest of the ContentLen bytes that follow,
 	// for OpWrite. It is required from protocol revision 2 onward: the
 	// receiving device compares what it stored against it before anything is
@@ -196,6 +197,8 @@ type FSResponse struct {
 	// placing anything. On an OpRead it is the digest of the content bytes that
 	// follow this frame, so a download can verify a chunk before it writes it.
 	SHA256 string `json:"sha256,omitempty"`
+
+	FileSHA256 string `json:"file_sha256,omitempty"`
 
 	// Version is the fs protocol revision the responder speaks, sent on every
 	// response so a peer can see what it is talking to. A revision 1 peer leaves
@@ -608,6 +611,22 @@ func (n *Node) fsRead(s network.Stream, remote string, roots []string, req FSReq
 		EOF:    eof,
 		SHA256: hex.EncodeToString(sum[:]),
 	})
+	// Continue on the authorized handle, bounded by its original size.
+	if req.WantFileSHA256 && req.Offset == 0 && !eof {
+		h := sha256.New()
+		h.Write(content)
+		if _, err := io.CopyN(h, f, fi.Size()-length); err != nil {
+			_ = protocol.WriteMetadata(s, fail(fmt.Sprintf("hash file: %v", err)))
+			return
+		}
+		resp.FileSHA256 = hex.EncodeToString(h.Sum(nil))
+		afterReadHash(resolved)
+		after, err := f.Stat()
+		if err != nil || !os.SameFile(fi, after) || fi.Size() != after.Size() || !fi.ModTime().Equal(after.ModTime()) {
+			_ = protocol.WriteMetadata(s, fail("the file changed while its whole-file digest was being computed; nothing was read"))
+			return
+		}
+	}
 	if err := protocol.WriteMetadata(s, resp); err != nil {
 		return
 	}
@@ -1076,6 +1095,7 @@ func writeReceipt(s io.Writer, base FSResponse, entries []FSEntry) error {
 // a variable so a test can replace a path component with a symlink in that
 // window. Nothing sets it outside tests.
 var beforeRead = func(string) {}
+var afterReadHash = func(string) {}
 
 // beforePlace runs between the digest check and the publish. It is a variable
 // so a test can create the destination in that window, which is the race an
@@ -1423,6 +1443,8 @@ type FSResult struct {
 	Data    []byte
 	EOF     bool
 	SHA256  string
+
+	FileSHA256 string
 }
 
 // ReadFS runs one filesystem op against pi and returns its parts. It is
@@ -1476,10 +1498,11 @@ func (n *Node) ReadFSResult(ctx context.Context, pi peer.AddrInfo, req FSRequest
 		}
 	}
 	out := FSResult{
-		Entries: resp.Entries,
-		Entry:   resp.Entry,
-		EOF:     resp.EOF,
-		SHA256:  resp.SHA256,
+		Entries:    resp.Entries,
+		Entry:      resp.Entry,
+		EOF:        resp.EOF,
+		SHA256:     resp.SHA256,
+		FileSHA256: resp.FileSHA256,
 	}
 	if resp.Bytes == 0 {
 		return out, nil

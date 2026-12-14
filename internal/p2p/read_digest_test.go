@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -45,6 +47,58 @@ func readRaw(t *testing.T, requester *Node, pi peer.AddrInfo, req FSRequest) (FS
 func digestOfBytes(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestFSReadWholeFileDigest(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.md")
+	writeFile(t, path, "hello world")
+	requester, pi := fsPair(t, root)
+	req := FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true}
+	res, err := requester.ReadFSResult(fsCtx(t), pi, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SHA256 != digestOfBytes([]byte("hello")) || res.FileSHA256 != digestOfBytes([]byte("hello world")) {
+		t.Fatalf("unexpected digests: %+v", res)
+	}
+	req.Offset = 5
+	if resp, _ := readRaw(t, requester, pi, req); resp.FileSHA256 != "" {
+		t.Fatal("rehashed file on continuation")
+	}
+	req.Offset, req.WantFileSHA256 = 0, false
+	if resp, _ := readRaw(t, requester, pi, req); resp.FileSHA256 != "" {
+		t.Fatal("hashed file for ordinary read")
+	}
+}
+
+func TestFSReadWholeFileDigestRejectsChangeDuringHash(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.md")
+	writeFile(t, path, "hello world")
+	requester, pi := fsPair(t, root)
+	// The server reports the resolved path. On macOS the temporary directory
+	// is reached through the /var symlink, so comparing the raw path would
+	// never match and the file would never be modified.
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := afterReadHash
+	called := false
+	afterReadHash = func(got string) {
+		if got == canonical && !called {
+			called = true
+			if err := os.WriteFile(path, []byte("HELLO WORLD"), 0600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { afterReadHash = old })
+	_, err = requester.ReadFSResult(fsCtx(t), pi, FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true})
+	if err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("got %v", err)
+	}
 }
 
 func TestFSReadResponseCarriesDigest(t *testing.T) {
