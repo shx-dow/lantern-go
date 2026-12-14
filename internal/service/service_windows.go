@@ -4,14 +4,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-	"strings"
 )
 
 const (
@@ -89,10 +90,18 @@ func Uninstall(ctx context.Context) (removed bool, err error) {
 	return true, nil
 }
 
-// Inspect reports whether the Run value exists and whether a lantern.exe is
-// running. tasklist cannot say which command line a process was started with,
-// so a hand-started daemon counts as running; the registration is what this
-// check is about.
+// Query command lines in this session because the status CLI itself also
+// appears as lantern.exe. JSON preserves quoting and embedded newlines.
+const daemonQuery = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$session = (Get-Process -Id $PID).SessionId
+$lines = @(Get-CimInstance Win32_Process -Filter "Name = 'lantern.exe' AND SessionId = $session" |
+    Select-Object -ExpandProperty CommandLine)
+if ($lines.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $lines -Compress }
+`
+
+// Inspect counts a hand-started daemon in the current session as running.
 func Inspect(ctx context.Context) (Status, error) {
 	st := Status{Supported: true, Platform: "windows-startup", UnitPath: runKey + `\` + runValue}
 	if out, err := commandRunner(ctx, "reg", "query", runKey, "/v", runValue); err != nil {
@@ -110,11 +119,26 @@ func Inspect(ctx context.Context) (Status, error) {
 	}
 	st.Installed = true
 
-	if out, err := commandRunner(ctx, "tasklist", "/FI", "IMAGENAME eq lantern.exe", "/NH"); err == nil {
-		st.Running = strings.Contains(strings.ToLower(string(out)), "lantern.exe")
+	out, err := commandRunner(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", daemonQuery)
+	if err != nil {
+		return st, fmt.Errorf("query Lantern processes: %w", err)
+	}
+	var lines []string
+	if err := json.Unmarshal(out, &lines); err != nil {
+		return st, fmt.Errorf("decode Lantern process list: %w", err)
+	}
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		args, err := windows.DecomposeCommandLine(line)
+		if err == nil && len(args) >= 2 && strings.EqualFold(filepath.Base(args[0]), "lantern.exe") && args[1] == "daemon" {
+			st.Running = true
+			break
+		}
 	}
 	if st.Running {
-		st.Detail = "per-user startup entry at " + st.UnitPath + " is installed and lantern.exe is running"
+		st.Detail = "per-user startup entry at " + st.UnitPath + " is installed and the Lantern daemon is running"
 	} else {
 		st.Detail = "per-user startup entry at " + st.UnitPath + " is installed; it starts at the next sign-in"
 		st.Fix = "lantern daemon"
