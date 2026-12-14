@@ -618,6 +618,12 @@ func (n *Node) fsRead(s network.Stream, remote string, roots []string, req FSReq
 			return
 		}
 		resp.FileSHA256 = hex.EncodeToString(h.Sum(nil))
+		afterReadHash(resolved)
+		after, err := f.Stat()
+		if err != nil || !os.SameFile(fi, after) || fi.Size() != after.Size() || !fi.ModTime().Equal(after.ModTime()) {
+			_ = protocol.WriteMetadata(s, fail("the file changed while its whole-file digest was being computed; nothing was read"))
+			return
+		}
 	}
 	if err := protocol.WriteMetadata(s, resp); err != nil {
 		return
@@ -1087,6 +1093,7 @@ func writeReceipt(s io.Writer, base FSResponse, entries []FSEntry) error {
 // a variable so a test can replace a path component with a symlink in that
 // window. Nothing sets it outside tests.
 var beforeRead = func(string) {}
+var afterReadHash = func(string) {}
 
 // beforePlace runs between the digest check and the publish. It is a variable
 // so a test can create the destination in that window, which is the race an

@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -67,6 +69,28 @@ func TestFSReadWholeFileDigest(t *testing.T) {
 	req.Offset, req.WantFileSHA256 = 0, false
 	if resp, _ := readRaw(t, requester, pi, req); resp.FileSHA256 != "" {
 		t.Fatal("hashed file for ordinary read")
+	}
+}
+
+func TestFSReadWholeFileDigestRejectsChangeDuringHash(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.md")
+	writeFile(t, path, "hello world")
+	requester, pi := fsPair(t, root)
+	old := afterReadHash
+	called := false
+	afterReadHash = func(got string) {
+		if got == path && !called {
+			called = true
+			if err := os.WriteFile(path, []byte("HELLO WORLD"), 0600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { afterReadHash = old })
+	_, err := requester.ReadFSResult(fsCtx(t), pi, FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true})
+	if err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("got %v", err)
 	}
 }
 
