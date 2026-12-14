@@ -423,7 +423,6 @@ func (s *TrustStore) Patch(peerID string, patch TrustPatch, deviceRoots []string
 // paths at all: a peer cannot name its way past --writable-dirs, even if the
 // record is edited by hand or synced in from another machine.
 func confineRoots(wanted, deviceRoots []string) ([]string, error) {
-	wanted = splitNonEmpty(wanted)
 	if len(wanted) == 0 {
 		return nil, nil
 	}
@@ -444,6 +443,10 @@ func confineRoots(wanted, deviceRoots []string) ([]string, error) {
 	}
 	var kept []string
 	for _, w := range wanted {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			return nil, fmt.Errorf("writable roots cannot contain blank paths")
+		}
 		abs, err := filepath.Abs(w)
 		if err != nil {
 			return nil, fmt.Errorf("resolve writable root: %w", err)
@@ -502,16 +505,6 @@ func canonicalPath(p string) string {
 // /srv/inbox. Case is decided per component by the filesystem that holds it.
 func pathInside(path, root string) bool {
 	return paths.Within(path, root)
-}
-
-func splitNonEmpty(in []string) []string {
-	var out []string
-	for _, v := range in {
-		if strings.TrimSpace(v) != "" {
-			out = append(out, strings.TrimSpace(v))
-		}
-	}
-	return out
 }
 
 // Remove unpairs peerID. The bool reports whether the device was paired. If the
