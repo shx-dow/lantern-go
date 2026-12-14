@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -575,29 +574,13 @@ func (l *Lantern) tryFetchViaRead(ctx context.Context, pi peer.AddrInfo, code st
 	return nil
 }
 
-// RemoteFiles lists one level of dir on a connected peer. The remote side
+// RemoteFiles lists one level of dir on a peer, dialing as needed. The remote side
 // serves only its shared dirs and only to paired devices; anything else
 // surfaces as an error.
 func (l *Lantern) RemoteFiles(ctx context.Context, peerID, dir string) ([]ListEntry, error) {
-	if l.node == nil || l.node.Host == nil {
-		return nil, fmt.Errorf("node not ready")
-	}
-	id, err := peer.Decode(strings.TrimSpace(peerID))
+	info, err := l.resolvePeer(ctx, peerID)
 	if err != nil {
-		return nil, fmt.Errorf("invalid peer ID: %w", err)
-	}
-	host := l.node.Host
-	var info peer.AddrInfo
-	found := false
-	for _, p := range host.Network().Peers() {
-		if p == id {
-			found = true
-			info = peer.AddrInfo{ID: p, Addrs: host.Peerstore().Addrs(p)}
-			break
-		}
-	}
-	if !found {
-		return nil, fmt.Errorf("peer %s is not connected", id.String())
+		return nil, err
 	}
 	return l.node.ListRemote(ctx, info, dir)
 }
