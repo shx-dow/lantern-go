@@ -140,3 +140,31 @@ func strangerID(t *testing.T) peer.ID {
 	}
 	return id
 }
+
+func TestBootstrapKeepsReachableFirstPeer(t *testing.T) {
+	create := func(peers []string) *Node {
+		n, err := NewNode(0, peers, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { n.Close() })
+		return n
+	}
+	first := create([]string{"none"})
+	last := create([]string{"none"})
+	addr := func(n *Node) string {
+		return n.Host.Addrs()[0].String() + "/p2p/" + n.Host.ID().String()
+	}
+	peers := []string{addr(first), "invalid", addr(last)}
+	if err := last.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client := create(peers)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if len(client.Host.Network().ConnsToPeer(first.Host.ID())) > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("did not connect to the reachable first bootstrap peer")
+}
