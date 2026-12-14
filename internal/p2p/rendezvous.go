@@ -106,7 +106,7 @@ const (
 func (n *Node) seedLAN(ctx context.Context, tried map[peer.ID]bool) {
 	// Once started, continue after misses. The first LAN peer may itself
 	// have no route to the advertiser.
-	if len(tried) >= maxLANAttempts || (len(tried) == 0 && n.DHT.RoutingTable().Size() != 0) {
+	if len(tried) >= maxLANAttempts {
 		return
 	}
 	ps := n.Host.Peerstore()
@@ -202,13 +202,18 @@ func (n *Node) discover(ctx context.Context, code string, keepLocal bool) (peer.
 		// only rendezvous it can offer, so do not dereference it.
 		var peers []peer.AddrInfo
 		if n.DHT != nil {
-			n.seedLAN(ctx, tried)
+			if ctx.Err() == nil {
+				n.seedLAN(ctx, tried)
+			}
 			dhtCtx, dhtCancel := context.WithTimeout(ctx, dhtLookupTimeout)
 			var err error
 			peers, err = n.DHT.FindProviders(dhtCtx, c)
 			dhtCancel()
 			if err != nil {
 				peers = nil
+			}
+			if len(peers) == 0 && ctx.Err() == nil {
+				n.seedLAN(ctx, tried)
 			}
 		}
 		for _, p := range peers {
