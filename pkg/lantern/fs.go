@@ -26,6 +26,8 @@ type ReadResult struct {
 	Offset int64
 	EOF    bool
 	SHA256 string
+
+	FileSHA256 string
 }
 
 const (
@@ -109,15 +111,21 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 // zero length reads to the end of file, capped by the protocol's default.
 // Fetch is this call plus a write to disk.
 func (l *Lantern) ReadRemote(ctx context.Context, ref, path string, offset, length int64) (ReadResult, error) {
+	return l.ReadRemoteWithDigest(ctx, ref, path, offset, length, false)
+}
+
+// ReadRemoteWithDigest optionally requests a whole-file digest on a partial first range.
+func (l *Lantern) ReadRemoteWithDigest(ctx context.Context, ref, path string, offset, length int64, want bool) (ReadResult, error) {
 	pi, err := l.resolvePeer(ctx, ref)
 	if err != nil {
 		return ReadResult{}, err
 	}
 	res, err := l.node.ReadFSResult(ctx, pi, p2p.FSRequest{
-		Op:     p2p.OpRead,
-		Path:   path,
-		Offset: offset,
-		Length: length,
+		Op:             p2p.OpRead,
+		Path:           path,
+		Offset:         offset,
+		Length:         length,
+		WantFileSHA256: want,
 	})
 	if err != nil {
 		return ReadResult{}, err
@@ -126,7 +134,7 @@ func (l *Lantern) ReadRemote(ctx context.Context, ref, path string, offset, leng
 	if res.Entry != nil {
 		head = *res.Entry
 	}
-	return ReadResult{Entry: head, Data: res.Data, Offset: offset, EOF: res.EOF, SHA256: res.SHA256}, nil
+	return ReadResult{Entry: head, Data: res.Data, Offset: offset, EOF: res.EOF, SHA256: res.SHA256, FileSHA256: res.FileSHA256}, nil
 }
 
 // ProbePeer reports whether a paired device can be reached right now, by

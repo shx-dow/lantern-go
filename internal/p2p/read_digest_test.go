@@ -47,6 +47,29 @@ func digestOfBytes(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func TestFSReadWholeFileDigest(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.md")
+	writeFile(t, path, "hello world")
+	requester, pi := fsPair(t, root)
+	req := FSRequest{Op: OpRead, Path: path, Length: 5, WantFileSHA256: true}
+	res, err := requester.ReadFSResult(fsCtx(t), pi, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SHA256 != digestOfBytes([]byte("hello")) || res.FileSHA256 != digestOfBytes([]byte("hello world")) {
+		t.Fatalf("unexpected digests: %+v", res)
+	}
+	req.Offset = 5
+	if resp, _ := readRaw(t, requester, pi, req); resp.FileSHA256 != "" {
+		t.Fatal("rehashed file on continuation")
+	}
+	req.Offset, req.WantFileSHA256 = 0, false
+	if resp, _ := readRaw(t, requester, pi, req); resp.FileSHA256 != "" {
+		t.Fatal("hashed file for ordinary read")
+	}
+}
+
 func TestFSReadResponseCarriesDigest(t *testing.T) {
 	root := t.TempDir()
 	const content = "hello world"
