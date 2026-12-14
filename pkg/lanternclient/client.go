@@ -403,6 +403,16 @@ func (c *Client) roundTripWith(ctx context.Context, hc *http.Client, method, pat
 	return nil
 }
 
+// DoTransferContext passes through a read or push response without imposing
+// the control API timeout or discarding daemon-specific response fields.
+func (c *Client) DoTransferContext(ctx context.Context, method, path string, body any) (any, error) {
+	var v any
+	if err := c.roundTripWith(ctx, c.transfer, method, path, body, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
 // Do performs a raw JSON call and returns the decoded payload. It exists
 // for pass-through shims (MCP); prefer the typed methods.
 func (c *Client) Do(method, path string, body any) (any, error) {
