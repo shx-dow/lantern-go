@@ -42,12 +42,12 @@ func (d *Daemon) AcceptPairing(remote peer.ID, peerName string) (string, string,
 		}
 		return name, string(tier), nil
 	}
-	entry, err := d.Trust.Add(TrustSpec{
+	entry, err := d.Trust.add(TrustSpec{
 		PeerID:      pid,
 		Alias:       pairingAlias(peerName, pid),
 		Tier:        string(DefaultTier),
 		DeviceRoots: d.WritableRoots,
-	})
+	}, true)
 	if err != nil {
 		return "", "", fmt.Errorf("record the pairing: %w", err)
 	}
@@ -189,12 +189,12 @@ func (h *Handler) postPairingRedeem(w http.ResponseWriter, r *http.Request) {
 	// pairing is mutual. A device that was already paired keeps its tier and
 	// name, for the same reason AcceptPairing does not overwrite them.
 	if prev, ok := store.Get(res.PeerID); !ok {
-		if _, err := store.Add(TrustSpec{
+		if _, err := store.add(TrustSpec{
 			PeerID:      res.PeerID,
 			Alias:       pairingAlias(res.DeviceName, res.PeerID),
 			Tier:        string(DefaultTier),
 			DeviceRoots: h.daemon.WritableRoots,
-		}); err != nil {
+		}, true); err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Errorf("the other device paired with you, but recording it here failed: %w", err))
 			return
 		}
