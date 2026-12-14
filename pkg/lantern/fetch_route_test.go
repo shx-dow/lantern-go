@@ -92,8 +92,8 @@ func TestFetchFromReadableSenderUsesReadPath(t *testing.T) {
 	if err := p.receiver.tryFetchViaRead(routeCtx(t), p.addr, code, p.out, progress); err != nil {
 		t.Fatalf("a readable sender must be fetched over the read path: %v", err)
 	}
-	if p.receiver.readPathFetches != 1 {
-		t.Fatalf("the read path was used %d times, want 1", p.receiver.readPathFetches)
+	if p.receiver.readPathFetches.Load() != 1 {
+		t.Fatalf("the read path was used %d times, want 1", p.receiver.readPathFetches.Load())
 	}
 	got, err := os.ReadFile(filepath.Join(p.out, "gift.txt"))
 	if err != nil {
@@ -118,8 +118,8 @@ func TestFetchFromUnreadableSenderFallsBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("a sender that grants no read access must not be fetched over the read path")
 	}
-	if p.receiver.readPathFetches != 0 {
-		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches)
+	if p.receiver.readPathFetches.Load() != 0 {
+		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches.Load())
 	}
 	if _, statErr := os.Stat(filepath.Join(p.out, "gift.txt")); !os.IsNotExist(statErr) {
 		t.Error("nothing may be written when the read path was not taken")
@@ -142,8 +142,8 @@ func TestFetchOutsideSharedDirFallsBack(t *testing.T) {
 	if err := p.receiver.tryFetchViaRead(routeCtx(t), p.addr, code, p.out, make(chan p2p.TransferProgress, 8)); err == nil {
 		t.Fatal("a file outside the sender's shared roots must not resolve over the read path")
 	}
-	if p.receiver.readPathFetches != 0 {
-		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches)
+	if p.receiver.readPathFetches.Load() != 0 {
+		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches.Load())
 	}
 }
 
@@ -159,8 +159,8 @@ func TestFetchOfUnknownCodeFallsBack(t *testing.T) {
 	); err == nil {
 		t.Fatal("a code nobody advertised must not fetch over the read path")
 	}
-	if p.receiver.readPathFetches != 0 {
-		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches)
+	if p.receiver.readPathFetches.Load() != 0 {
+		t.Fatalf("the read path was used %d times, want 0", p.receiver.readPathFetches.Load())
 	}
 }
 

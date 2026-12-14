@@ -66,6 +66,11 @@ func (s *readServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
+	var fileDigest string
+	if offset == 0 && r.URL.Query().Get("want_file_sha256") == "true" && page < len(content) {
+		sum := sha256.Sum256(content)
+		fileDigest = hex.EncodeToString(sum[:])
+	}
 	var body []byte
 	eof := false
 	switch {
@@ -106,8 +111,8 @@ func (s *readServer) handle(w http.ResponseWriter, r *http.Request) {
 		EOF:      eof,
 		Encoding: encoding,
 		Content:  text,
-		SHA256:   digest,
-		Entry:    &lanternclient.FileEntry{Name: "notes.md", Size: total},
+		SHA256:   digest, FileSHA256: fileDigest,
+		Entry: &lanternclient.FileEntry{Name: "notes.md", Size: total},
 	})
 }
 
@@ -131,6 +136,42 @@ func outputDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func TestFileRejectsMixedRanges(t *testing.T) {
+	for _, mode := range []string{"replacement", "in-place", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newReadServer(t, []byte("AAAABBBB"), 4)
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if mode == "legacy" {
+					r.URL.RawQuery = strings.ReplaceAll(r.URL.RawQuery, "want_file_sha256=true", "")
+				}
+				if r.URL.Query().Get("offset") == "4" {
+					s.mu.Lock()
+					if mode == "replacement" {
+						s.content = []byte("CCCCDDDD")
+					} else {
+						copy(s.content, "CCCCDDDD")
+					}
+					s.mu.Unlock()
+				}
+				s.handle(w, r)
+			}))
+			defer h.Close()
+			dir := outputDir(t)
+			_, err := File(t.Context(), lanternclient.New(h.URL, ""), "laptop", "notes.md", dir)
+			want := "whole-file digest mismatch"
+			if mode == "legacy" {
+				want = "upgrade Lantern"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected %q, got %v", want, err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("files left: %v, err: %v", files, err)
+			}
+		})
+	}
 }
 
 func TestFileCopiesText(t *testing.T) {
