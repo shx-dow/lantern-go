@@ -39,7 +39,7 @@ func TestACompletionQueuedBeforeCancellationIsStillReported(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			l.forwardProgress(ctx, progress, "share-1")
+			l.forwardProgress(ctx, progress, &Session{id: "share-1"})
 		}()
 
 		select {
@@ -82,7 +82,7 @@ func TestDrainingOnCancellationReturnsOnAClosedChannel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		l.forwardProgress(ctx, progress, "share-1")
+		l.forwardProgress(ctx, progress, &Session{id: "share-1"})
 	}()
 
 	select {

@@ -91,9 +91,10 @@ type readResponse struct {
 	// SHA256 is the serving device's digest of the bytes in Content. A caller
 	// that writes them to disk compares this against its own hash before
 	// placing anything, which is what makes a download a verified landing.
-	SHA256  string         `json:"sha256"`
-	Entry   *lantern.Entry `json:"entry,omitempty"`
-	Warning string         `json:"warning,omitempty"`
+	SHA256     string         `json:"sha256"`
+	FileSHA256 string         `json:"file_sha256,omitempty"`
+	Entry      *lantern.Entry `json:"entry,omitempty"`
+	Warning    string         `json:"warning,omitempty"`
 }
 
 // encodeContent picks how file bytes are carried in a read response: text
@@ -137,7 +138,7 @@ func (h *Handler) getRemoteRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.daemon.ReadFile(r.Context(), ref, path, offset, length)
+	res, err := h.daemon.readFile(r.Context(), ref, path, offset, length, r.URL.Query().Get("want_file_sha256") == "true")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -150,8 +151,8 @@ func (h *Handler) getRemoteRead(w http.ResponseWriter, r *http.Request) {
 		Length: int64(len(res.Data)),
 		Total:  res.Entry.Size,
 		EOF:    res.EOF,
-		SHA256: res.SHA256,
-		Entry:  &res.Entry,
+		SHA256: res.SHA256, FileSHA256: res.FileSHA256,
+		Entry: &res.Entry,
 	}
 	out.Encoding, out.Content = encodeContent(res.Data)
 	if !res.EOF && res.Entry.Size > offset+int64(len(res.Data)) {

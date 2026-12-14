@@ -568,9 +568,20 @@ paths:
 
         Reads are capped at 8 MiB per call (default 256 KiB). When the
         response is partial, `warning` names the offset to resume from.
+        For downloads, request `want_file_sha256=true` at offset zero.
+        Verify each range against `sha256`. If the first response is partial,
+        require its `file_sha256` and verify the assembled bytes against it
+        before publishing. Older daemons or peers may omit this field.
+        A complete single response needs only its range digest.
         The remote's shared roots are a hard boundary: paths outside them,
         including via symlink, are refused.
       parameters:
+        - name: want_file_sha256
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Hash the entire file for a partial read at offset zero.
         - name: id
           in: path
           required: true
@@ -1182,6 +1193,9 @@ components:
         sha256:
           type: string
           description: The serving device's hex digest of the bytes in `content`. A client that writes them to disk verifies this before placing anything; a download with no digest is refused.
+        file_sha256:
+          type: string
+          description: Serving device's whole-file SHA-256 in hex, when requested on a partial first read.
         entry:
           $ref: '#/components/schemas/FileEntry'
         warning:
