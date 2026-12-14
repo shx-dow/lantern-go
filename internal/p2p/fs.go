@@ -421,6 +421,8 @@ func (n *Node) ResolveShare(ctx context.Context, pi peer.AddrInfo, code string) 
 		return nil, fmt.Errorf("open stream: %w", err)
 	}
 	defer s.Close()
+	stop := context.AfterFunc(ctx, func() { _ = s.Reset() })
+	defer stop()
 	if err := s.SetDeadline(time.Now().Add(fsiOTimeout)); err != nil {
 		return nil, err
 	}
