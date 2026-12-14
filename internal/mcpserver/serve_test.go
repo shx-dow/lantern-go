@@ -334,49 +334,32 @@ func TestServeAcceptsEmptyInput(t *testing.T) {
 	}
 }
 
-// stringList distinguishes an absent argument from an empty one, and the
-// distinction is the whole point of the helper: clearing a restriction sends an
-// empty list, leaving it alone sends nothing, and a caller that cannot tell
-// those apart either refuses to clear or silently clears everything.
-func TestStringListSeparatesAbsentFromEmpty(t *testing.T) {
-	tests := []struct {
-		name      string
-		in        any
-		wantOK    bool
-		wantItems []string
-	}{
-		{name: "absent", in: nil, wantOK: false},
-		{name: "wrong type", in: "not-a-list", wantOK: false},
-		{name: "a number", in: 42, wantOK: false},
-		{name: "empty list is present and empty", in: []any{}, wantOK: true, wantItems: []string{}},
-		{name: "one item", in: []any{"a"}, wantOK: true, wantItems: []string{"a"}},
-		{name: "several", in: []any{"a", "b"}, wantOK: true, wantItems: []string{"a", "b"}},
-		// Blank entries are dropped rather than becoming empty strings: an
-		// empty string is not a restriction, and passing one on to the daemon
-		// would be a request to restrict nothing while claiming to restrict
-		// something.
-		{name: "blank entries dropped", in: []any{"a", "", "b"}, wantOK: true, wantItems: []string{"a", "b"}},
-		{name: "non-string entries dropped", in: []any{"a", 1, true}, wantOK: true, wantItems: []string{"a"}},
-		{name: "only blanks is present and empty", in: []any{"", ""}, wantOK: true, wantItems: []string{}},
-	}
-	for _, tc := range tests {
-		got, ok := stringList(tc.in)
-		if ok != tc.wantOK {
-			t.Errorf("%s: present=%v, want %v", tc.name, ok, tc.wantOK)
-			continue
-		}
-		if !ok {
-			continue
-		}
-		if len(got) != len(tc.wantItems) {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.wantItems)
-			continue
-		}
-		for i := range got {
-			if got[i] != tc.wantItems[i] {
-				t.Errorf("%s: got %v, want %v", tc.name, got, tc.wantItems)
-				break
+func TestWritableRootsValidation(t *testing.T) {
+	for _, name := range []string{"trust_add", "trust_set"} {
+		for _, bad := range []any{nil, "root", 42, []any{nil}, []any{""}, []any{"  "}, []any{"root", false}, []any{"root", " "}} {
+			args := map[string]any{"peer_id": "peer", "device": "peer", "tier": "read", "writable_roots": bad}
+			if _, err := callTool(t.Context(), nil, name, args); err == nil || !strings.Contains(err.Error(), "writable_roots") {
+				t.Errorf("%s accepted %#v or returned unrelated error: %v", name, bad, err)
 			}
+		}
+	}
+	for _, tc := range []struct {
+		args string
+		want string
+	}{
+		{"{}", "{}"}, {`{"writable_roots":[]}`, `{"writable_roots":[]}`}, {`{"writable_roots":["a","b"]}`, `{"writable_roots":["a","b"]}`},
+	} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(tc.args), &args); err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]any{}
+		if err := copyWritableRoots(body, args); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.Marshal(body)
+		if string(got) != tc.want {
+			t.Errorf("got %s, want %s", got, tc.want)
 		}
 	}
 }

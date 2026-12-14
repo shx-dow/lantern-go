@@ -24,7 +24,7 @@ func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
 	}
 	local := opts.positional[1]
 
-	res, err := c.PushContext(ctx, device, local, remotePath, opts.overwrite)
+	res, err := c.PushContext(ctx, device, opts.daemonPath(local), remotePath, opts.overwrite)
 	if err != nil {
 		fatal(opts.jsonOut, err)
 	}

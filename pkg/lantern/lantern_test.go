@@ -25,7 +25,7 @@ func TestSubscribeReceivesEventsAndStopsOnCancel(t *testing.T) {
 		subscribers: make(map[uint64]subscription),
 	}
 	events, unsubscribe := l.Subscribe(1)
-	l.emit(Event{TransferID: "transfer-1", Type: EventTransferDone})
+	l.emit(nil, Event{TransferID: "transfer-1", Type: EventTransferDone})
 
 	got := <-events
 	if got.TransferID != "transfer-1" || got.Type != EventTransferDone {
@@ -78,15 +78,15 @@ func TestSessionTracksOnlyItsTransfer(t *testing.T) {
 	s := l.newSession(context.Background(), "transfer-1")
 	defer s.Close()
 
-	l.emit(Event{TransferID: "transfer-2", Type: EventTransferDone})
+	l.emit(s, Event{TransferID: "transfer-2", Type: EventTransferDone})
 	if s.State() != TransferRunning {
 		t.Fatalf("unrelated event changed state to %v", s.State())
 	}
-	l.emit(Event{TransferID: "transfer-1", Type: EventTransferProgress, Bytes: 1, Total: 2})
+	l.emit(s, Event{TransferID: "transfer-1", Type: EventTransferProgress, Bytes: 1, Total: 2})
 	if s.State() != TransferRunning {
 		t.Fatalf("progress event changed state to %v", s.State())
 	}
-	l.emit(Event{TransferID: "transfer-1", Type: EventTransferDone})
+	l.emit(s, Event{TransferID: "transfer-1", Type: EventTransferDone})
 	if s.State() != TransferDone {
 		t.Fatalf("session state is %v, want done", s.State())
 	}
@@ -105,7 +105,7 @@ func TestSessionFailsOnTransferError(t *testing.T) {
 	s := l.newSession(context.Background(), "transfer-9")
 	defer s.Close()
 
-	l.emit(Event{TransferID: "transfer-9", Type: EventError, Err: errTest})
+	l.emit(s, Event{TransferID: "transfer-9", Type: EventError, Err: errTest})
 	if s.State() != TransferFailed {
 		t.Fatalf("session state is %v, want failed", s.State())
 	}
@@ -127,7 +127,7 @@ func TestEmitDoesNotBlockOnSlowSubscriber(t *testing.T) {
 	defer unsubFast()
 
 	// Fill the slow subscriber so its buffer is full and unread.
-	l.emit(Event{TransferID: "x", Type: EventTransferProgress, Bytes: 1, Total: 10})
+	l.emit(nil, Event{TransferID: "x", Type: EventTransferProgress, Bytes: 1, Total: 10})
 	<-slow // consume one to leave buffer state deterministic
 
 	var wg sync.WaitGroup
@@ -135,9 +135,9 @@ func TestEmitDoesNotBlockOnSlowSubscriber(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 20; i++ {
-			l.emit(Event{TransferID: "x", Type: EventTransferProgress, Bytes: int64(i), Total: 20})
+			l.emit(nil, Event{TransferID: "x", Type: EventTransferProgress, Bytes: int64(i), Total: 20})
 		}
-		l.emit(Event{TransferID: "x", Type: EventTransferDone})
+		l.emit(nil, Event{TransferID: "x", Type: EventTransferDone})
 	}()
 
 	done := make(chan struct{})
