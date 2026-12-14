@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -580,6 +581,22 @@ func (o cliOptions) resolvedToken() (string, error) {
 	return lanternclient.ResolveToken(o.daemonURL, o.daemonToken, o.tokenFile)
 }
 
+// A local daemon may have started in a different directory. Remote paths
+// belong to the daemon's filesystem and may even use a different OS syntax.
+func (o cliOptions) daemonPath(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return path
+	}
+	if !lanternclient.IsLoopbackURL(o.daemonURL) || filepath.IsAbs(path) {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		fatal(o.jsonOut, fmt.Errorf("resolve local path %q: %w", path, err))
+	}
+	return abs
+}
+
 func runDaemonCommand(ctx context.Context, opts cliOptions) {
 	token, err := opts.resolvedToken()
 	if err != nil {
@@ -593,7 +610,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern send <path>"))
 		}
 		var rec daemonRecord
-		rec, err := c.Share(opts.positional[0], 0)
+		rec, err := c.Share(opts.daemonPath(opts.positional[0]), 0)
 		if err != nil {
 			fatal(opts.jsonOut, err)
 		}
@@ -616,7 +633,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			outputDir = opts.positional[1]
 		}
 		var rec daemonRecord
-		rec, err := c.Fetch(code, outputDir)
+		rec, err := c.Fetch(code, opts.daemonPath(outputDir))
 		if err != nil {
 			fatal(opts.jsonOut, err)
 		}
