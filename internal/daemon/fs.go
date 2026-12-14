@@ -53,17 +53,25 @@ func (h *Handler) resolveDeviceRef(ref string, allowUnpaired bool) (string, erro
 			return e.PeerID, nil
 		}
 	}
-	for _, e := range entries {
-		if e.Alias != "" && strings.EqualFold(e.Alias, ref) {
-			return e.PeerID, nil
-		}
-	}
 	// Not paired here, but syntactically a peer ID: the receiver decides
 	// whether the push is allowed, so let it be dialled.
-	if allowUnpaired {
-		if _, err := peer.Decode(ref); err == nil {
+	if _, err := peer.Decode(ref); err == nil {
+		if allowUnpaired {
 			return ref, nil
 		}
+		return "", &unknownDeviceError{ref: ref}
+	}
+	var match string
+	for _, e := range entries {
+		if strings.EqualFold(strings.TrimSpace(e.Alias), ref) {
+			if match != "" {
+				return "", fmt.Errorf("ambiguous device alias %q, use the full peer ID", ref)
+			}
+			match = e.PeerID
+		}
+	}
+	if match != "" {
+		return match, nil
 	}
 	return "", &unknownDeviceError{ref: ref}
 }
