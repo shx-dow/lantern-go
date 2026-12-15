@@ -379,6 +379,14 @@ which arrives as a tree. An existing destination is refused unless
 `--overwrite` is given; overwriting a directory replaces the whole tree rather
 than merging into it.
 
+With a loopback daemon (for example, `localhost` or `127.0.0.1`), relative
+sources for `push` and daemon-backed `send` start in the directory where you
+run `lantern`. The same applies to the output directory for daemon-backed
+`receive`, which defaults to that directory. With a non-loopback daemon URL
+set via `--daemon-url`, `--daemon=URL`, or `LANTERND_URL`, these paths pass
+through unchanged and resolve on the daemon host. The `device:path` destination
+for `push` always belongs to the paired device.
+
 `lantern files` lists this device's shared roots the same way, and
 `lantern trust list` shows what this device is paired with. A pairing opens no
 connection: nothing is dialed until a transfer needs it, so an idle device is

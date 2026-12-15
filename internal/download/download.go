@@ -92,8 +92,10 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 
 	var written int64
 	total := int64(-1)
+	var fileDigest string
+	whole := sha256.New()
 	for {
-		chunk, err := c.ReadContext(ctx, peer, path, written, ChunkSize)
+		chunk, err := c.ReadDownloadContext(ctx, peer, path, written, ChunkSize)
 		if err != nil {
 			return Result{}, err
 		}
@@ -103,8 +105,14 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 		if chunk.Offset != written {
 			return Result{}, fmt.Errorf("%s: device answered for offset %d when %d was asked for", path, chunk.Offset, written)
 		}
-		if total < 0 {
+		if written == 0 {
 			total = chunk.Total
+			if !chunk.EOF {
+				fileDigest = chunk.FileSHA256
+				if fileDigest == "" {
+					return Result{}, fmt.Errorf("%s: multi-range download requires a whole-file digest; upgrade Lantern on both devices and try again", path)
+				}
+			}
 		} else if chunk.Total != total {
 			return Result{}, fmt.Errorf("%s: size changed from %d to %d bytes during the download; nothing was written", path, total, chunk.Total)
 		}
@@ -117,6 +125,9 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 				return Result{}, fmt.Errorf("write %s: %w", tmpName, err)
 			}
 			written += int64(len(chunk.Data))
+			if fileDigest != "" {
+				whole.Write(chunk.Data)
+			}
 		}
 		if chunk.EOF {
 			if written != total {
@@ -129,6 +140,9 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 		}
 	}
 
+	if fileDigest != "" && !strings.EqualFold(hex.EncodeToString(whole.Sum(nil)), fileDigest) {
+		return Result{}, fmt.Errorf("%s: whole-file digest mismatch; the source may have changed during download", path)
+	}
 	if err := tmp.Close(); err != nil {
 		return Result{}, fmt.Errorf("finish the staging file: %w", err)
 	}
