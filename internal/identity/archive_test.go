@@ -481,3 +481,77 @@ func TestRestoringAnUnpairedArchiveDoesNotKeepTheOldPairings(t *testing.T) {
 		t.Fatalf("the old trust store survived an unpaired restore: %v", err)
 	}
 }
+
+func TestInstallIdentityFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		failWrite, failRename        int
+		corrupt, fresh, failRollback bool
+	}{
+		{name: "stage key", failWrite: 1},
+		{name: "stage trust", failWrite: 2},
+		{name: "verify trust", corrupt: true},
+		{name: "backup key", failRename: 1},
+		{name: "backup trust", failRename: 2},
+		{name: "install key", failRename: 3},
+		{name: "install trust", failRename: 4},
+		{name: "fresh install trust", fresh: true, failRename: 2},
+		{name: "rollback key", failRename: 4, failRollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			want := map[string][]byte{}
+			if !tc.fresh {
+				seed, _, key, trust := newSeed(t)
+				dir = seed
+				want[paths.IdentityKeyFileName] = key
+				want[paths.TrustFileName] = trust
+			}
+			injected := errors.New("injected failure")
+			writes, renames := 0, 0
+			write := func(path string, data []byte) error {
+				writes++
+				if writes == tc.failWrite {
+					return injected
+				}
+				if tc.corrupt && writes == 2 {
+					data = []byte("truncated")
+				}
+				return storage.WritePrivateFile(path, data)
+			}
+			rename := func(from, to string) error {
+				renames++
+				if renames == tc.failRename || (tc.failRollback && renames == 5) {
+					return injected
+				}
+				return os.Rename(from, to)
+			}
+			result, err := installIdentity(Result{DataDir: dir}, []byte("new key"), []byte("[]"), write, rename)
+			if err == nil || (!tc.corrupt && !errors.Is(err, injected)) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.corrupt && renames != 0 {
+				t.Fatal("moved originals before validation")
+			}
+			if tc.failRollback {
+				if len(result.Previous) != 1 || !strings.Contains(err.Error(), result.Previous[0]) || !strings.Contains(err.Error(), "rollback incomplete") {
+					t.Fatalf("missing recovery details: %+v %v", result, err)
+				}
+				want[filepath.Base(result.Previous[0])] = want[paths.IdentityKeyFileName]
+				want[paths.IdentityKeyFileName] = []byte("new key")
+			} else if result.Replaced || len(result.Previous) != 0 {
+				t.Fatalf("stale backup details: %+v", result)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != len(want) {
+				t.Fatalf("unexpected files: %v %v", entries, err)
+			}
+			for name, data := range want {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || !bytes.Equal(got, data) {
+					t.Errorf("unexpected contents for %s: %v", name, err)
+				}
+			}
+		})
+	}
+}

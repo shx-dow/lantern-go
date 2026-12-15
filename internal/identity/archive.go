@@ -13,6 +13,7 @@
 package identity
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -290,7 +291,7 @@ func Import(dataDir string, archive, passphrase []byte, force bool) (Result, err
 	defer release()
 
 	keyPath := filepath.Join(dir, paths.IdentityKeyFileName)
-	if _, err := os.Stat(keyPath); err == nil {
+	if _, err := os.Lstat(keyPath); err == nil {
 		if !force {
 			return Result{}, fmt.Errorf("an identity already exists at %s\n"+
 				"  import with --force to replace it; the current files are kept as *.pre-restore-*", keyPath)
@@ -301,40 +302,101 @@ func Import(dataDir string, archive, passphrase []byte, force bool) (Result, err
 
 	result := Result{PeerID: header.PeerID, DeviceName: header.DeviceName, Pairings: pairings, DataDir: dir}
 
+	return installIdentity(result, keyRaw, trustRaw, storage.WritePrivateFile, os.Rename)
+}
+
+// installIdentity runs under the directory lock. Finish all writes and verify
+// the staged bytes against the validated payload before moving either original.
+func installIdentity(result Result, key, trust []byte, write func(string, []byte) error, rename func(string, string) error) (Result, error) {
+	stage, err := os.MkdirTemp(result.DataDir, ".lantern-restore-*")
+	if err != nil {
+		return result, fmt.Errorf("stage identity: %w", err)
+	}
+	defer os.RemoveAll(stage)
+
+	type file struct {
+		name                 string
+		data                 []byte
+		path, staged, backup string
+		moved, installed     bool
+	}
+	files := []file{{name: paths.IdentityKeyFileName, data: key}, {name: paths.TrustFileName, data: trust}}
 	stamp := time.Now().UTC().Format("20060102T150405")
-	for _, name := range []string{paths.IdentityKeyFileName, paths.TrustFileName} {
-		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
+	for i := range files {
+		f := &files[i]
+		f.path = filepath.Join(result.DataDir, f.name)
+		info, err := os.Lstat(f.path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return result, fmt.Errorf("inspect %s: %w", f.path, err)
+		case !info.Mode().IsRegular():
+			return result, fmt.Errorf("cannot replace non-regular file %s", f.path)
+		default:
+			f.backup, err = preRestorePath(f.path, stamp)
+			if err != nil {
+				return result, fmt.Errorf("keep the previous %s: %w", f.name, err)
 			}
-			return result, fmt.Errorf("inspect %s: %w", path, err)
 		}
-		moved, err := preRestorePath(path, stamp)
+		if f.data == nil {
+			continue // An unpaired archive still displaces the old trust store.
+		}
+		f.staged = filepath.Join(stage, f.name)
+		if err := write(f.staged, f.data); err != nil {
+			return result, fmt.Errorf("stage %s: %w", f.name, err)
+		}
+		raw, err := os.ReadFile(f.staged)
 		if err != nil {
-			return result, fmt.Errorf("keep the previous %s: %w", name, err)
+			return result, fmt.Errorf("verify %s: %w", f.name, err)
 		}
-		if err := os.Rename(path, moved); err != nil {
-			return result, fmt.Errorf("keep the previous %s: %w", name, err)
+		if !bytes.Equal(raw, f.data) {
+			return result, fmt.Errorf("staged %s differs from archive", f.name)
 		}
-		result.Replaced = true
-		result.Previous = append(result.Previous, moved)
 	}
 
-	if err := storage.WritePrivateFile(keyPath, keyRaw); err != nil {
-		if len(result.Previous) > 0 {
-			return result, fmt.Errorf("write identity: %w (the previous files are at %s)",
-				err, strings.Join(result.Previous, ", "))
+	rollback := func(cause error) (Result, error) {
+		var failures []error
+		for _, f := range files {
+			if f.moved {
+				if err := rename(f.backup, f.path); err != nil {
+					result.Previous = append(result.Previous, f.backup)
+					failures = append(failures, fmt.Errorf("restore %s from %s: %w", f.path, f.backup, err))
+				}
+			} else if f.installed {
+				if err := os.Remove(f.path); err != nil {
+					failures = append(failures, fmt.Errorf("remove new %s: %w", f.path, err))
+				}
+			}
 		}
-		return result, fmt.Errorf("write identity: %w", err)
+		if len(failures) > 0 {
+			return result, fmt.Errorf("%w; rollback incomplete, keep the daemon stopped and recover the previous files: %w", cause, errors.Join(failures...))
+		}
+		return result, cause
 	}
-	if trustRaw != nil {
-		trustPath := filepath.Join(dir, paths.TrustFileName)
-		if err := storage.WritePrivateFile(trustPath, trustRaw); err != nil {
-			return result, fmt.Errorf("write pairings: %w (the previous files are at %s)",
-				err, strings.Join(result.Previous, ", "))
+	for i := range files {
+		f := &files[i]
+		if f.backup != "" {
+			if err := rename(f.path, f.backup); err != nil {
+				return rollback(fmt.Errorf("keep the previous %s: %w", f.name, err))
+			}
+			f.moved = true
 		}
 	}
+	for i := range files {
+		f := &files[i]
+		if f.staged != "" {
+			if err := rename(f.staged, f.path); err != nil {
+				return rollback(fmt.Errorf("install %s: %w", f.name, err))
+			}
+			f.installed = true
+		}
+	}
+	for _, f := range files {
+		if f.moved {
+			result.Previous = append(result.Previous, f.backup)
+		}
+	}
+	result.Replaced = len(result.Previous) > 0
 	return result, nil
 }
 
@@ -418,7 +480,7 @@ func preRestorePath(path, stamp string) (string, error) {
 		if i > 1 {
 			candidate = fmt.Sprintf("%s.pre-restore-%s-%d", path, stamp, i)
 		}
-		_, err := os.Stat(candidate)
+		_, err := os.Lstat(candidate)
 		if errors.Is(err, os.ErrNotExist) {
 			return candidate, nil
 		}

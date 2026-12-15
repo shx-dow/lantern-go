@@ -460,6 +460,16 @@ previous files are kept beside them as `*.pre-restore-*`. Shared directories,
 `--writable-dirs`, and the bearer token belong to the machine, not the identity,
 and are not restored.
 
+If import is interrupted or reports an incomplete rollback, keep the daemon
+stopped. Save a private copy of the state directory before making changes.
+Retry the import from the known-good archive with `--force`, or restore the
+previous files by moving each backup from that attempt back to its original
+name (`lantern-identity.key` or `trusted_peers.json`). Leave already restored
+files in place. If the previous identity had no pairings file, move any new
+`trusted_peers.json` aside. Avoid mixing files from different attempts.
+Remove leftover `.lantern-restore-*` directories once recovery is complete.
+They can contain an unencrypted private key.
+
 ## When something is not working
 
 Run `lantern doctor` first. Every check is read-only, and the failures it exists
