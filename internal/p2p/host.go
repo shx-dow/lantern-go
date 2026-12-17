@@ -59,8 +59,9 @@ type Node struct {
 	listOnce  sync.Once
 	readRoots func(peerID string) []string
 
-	fsOnce     sync.Once
-	writeGrant WriteGrant
+	fsOnce          sync.Once
+	writeGrant      WriteGrant
+	recoveryJournal *RecoveryJournal
 
 	// downloads holds the in-flight download keys, so two downloads that resolve
 	// to the same partial file cannot overlap. See claimDownload.
@@ -135,6 +136,11 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	if err := os.MkdirAll(localDir, storage.PrivateDirPerm); err != nil {
 		cancel()
 		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	journal, err := OpenRecoveryJournal(localDir)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("recovery journal: %w", err)
 	}
 
 	ip := "0.0.0.0"
@@ -223,11 +229,12 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	}
 
 	node := &Node{
-		Host:     h,
-		DHT:      d,
-		ctx:      ctx,
-		cancel:   cancel,
-		localDir: localDir,
+		Host:            h,
+		DHT:             d,
+		ctx:             ctx,
+		cancel:          cancel,
+		localDir:        localDir,
+		recoveryJournal: journal,
 	}
 
 	if !o.noMDNS {

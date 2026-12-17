@@ -106,6 +106,19 @@ type WritePolicy struct {
 	Roots []string
 	// MaxBytes caps one write. Zero means DefaultMaxWriteBytes.
 	MaxBytes int64
+	// Publish coordinates final placement with permission changes.
+	// Static policies can leave it nil.
+	Publish func(place func() error) error
+	// Journal records directory replacements before the old tree is moved.
+	// When nil, a node's journal is used; directory replacement requires one.
+	Journal *RecoveryJournal
+}
+
+func (p *WritePolicy) publish(place func() error) error {
+	if p.Publish == nil {
+		return place()
+	}
+	return p.Publish(place)
 }
 
 // Write modes for SetWriteAccess.

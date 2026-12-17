@@ -190,6 +190,26 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	}
 	defer releaseLock()
 
+	// The same writable roots are used for startup recovery and for serving
+	// writes below. Reconcile interrupted directory replacements now, while the
+	// state directory is exclusively ours and before the listener, node, or
+	// HTTP API can accept a write.
+	writableRoots := r.SharedDirs
+	if s := strings.TrimSpace(*writableF); s != "" {
+		writableRoots = daemon.SplitCSV(s)
+	}
+	journal, err := p2p.OpenRecoveryJournal(dir)
+	if err != nil {
+		return fmt.Errorf("recovery journal: %w", err)
+	}
+	report, err := journal.Recover(writableRoots)
+	for _, action := range report.Actions {
+		logger.Printf("directory recovery: %s", action.String())
+	}
+	if err != nil {
+		return fmt.Errorf("recover interrupted directory replacements (journal %s): %w", journal.Path(), err)
+	}
+
 	// Bind here, after the identity lock, so a second daemon on the same
 	// state directory is still refused for that reason rather than for the
 	// port the first one happens to hold. Port 0 resolves to the port the
@@ -254,17 +274,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	// The daemon owns both halves of the access decision: the trust store says
 	// what each paired device may do, and these fields say what this device
 	// offers. The transport asks, per request.
-	d.WritableRoots = d.SharedDirs
-	if s := strings.TrimSpace(*writableF); s != "" {
-		d.WritableRoots = daemon.SplitCSV(s)
-	}
+	d.WritableRoots = writableRoots
 	d.WritesEnabled = *allowWrite
 	d.MaxWriteBytes = *maxWriteF
 	d.PairingName = name
+	d.RecoveryJournal = journal
 
 	if node := ln.Node(); node != nil && node.Host != nil {
 		// Reads and writes are gated per peer, not by pairing alone. A device
 		// paired at tier "none" stays paired and gets nothing.
+		node.SetRecoveryJournal(journal)
 		node.SetReadAccess(d.ReadableRootsFor)
 		node.RegisterListHandler()
 		node.RegisterFSHandler()

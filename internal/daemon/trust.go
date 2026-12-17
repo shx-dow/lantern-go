@@ -197,12 +197,64 @@ func usableAddrs(addrs []string) []string {
 
 // TrustStore persists paired devices in <dataDir>/trusted_peers.json.
 type TrustStore struct {
-	mu   sync.Mutex
-	path string
-	byID map[string]TrustEntry
+	mu     sync.Mutex
+	path   string
+	byID   map[string]TrustEntry
+	grants map[string]*writeGrant
 	// save, when set, replaces the on-disk write. Tests use it to exercise a
 	// persistence failure without depending on filesystem permissions.
 	save func() error
+}
+
+// A grant belongs to one uninterrupted write authorization. Publication
+// holds a read lock only during placement, never while receiving a body.
+// Publishers must not call back into the store while holding this lock.
+type writeGrant struct {
+	mu      sync.RWMutex
+	revoked bool
+}
+
+func (g *writeGrant) publish(place func() error) error {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.revoked {
+		return errors.New("write permission revoked during transfer; nothing was placed")
+	}
+	return place()
+}
+
+func (s *TrustStore) writeEntry(id string) (TrustEntry, *writeGrant, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id = peerIDOf(id)
+	entry, ok := s.byID[id]
+	if !ok {
+		return TrustEntry{}, nil, false
+	}
+	if s.grants == nil {
+		s.grants = make(map[string]*writeGrant)
+	}
+	if s.grants[id] == nil {
+		s.grants[id] = new(writeGrant)
+	}
+	return entry, s.grants[id], true
+}
+
+// Called under s.mu only after persistence succeeds. A later regrant
+// gets a fresh object, so it cannot revive an earlier transfer.
+func (s *TrustStore) revokeLocked(id string) {
+	if g := s.grants[id]; g != nil {
+		g.mu.Lock()
+		g.revoked = true
+		g.mu.Unlock()
+		delete(s.grants, id)
+	}
+}
+
+func (s *TrustStore) invalidateChangedGrantLocked(prev, next TrustEntry) {
+	if prev.Tier != next.Tier || !slices.Equal(prev.WritableRoots, next.WritableRoots) {
+		s.revokeLocked(next.PeerID)
+	}
 }
 
 // NewTrustStore loads path (missing file = empty store).
@@ -339,6 +391,7 @@ func (s *TrustStore) add(spec TrustSpec, invitation bool) (TrustEntry, error) {
 		}
 		return TrustEntry{}, fmt.Errorf("%w: %v", ErrNotPersisted, err)
 	}
+	s.invalidateChangedGrantLocked(prev, e)
 	return e, nil
 }
 
@@ -365,6 +418,7 @@ func (s *TrustStore) mutate(peerID string, change func(*TrustEntry) error) (Trus
 		s.byID[peerID] = prev
 		return TrustEntry{}, fmt.Errorf("%w: %v", ErrNotPersisted, err)
 	}
+	s.invalidateChangedGrantLocked(prev, next)
 	return next, nil
 }
 
@@ -554,6 +608,7 @@ func (s *TrustStore) Remove(peerID string) (bool, error) {
 		s.byID[peerID] = prev
 		return false, err
 	}
+	s.revokeLocked(peerID)
 	return true, nil
 }
 

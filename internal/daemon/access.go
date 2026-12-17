@@ -33,7 +33,7 @@ func (d *Daemon) WritePolicyFor(peerID string) (*p2p.WritePolicy, error) {
 	if d.Trust == nil {
 		return nil, fmt.Errorf("pairing is not configured on this device")
 	}
-	entry, ok := d.Trust.Get(peerID)
+	entry, grant, ok := d.Trust.writeEntry(peerID)
 	if !ok {
 		return nil, fmt.Errorf("not paired with %s", shortPeer(peerID))
 	}
@@ -56,7 +56,25 @@ func (d *Daemon) WritePolicyFor(peerID string) (*p2p.WritePolicy, error) {
 	if max <= 0 {
 		max = p2p.DefaultMaxWriteBytes
 	}
-	return &p2p.WritePolicy{Mode: p2p.WriteSharedRoots, Roots: roots, MaxBytes: max}, nil
+	return &p2p.WritePolicy{
+		Mode:     p2p.WriteSharedRoots,
+		Roots:    roots,
+		MaxBytes: max,
+		Publish:  grant.publish,
+		Journal:  d.recoveryJournal(),
+	}, nil
+}
+
+func (d *Daemon) recoveryJournal() *p2p.RecoveryJournal {
+	if d.RecoveryJournal != nil {
+		return d.RecoveryJournal
+	}
+	if d.ln != nil {
+		if node := d.ln.Node(); node != nil {
+			return node.RecoveryJournal()
+		}
+	}
+	return nil
 }
 
 // confineToDeviceRoots keeps only roots that still resolve inside one of the

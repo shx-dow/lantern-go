@@ -7,7 +7,11 @@ package daemon
 // store test and still let a peer read or write directly.
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shx-dow/lantern-go/internal/p2p"
+	"github.com/shx-dow/lantern-go/internal/storage"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 )
 
@@ -226,6 +231,81 @@ func TestLoweringTierRevokesWrite(t *testing.T) {
 		t.Fatal("lowering the tier must revoke write access without a restart")
 	}
 	mustNotExist(t, filepath.Join(root, "second.txt"))
+
+	// Overwrite consent cannot substitute for the receiver's write grant.
+	_, err := p.client.PushRemote(pushCtx(), p.server, "first.txt", []byte("replacement"), true)
+	if err == nil || !strings.Contains(err.Error(), string(TierRead)) {
+		t.Fatalf("expected a tier refusal for overwrite after downgrade, got %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "first.txt"))
+	if err != nil || string(got) != "allowed" {
+		t.Fatalf("refused overwrite changed the original file: %q, %v", got, err)
+	}
+}
+
+// The streaming sender reads the body only after the receiver acknowledges
+// the grant. Run the change between two chunks, without sleeps or test hooks
+// in the receiver.
+type changeDuringPush func()
+
+func (change changeDuringPush) Read([]byte) (int, error) {
+	change()
+	return 0, io.EOF
+}
+
+func TestRevokeDuringPush(t *testing.T) {
+	for _, tree := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tree=%t", tree), func(t *testing.T) {
+			root := t.TempDir()
+			p := tierPair(t, root, []string{root}, true)
+			defer p.cleanup()
+			setTier := func(tier AccessTier) {
+				t.Helper()
+				if _, err := p.daemon.Trust.SetTier(p.paired, string(tier)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setTier(TierReadWrite)
+			push := p.client.PushStreamRemote
+			target := filepath.Join(root, "target")
+			data := []byte("replacement")
+			if tree {
+				push = p.client.PushStreamDirRemote
+				mkdirAll(t, target)
+				target = filepath.Join(target, "original.txt")
+				src := t.TempDir()
+				writeAt(t, filepath.Join(src, "new.txt"), "new")
+				archive, err := storage.ZipDirToTemp(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer archive.Close()
+				data, err = os.ReadFile(archive.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeAt(t, target, "original")
+			body := io.MultiReader(bytes.NewReader(data[:1]), changeDuringPush(func() {
+				setTier(TierRead)
+				setTier(TierReadWrite)
+			}), bytes.NewReader(data[1:]))
+			digest := fmt.Sprintf("%x", sha256.Sum256(data))
+			_, err := push(pushCtx(), p.server, "target", int64(len(data)), digest, body, true)
+			if err == nil || !strings.Contains(err.Error(), "write permission revoked") {
+				t.Fatalf("expected revocation, got %v", err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != "original" {
+				t.Fatalf("original changed: %q, %v", got, err)
+			}
+			if tree {
+				mustNotExist(t, filepath.Join(root, "target", "new.txt"))
+			}
+			if _, err := push(pushCtx(), p.server, "target", int64(len(data)), digest, bytes.NewReader(data), true); err != nil {
+				t.Fatalf("fresh transfer after regrant: %v", err)
+			}
+		})
+	}
 }
 
 // Tier none keeps the pairing but grants nothing, on either path.

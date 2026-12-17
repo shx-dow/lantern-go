@@ -379,6 +379,14 @@ which arrives as a tree. An existing destination is refused unless
 `--overwrite` is given; overwriting a directory replaces the whole tree rather
 than merging into it.
 
+To revoke a peer's write access on the receiving device, run
+`lantern trust tier desktop read` (replace `desktop` with the peer's name).
+Unpairing or changing that peer's writable roots also invalidates pending
+pushes. The receiver may finish receiving the bytes, but refuses to publish
+them and reports the refusal to the sender. Restoring access requires a
+fresh push. If final placement has already begun, it finishes before the
+permission change returns. Revocation does not undo a completed write.
+
 With a loopback daemon (for example, `localhost` or `127.0.0.1`), relative
 sources for `push` and daemon-backed `send` start in the directory where you
 run `lantern`. The same applies to the output directory for daemon-backed

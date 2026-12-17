@@ -129,6 +129,78 @@ func (w *syncWriter) String() string {
 // back to the default, every explicit value -- "." included -- is used as
 // given. The "." branch is the negative control for the redirect that existed
 // mid-PR, where an explicit "." silently loaded the default identity instead.
+// Recovery runs after the state lock but before the identity is loaded or the
+// listener is bound. A corrupt journal therefore stops startup without
+// minting an identity or serving the API.
+func TestDaemonRefusesCorruptRecoveryJournalBeforeIdentity(t *testing.T) {
+	dir := t.TempDir()
+	journalDir := filepath.Join(dir, "recovery")
+	if err := os.MkdirAll(journalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(journalDir, "journal.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr := new(syncWriter)
+	err := RunWithLocalPeers(context.Background(), []string{
+		"--addr", "127.0.0.1:" + freePort(t),
+		"--data-dir", dir,
+		"--lan",
+		"--config", filepath.Join(t.TempDir(), "missing.json"),
+	}, stderr)
+	if err == nil || !strings.Contains(err.Error(), "recovery journal") {
+		t.Fatalf("expected recovery journal startup error, got %v; stderr:\n%s", err, stderr.String())
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "lantern-identity.key")); !os.IsNotExist(statErr) {
+		t.Fatalf("startup created an identity before refusing the recovery journal: %v", statErr)
+	}
+}
+
+// An unresolved record reaches the daemon startup error with the path and the
+// unresolved action named, and startup still stops before serving writes.
+func TestDaemonRefusesUnresolvedRecoveryJournal(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	dest := filepath.Join(root, "target")
+	backup := filepath.Join(root, ".lantern-replaced-test")
+	stage := filepath.Join(root, ".lantern-unpack-test")
+	journalDir := filepath.Join(dir, "recovery")
+	if err := os.MkdirAll(journalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	journal := fmt.Sprintf(`{
+  "version": 1,
+  "entries": [{
+    "id": "startup-test",
+    "created_at": %q,
+    "dest": %q,
+    "backup": %q,
+    "stage": %q,
+    "roots": [%q],
+    "original": {"object_id": "test:1", "digest": %q, "entries": 1, "bytes": 1},
+    "staged": {"object_id": "test:2", "digest": %q, "entries": 1, "bytes": 1}
+  }]
+}`, now, dest, backup, stage, root, strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if err := os.WriteFile(filepath.Join(journalDir, "journal.json"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr := new(syncWriter)
+	err := RunWithLocalPeers(context.Background(), []string{
+		"--addr", "127.0.0.1:" + freePort(t),
+		"--data-dir", dir,
+		"--lan",
+		"--shared-dirs", root,
+		"--config", filepath.Join(t.TempDir(), "missing.json"),
+	}, stderr)
+	if err == nil || !strings.Contains(err.Error(), "unresolved") || !strings.Contains(err.Error(), dest) {
+		t.Fatalf("expected unresolved startup error naming %s, got %v; stderr:\n%s", dest, err, stderr.String())
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "lantern-identity.key")); !os.IsNotExist(statErr) {
+		t.Fatalf("startup created an identity before refusing unresolved recovery: %v", statErr)
+	}
+}
+
 func TestResolveDataDirKeepsExplicitDot(t *testing.T) {
 	if r := resolveDataDir(""); r == "" {
 		t.Errorf(`empty --data-dir must fall back to the default, got %q`, r)

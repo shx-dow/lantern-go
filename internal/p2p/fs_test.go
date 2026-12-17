@@ -28,7 +28,13 @@ func fsHost(t *testing.T) *Node {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
-	return &Node{Host: h}
+	journal, err := OpenRecoveryJournal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{Host: h}
+	n.SetRecoveryJournal(journal)
+	return n
 }
 
 // fsPair returns a requester and the provider it may talk to, with the
