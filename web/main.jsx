@@ -1,29 +1,52 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowUpRight, Check, Copy, Download, Plus, BookOpen } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Download, Plus, BookOpen, Sun, Moon } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import './style.css'
-import logo from './lantern.svg'
 import github from './github.svg'
 import Transfer from './Transfer.jsx'
 import HeroScene from './HeroScene.jsx'
+import { Manual, StepMark } from './GuideArt.jsx'
 import { DirectScene, SharedScene, AgentScene } from './WhyScene.jsx'
 
 const repo = 'https://github.com/shx-dow/lantern-go'
 const docs = repo + '#readme'
+
+function ThemeToggle() {
+  const [light, setLight] = useState(document.documentElement.dataset.theme === 'light')
+  const label = light ? 'Switch to dark theme' : 'Switch to light theme'
+
+  function toggle() {
+    const theme = light ? 'dark' : 'light'
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]').content = light ? '#090a0b' : '#ffffff'
+    setLight(!light)
+    try {
+      localStorage.setItem('lantern-theme', theme)
+    } catch { /* The switch still works for this visit. */ }
+  }
+
+  return <button className="theme-toggle" onClick={toggle} aria-label={label} title={label}>
+    {light ? <Moon/> : <Sun/>}
+  </button>
+}
+
 function Header() {
   return <header>
     <div className="wrap bar">
-      <a className="brand" href="./"><img src={logo} alt="" />Lantern</a>
+      <a className="brand" href="./"><span className="mark" aria-hidden="true"/>Lantern</a>
       <nav aria-label="Primary">
-        <a href="#why"><span className="nav-num" aria-hidden="true">01</span>Why</a>
-        <a href="#features"><span className="nav-num" aria-hidden="true">02</span>Demo</a>
-        <a href="#how"><span className="nav-num" aria-hidden="true">03</span>Quickstart</a>
-        <a href="#questions"><span className="nav-num" aria-hidden="true">04</span>FAQ</a>
+        <a href="#why">Features</a>
+        <a href="#features">Demo</a>
+        <a href="#how">Quickstart</a>
+        <a href="#questions">FAQ</a>
         <a href={docs}>Docs <ArrowUpRight size={13}/></a>
       </nav>
-      <a className="github" href={repo}><img src={github} alt="" />GitHub</a>
+      <div className="header-tools">
+        <ThemeToggle/>
+        <a className="github" href={repo}><img src={github} alt="" />GitHub</a>
+      </div>
     </div>
   </header>
 }
@@ -35,14 +58,12 @@ function DownloadLink() {
 function Hero() {
   return <section className="hero">
     <div className="intro">
-      <div className="eyebrow"><i/> Open source <b>/</b> Pre-alpha</div>
       <h1>Move files.<br/><span>Skip the cloud.</span></h1>
-      <p>Fetch files from a paired device with a terminal command or a request to your AI agent. No account or cloud storage needed.</p>
+      <p>Fetch files directly from your paired devices with a terminal command or your AI agent.</p>
       <div className="actions">
         <DownloadLink/>
         <a className="secondary" href="#how"><BookOpen size={18}/> Quickstart</a>
       </div>
-      <div className="platforms">macOS <b>·</b> Linux <b>·</b> Windows</div>
     </div>
     <HeroScene/>
   </section>
@@ -50,51 +71,33 @@ function Hero() {
 
 const benefits = [
   {
-    tag: 'Direct / P2P',
     title: 'Device to device',
     Art: DirectScene,
-    body: 'Fetch a file from another machine without uploading it to cloud storage or creating an account.'
+    body: 'Transfer files directly between your machines. No account or cloud storage required.'
   },
   {
-    tag: 'Read-only by default',
     title: 'Only what you share',
     Art: SharedScene,
-    body: 'Choose which folders to share. Paired devices can read those files by default. Writes need separate permission.'
+    body: 'You choose the folders. Paired devices can read them, but need permission to write.'
   },
   {
-    tag: 'CLI / MCP',
     title: 'Terminal or agent',
     Art: AgentScene,
-    body: 'Save a local copy with one command, or ask your AI agent to read a shared file by name.'
+    body: 'Save a local copy with one command or let your agent read a file in place.'
   }
 ]
 
 function Why() {
-  return <section id="why" className="section why">
-    <div className="section-meta" aria-hidden="true">
-      <span className="section-index">01</span>
-      <span className="section-name">Why Lantern</span>
-      <span className="section-rule"/>
-      <span className="section-note">Direct by design</span>
-    </div>
-    <div className="section-grid why-grid">
-      <div className="section-intro why-intro">
-        <h2>Why Lantern?</h2>
-        <p>Leave your files where they are. Fetch only what you need.</p>
-      </div>
-      <div className="why-cards">
-        {benefits.map(({ tag, title, Art, body }) =>
-          <article className="why-card" key={title}>
-            <div className="why-figure"><Art/></div>
-            <div className="why-copy">
-              <span className="why-tag">{tag}</span>
-              <h3>{title}</h3>
-              <p>{body}</p>
-            </div>
-          </article>
-        )}
-      </div>
-    </div>
+  return <section id="why" className="section why-cards" aria-label="Why Lantern">
+    {benefits.map(({ title, Art, body }) =>
+      <article className="why-card" key={title}>
+        <div className="why-figure"><Art/></div>
+        <div>
+          <h2>{title}</h2>
+          <p>{body}</p>
+        </div>
+      </article>
+    )}
   </section>
 }
 
@@ -124,33 +127,29 @@ const stages = ['Setup', 'Pair', 'Fetch']
 function Quickstart() {
   const [stage, setStage] = useState(0)
   return <section id="how" className="section setup">
-    <div className="section-meta" aria-hidden="true">
-      <span className="section-index">03</span>
-      <span className="section-name">Quickstart</span>
-      <span className="section-rule"/>
-      <span className="section-note">First transfer</span>
-    </div>
     <div className="section-grid">
       <div className="section-intro">
         <h2>Your first transfer</h2>
-        <p>Install Lantern on both machines and keep them online. You’ll share a folder on your laptop and fetch a file from your desktop.</p>
+        <p>Install Lantern on both devices and keep them online.</p>
         <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
       </div>
       <div className="guide">
         <div className="stages" role="group" aria-label="Transfer steps">
           {stages.map((label, i) =>
             <button key={label} id={'guide-' + i} aria-current={stage === i ? 'step' : undefined}
-              onClick={() => setStage(i)}><span>0{i + 1}</span>{label}</button>
+              onClick={() => setStage(i)}>
+              <StepMark index={i}/>
+              <span>{label}</span>
+            </button>
           )}
         </div>
         <div key={stage} className="instructions">
           {stage === 0 && <>
-            <h3>Set up both devices</h3>
-            <h4>Laptop</h4>
+            <h3>Laptop</h3>
             <p>In Bash, Zsh or PowerShell, name this device and share a folder in your home directory.</p>
             <Command>lantern setup --device-name laptop --shared-dirs "$HOME/Share"</Command>
             <p>Create a text file at <code>$HOME/Share/notes.md</code> with a short message.</p>
-            <h4>Desktop</h4>
+            <h3>Desktop</h3>
             <p>Start Lantern here without sharing a folder.</p>
             <Command>lantern setup</Command>
             <details>
@@ -159,19 +158,17 @@ function Quickstart() {
             </details>
           </>}
           {stage === 1 && <>
-            <h3>Pair your devices</h3>
-            <h4>Laptop</h4>
-            <p>Switch back to the laptop. Generate a single-use invitation and send it privately to your desktop.</p>
+            <h3>Laptop</h3>
+            <p>Generate a single-use invitation and send it privately to your desktop.</p>
             <Command>lantern pair</Command>
-            <h4>Desktop</h4>
+            <h3>Desktop</h3>
             <p>Within ten minutes, run this command. Paste just the invitation into the waiting terminal and press Enter.</p>
             <Command>lantern pair -</Command>
             <p>After pairing, the desktop can read files in the laptop’s shared folder.</p>
           </>}
           {stage === 2 && <>
-            <h3>Fetch notes.md</h3>
-            <h4>Desktop</h4>
-            <p>Stay on the desktop. Open a terminal in the folder where you want the file and run this command.</p>
+            <h3>Desktop</h3>
+            <p>Run this in the folder where you want to save the file.</p>
             <Command>lantern get laptop:notes.md</Command>
             <p>Open <code>notes.md</code> in the current folder to check your message. Lantern won’t overwrite an existing file.</p>
             <details>
@@ -201,22 +198,16 @@ const questions = [
 
 function Questions() {
   return <section className="section questions" id="questions">
-    <div className="section-meta" aria-hidden="true">
-      <span className="section-index">04</span>
-      <span className="section-name">FAQ</span>
-      <span className="section-rule"/>
-      <span className="section-note">Access &amp; setup</span>
-    </div>
     <div className="section-grid">
       <div className="section-intro">
         <h2>Common questions</h2>
-        <p>Short answers about access, writes and agents.</p>
+        <Manual/>
       </div>
       <div className="faq-list">
-        {questions.map(([question, answer], i) =>
+        {questions.map(([question, answer]) =>
           <details key={question}>
             <summary>
-              <span className="faq-q"><span className="faq-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>{question}</span>
+              {question}
               <Plus/>
             </summary>
             <p>{answer}</p>
@@ -229,23 +220,10 @@ function Questions() {
 
 function Closing() {
   return <section className="closing" id="download" aria-labelledby="download-title">
-    <svg className="closing-mark" viewBox="0 0 360 240" fill="none" aria-hidden="true">
-      <g stroke="#35413e">
-        <path d="M20 140 180 55 340 140 180 225Z M20 140H340 M180 55V225" strokeDasharray="3 5"/>
-        <path d="M14 140h12m-6-6v12m314-6h12m-6-6v12M174 225h12m-6-6v12"/>
-      </g>
-      <path d="M88 74v66m92-17v66m92-115v66" stroke="#829778" strokeDasharray="3 5"/>
-      <path d="M88 140 180 189 272 140V158L180 207 88 158Z" fill="#1b2a16" stroke="#b4fb66"/>
-      <path d="M180 189v18" stroke="#b4fb66"/>
-      <g className="closing-layer">
-        <path d="M88 74 180 25 272 74 180 123Z" fill="#b4fb66"/>
-        <path d="M88 74 180 123 272 74V85L180 134 88 85Z" fill="#486637" stroke="#b4fb66"/>
-      </g>
-    </svg>
+    <span className="mark closing-mark" aria-hidden="true"/>
     <div>
-      <div className="eyebrow"><i/> Pre-alpha · macOS / Linux / Windows</div>
-      <h2 id="download-title">Pair your devices.</h2>
-      <p>Install Lantern on both machines to make your first transfer.</p>
+      <h2 id="download-title">Get Lantern</h2>
+      <p>Available for macOS, Linux and Windows.</p>
       <div className="actions">
         <DownloadLink/>
         <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
@@ -268,7 +246,7 @@ function App() {
     <footer>
       <div className="wrap">
         <div className="footer-top">
-          <a className="brand" href="#"><img src={logo} alt=""/>Lantern</a>
+          <a className="brand" href="#"><span className="mark" aria-hidden="true"/>Lantern</a>
           <div className="resources">
             <a href={repo + '/releases'}>Releases</a>
             <a href={docs}>Docs</a>
@@ -278,8 +256,7 @@ function App() {
           </div>
         </div>
         <div className="footer-bottom">
-          <p>Lantern is pre-alpha. The write path hasn’t been independently audited.</p>
-          <span className="footer-tag" aria-hidden="true">P2P / CLI / MCP</span>
+          <p>Lantern is open source and in pre-alpha. The write path hasn’t been independently audited.</p>
         </div>
       </div>
     </footer>

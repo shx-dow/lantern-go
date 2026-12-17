@@ -3,7 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#090a0c" />
+    <meta name="theme-color" content="#090a0b" />
+    <script>
+      // Apply the saved palette before the first paint.
+      try {
+        if (localStorage.getItem('lantern-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          document.querySelector('meta[name="theme-color"]').content = '#ffffff'
+        }
+      } catch { /* Storage may be unavailable in private browsing. */ }
+    </script>
     <meta name="description" content="Move files directly between your devices with Lantern, an open-source peer-to-peer CLI and MCP server." />
     <link rel="icon" href="./lantern.svg" />
     <title>Lantern — Peer-to-peer file transfer</title>
