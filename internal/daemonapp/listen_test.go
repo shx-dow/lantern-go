@@ -4,7 +4,7 @@ package daemonapp
 //
 // The daemon used to pass the requested address straight to
 // http.Server.ListenAndServe and print it back. With --addr 127.0.0.1:0 that
-// printed http://127.0.0.1:0/ui, an address nobody can dial, and /v1/status
+// printed http://127.0.0.1:0, an address nobody can dial, and /v1/status
 // had no field that reported the port the kernel actually chose. The startup
 // line is the only place a caller learns the port, so it has to be the real
 // one.
@@ -27,9 +27,9 @@ func waitForHTTPAddr(t *testing.T, stderr *syncWriter) string {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		out := stderr.String()
-		if i := strings.Index(out, "http://"); i >= 0 {
-			rest := out[i+len("http://"):]
-			if j := strings.Index(rest, "/ui"); j > 0 {
+		if i := strings.Index(out, "lantern daemon listening on http://"); i >= 0 {
+			rest := out[i+len("lantern daemon listening on http://"):]
+			if j := strings.Index(rest, " (lan_only="); j > 0 {
 				return rest[:j]
 			}
 		}

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -127,7 +127,7 @@ type Lantern struct {
 	// than the transfer protocol. It is read by tests in this package: the
 	// whole point of the read-path shortcut is invisible from outside, since
 	// both paths deliver the same file.
-	readPathFetches int
+	readPathFetches atomic.Int64
 }
 
 // WithKnownAddrs supplies cached addresses used when discovery has not
@@ -157,8 +157,8 @@ const (
 )
 
 type subscription struct {
-	channel  chan Event
-	terminal func(Event)
+	channel chan Event
+	session *Session
 }
 
 // Session tracks one transfer: its events, terminal state, and
@@ -282,7 +282,7 @@ func (l *Lantern) Subscribe(buffer int) (<-chan Event, func()) {
 	return l.subscribe(buffer, nil)
 }
 
-func (l *Lantern) subscribe(buffer int, terminal func(Event)) (<-chan Event, func()) {
+func (l *Lantern) subscribe(buffer int, session *Session) (<-chan Event, func()) {
 	if buffer < 1 {
 		buffer = 1
 	}
@@ -295,7 +295,7 @@ func (l *Lantern) subscribe(buffer int, terminal func(Event)) (<-chan Event, fun
 		close(ch)
 		return ch, func() {}
 	}
-	l.subscribers[id] = subscription{channel: ch, terminal: terminal}
+	l.subscribers[id] = subscription{channel: ch, session: session}
 	return ch, func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -315,19 +315,7 @@ func (l *Lantern) newSession(ctx context.Context, id string) *Session {
 		state:  TransferRunning,
 		done:   make(chan struct{}),
 	}
-	s.events, s.unsubscribe = l.subscribe(sessionBufferSize, func(e Event) {
-		if e.TransferID != s.ID() {
-			return
-		}
-		if e.Type == EventTransferDone {
-			s.finish(TransferDone)
-		} else {
-			s.finish(TransferFailed)
-		}
-	})
-	s.mu.Lock()
-	s.state = TransferRunning
-	s.mu.Unlock()
+	s.events, s.unsubscribe = l.subscribe(sessionBufferSize, s)
 	context.AfterFunc(sessionCtx, func() { s.finish(TransferCanceled) })
 	return s
 }
@@ -355,7 +343,7 @@ func (l *Lantern) ShareSession(ctx context.Context, path string) (*Session, *Pee
 			_ = staged.Close()
 		}()
 	}
-	peer, err := l.shareWithCode(session.ctx, path, code)
+	peer, err := l.shareWithCode(session, path)
 	if err != nil {
 		if staged != nil {
 			_ = staged.Close()
@@ -366,7 +354,8 @@ func (l *Lantern) ShareSession(ctx context.Context, path string) (*Session, *Pee
 	return session, peer, nil
 }
 
-func (l *Lantern) shareWithCode(ctx context.Context, path string, code string) (*Peer, error) {
+func (l *Lantern) shareWithCode(session *Session, path string) (*Peer, error) {
+	ctx, code := session.ctx, session.ID()
 	if code == "" {
 		return nil, fmt.Errorf("share code must not be empty")
 	}
@@ -391,19 +380,19 @@ func (l *Lantern) shareWithCode(ctx context.Context, path string, code string) (
 		return nil, fmt.Errorf("local advertise: %w", err)
 	}
 
-	go l.forwardProgress(advCtx, progress, code)
+	go l.forwardProgress(advCtx, progress, session)
 
 	go func() {
 		// advCancel fires on normal completion (serveShare's deferred
 		// state.done), so ignore cancellation of advCtx itself: it only
 		// means the share finished, not that advertising failed.
 		if err := l.node.Advertise(advCtx, code); err != nil && ctx.Err() == nil && advCtx.Err() == nil {
-			l.emit(Event{TransferID: code, Type: EventError, Err: fmt.Errorf("advertise: %w", err)})
+			l.emit(session, Event{TransferID: code, Type: EventError, Err: fmt.Errorf("advertise: %w", err)})
 		}
 		advCancel()
 	}()
 
-	l.emit(Event{TransferID: code, Type: EventPeerFound, Code: code})
+	l.emit(session, Event{TransferID: code, Type: EventPeerFound, Code: code})
 
 	return &Peer{
 		ID:       l.node.Host.ID().String(),
@@ -424,12 +413,31 @@ func (l *Lantern) ReceiveSession(ctx context.Context, code string, outputDir str
 		return nil, nil, err
 	}
 	session := l.newSession(ctx, code)
-	peer, err := l.receive(session.ctx, code, outputDir)
+	peer, err := l.receive(session, outputDir)
 	if err != nil {
 		session.Close()
 		return nil, nil, err
 	}
 	return session, peer, nil
+}
+
+// PrepareReceive validates the code and returns a cancellable session before
+// discovery. Call start after registering the session, or Close to discard it.
+// Unlike ReceiveSession, start reports discovery and setup errors via Events.
+func (l *Lantern) PrepareReceive(ctx context.Context, code, outputDir string) (*Session, func(), error) {
+	code = p2p.NormalizeCode(code)
+	if err := p2p.ValidateCode(code); err != nil {
+		return nil, nil, err
+	}
+	session := l.newSession(ctx, code)
+	return session, sync.OnceFunc(func() {
+		if session.ctx.Err() != nil {
+			return
+		}
+		if _, err := l.receive(session, outputDir); err != nil && session.ctx.Err() == nil {
+			l.emit(session, Event{TransferID: code, Type: EventError, Err: err})
+		}
+	}), nil
 }
 
 // errReadPathCommitted marks a fetch that was started on the read path and
@@ -442,16 +450,17 @@ func (l *Lantern) ReceiveSession(ctx context.Context, code string, outputDir str
 // choice.
 var errReadPathCommitted = errors.New("read path started and failed")
 
-func (l *Lantern) receive(ctx context.Context, code string, outputDir string) (*Peer, error) {
+func (l *Lantern) receive(session *Session, outputDir string) (*Peer, error) {
+	ctx, code := session.ctx, session.ID()
 	pi, err := l.node.Discover(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("discover: %w", err)
 	}
 
-	l.emit(Event{TransferID: code, Type: EventPeerConnected, PeerID: pi.ID.String()})
+	l.emit(session, Event{TransferID: code, Type: EventPeerConnected, PeerID: pi.ID.String()})
 
 	progress := make(chan p2p.TransferProgress, broadcastBufferSize)
-	go l.forwardProgress(ctx, progress, code)
+	go l.forwardProgress(ctx, progress, session)
 
 	// progress has exactly one owner, and this is where that is decided.
 	//
@@ -561,38 +570,22 @@ func (l *Lantern) tryFetchViaRead(ctx context.Context, pi peer.AddrInfo, code st
 		// and must not silently restart as a transfer.
 		return fmt.Errorf("%w: %w", errReadPathCommitted, err)
 	}
-	l.readPathFetches++
+	l.readPathFetches.Add(1)
 	return nil
 }
 
-// RemoteFiles lists one level of dir on a connected peer. The remote side
+// RemoteFiles lists one level of dir on a peer, dialing as needed. The remote side
 // serves only its shared dirs and only to paired devices; anything else
 // surfaces as an error.
 func (l *Lantern) RemoteFiles(ctx context.Context, peerID, dir string) ([]ListEntry, error) {
-	if l.node == nil || l.node.Host == nil {
-		return nil, fmt.Errorf("node not ready")
-	}
-	id, err := peer.Decode(strings.TrimSpace(peerID))
+	info, err := l.resolvePeer(ctx, peerID)
 	if err != nil {
-		return nil, fmt.Errorf("invalid peer ID: %w", err)
-	}
-	host := l.node.Host
-	var info peer.AddrInfo
-	found := false
-	for _, p := range host.Network().Peers() {
-		if p == id {
-			found = true
-			info = peer.AddrInfo{ID: p, Addrs: host.Peerstore().Addrs(p)}
-			break
-		}
-	}
-	if !found {
-		return nil, fmt.Errorf("peer %s is not connected", id.String())
+		return nil, err
 	}
 	return l.node.ListRemote(ctx, info, dir)
 }
 
-func (l *Lantern) forwardProgress(ctx context.Context, progress <-chan p2p.TransferProgress, transferID string) {
+func (l *Lantern) forwardProgress(ctx context.Context, progress <-chan p2p.TransferProgress, session *Session) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -615,7 +608,7 @@ func (l *Lantern) forwardProgress(ctx context.Context, progress <-chan p2p.Trans
 					if !ok {
 						return
 					}
-					l.emitProgress(transferID, p)
+					l.emitProgress(session, p)
 				default:
 					return
 				}
@@ -624,20 +617,21 @@ func (l *Lantern) forwardProgress(ctx context.Context, progress <-chan p2p.Trans
 			if !ok {
 				return
 			}
-			l.emitProgress(transferID, p)
+			l.emitProgress(session, p)
 		}
 	}
 }
 
 // emitProgress turns one reported transfer state into one session event.
-func (l *Lantern) emitProgress(transferID string, p p2p.TransferProgress) {
+func (l *Lantern) emitProgress(session *Session, p p2p.TransferProgress) {
+	transferID := session.ID()
 	switch {
 	case p.Err != nil:
-		l.emit(Event{TransferID: transferID, Type: EventError, Err: p.Err})
+		l.emit(session, Event{TransferID: transferID, Type: EventError, Err: p.Err})
 	case p.Done:
-		l.emit(Event{TransferID: transferID, Type: EventTransferDone, FileName: p.FileName, Bytes: p.Bytes, Total: p.Total})
+		l.emit(session, Event{TransferID: transferID, Type: EventTransferDone, FileName: p.FileName, Bytes: p.Bytes, Total: p.Total})
 	default:
-		l.emit(Event{TransferID: transferID, Type: EventTransferProgress, FileName: p.FileName, Bytes: p.Bytes, Total: p.Total})
+		l.emit(session, Event{TransferID: transferID, Type: EventTransferProgress, FileName: p.FileName, Bytes: p.Bytes, Total: p.Total})
 	}
 }
 
@@ -664,7 +658,8 @@ func (l *Lantern) Close() error {
 	return l.closeErr
 }
 
-// emit fans an event out to every subscriber.
+// emit delivers to global subscribers and the originating session. A code
+// may have been reused by the time a canceled forwarder drains its queue.
 //
 // The lock is held across the whole fan-out, not just the snapshot. A snapshot
 // read the subscriber list safely but left the sends outside the lock, and
@@ -680,7 +675,7 @@ func (l *Lantern) Close() error {
 // Nothing called from here re-enters this lock. The terminal callback runs
 // under it, but it only finishes the session, which unsubscribes on a separate
 // goroutine and so waits rather than deadlocks.
-func (l *Lantern) emit(e Event) {
+func (l *Lantern) emit(session *Session, e Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -690,6 +685,9 @@ func (l *Lantern) emit(e Event) {
 	}
 	terminal := e.Type == EventTransferDone || e.Type == EventError
 	for _, sub := range l.subscribers {
+		if sub.session != nil && (session == nil || sub.session != session || e.TransferID != session.ID()) {
+			continue
+		}
 		if terminal {
 			select {
 			case sub.channel <- e:
@@ -709,8 +707,12 @@ func (l *Lantern) emit(e Event) {
 			default:
 			}
 		}
-		if terminal && sub.terminal != nil {
-			sub.terminal(e)
+		if terminal && sub.session != nil {
+			if e.Type == EventTransferDone {
+				session.finish(TransferDone)
+			} else {
+				session.finish(TransferFailed)
+			}
 		}
 	}
 }

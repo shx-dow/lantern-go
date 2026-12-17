@@ -1053,6 +1053,9 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 			saveCheckpoint())
 	}
 
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, saveCheckpoint())
+	}
 	closed = true
 	if err := finishDownload(out, perm.file, outputDir, finalPath, code, info.SHA256, fmt.Sprintf("%x", h.Sum(nil)), saveCheckpoint); err != nil {
 		return err

@@ -379,6 +379,14 @@ which arrives as a tree. An existing destination is refused unless
 `--overwrite` is given; overwriting a directory replaces the whole tree rather
 than merging into it.
 
+With a loopback daemon (for example, `localhost` or `127.0.0.1`), relative
+sources for `push` and daemon-backed `send` start in the directory where you
+run `lantern`. The same applies to the output directory for daemon-backed
+`receive`, which defaults to that directory. With a non-loopback daemon URL
+set via `--daemon-url`, `--daemon=URL`, or `LANTERND_URL`, these paths pass
+through unchanged and resolve on the daemon host. The `device:path` destination
+for `push` always belongs to the paired device.
+
 `lantern files` lists this device's shared roots the same way, and
 `lantern trust list` shows what this device is paired with. A pairing opens no
 connection: nothing is dialed until a transfer needs it, so an idle device is
@@ -418,10 +426,6 @@ If the agent says no device matches, run `lantern discover` and `lantern doctor`
 on both devices. The pairing or the daemon is usually what needs attention, not
 the MCP client.
 
-The browser page (`lantern ui`) is a share-code utility: it sends and receives
-codes, and has no pairing or named-device controls. Use the CLI or an agent for
-paired reads.
-
 Unpaired peers and whole directories use the share code:
 
 ```sh
@@ -455,6 +459,16 @@ If an identity already exists, import refuses until you add `--force`; the
 previous files are kept beside them as `*.pre-restore-*`. Shared directories,
 `--writable-dirs`, and the bearer token belong to the machine, not the identity,
 and are not restored.
+
+If import is interrupted or reports an incomplete rollback, keep the daemon
+stopped. Save a private copy of the state directory before making changes.
+Retry the import from the known-good archive with `--force`, or restore the
+previous files by moving each backup from that attempt back to its original
+name (`lantern-identity.key` or `trusted_peers.json`). Leave already restored
+files in place. If the previous identity had no pairings file, move any new
+`trusted_peers.json` aside. Avoid mixing files from different attempts.
+Remove leftover `.lantern-restore-*` directories once recovery is complete.
+They can contain an unencrypted private key.
 
 ## When something is not working
 

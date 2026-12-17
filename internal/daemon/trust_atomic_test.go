@@ -157,3 +157,28 @@ func TestPathInsideUsesFilesystemCaseRules(t *testing.T) {
 		t.Error("a path beneath the root was refused")
 	}
 }
+
+func TestPatchRejectsBlankWritableRoots(t *testing.T) {
+	root := t.TempDir()
+	roots := []string{root}
+	store, err := NewTrustStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Add(TrustSpec{PeerID: atomicPeerID, WritableRoots: roots, DeviceRoots: roots}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"", "  "}, {root, " "}} {
+		if _, err := store.Patch(atomicPeerID, TrustPatch{WritableRoots: bad}, roots); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+		got, ok := store.Get(atomicPeerID)
+		if !ok || len(got.WritableRoots) != 1 || got.WritableRoots[0] != root {
+			t.Fatalf("restriction changed: %+v", got)
+		}
+	}
+	got, err := store.Patch(atomicPeerID, TrustPatch{WritableRoots: []string{}}, roots)
+	if err != nil || len(got.WritableRoots) != 0 {
+		t.Fatalf("explicit clear: %+v, %v", got, err)
+	}
+}

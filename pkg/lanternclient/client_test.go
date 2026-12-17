@@ -528,3 +528,16 @@ func TestClientRefusesARemoteCleartextRequestBeforeSending(t *testing.T) {
 		t.Fatalf("roundTrip = %v, want a plaintext refusal", err)
 	}
 }
+
+func TestDoTransferContextOutlastsControlTimeout(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(30 * time.Millisecond)
+		json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	}))
+	defer ts.Close()
+	c := New(ts.URL, "")
+	c.api.Timeout = time.Millisecond
+	if _, err := c.DoTransferContext(t.Context(), http.MethodPost, "/v1/pushes", nil); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -221,14 +222,6 @@ func main() {
 	// flags are parsed by the CLI, and the run needs the parsed values.
 	if opts.command == "doctor" {
 		runOrExit(runDoctorFlags(ctx, opts, os.Stdout))
-		return
-	}
-	// ui opens the daemon's page. It needs the address from --daemon/--daemon-url
-	// but not the daemon itself: /ui is public, so this works with lanternd
-	// stopped and with no token file. Routing it before the daemon branch also
-	// keeps it from bringing up an in-process node.
-	if opts.command == "ui" {
-		runOrExit(runUIFlags(opts, os.Stdout, openBrowser))
 		return
 	}
 	// service manages a local registration and never talks to the daemon API,
@@ -530,7 +523,6 @@ func usage() {
     remote-files <peer-id> [dir] list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
     push <device>:<path> <local> copy a local file or directory to a paired device
-    ui                           open the daemon's page in a browser
     setup                        configure and start this device
     onboard                      set up two devices over SSH and verify a read
     service install|uninstall|status  run the daemon as an always-on user service
@@ -589,6 +581,22 @@ func (o cliOptions) resolvedToken() (string, error) {
 	return lanternclient.ResolveToken(o.daemonURL, o.daemonToken, o.tokenFile)
 }
 
+// A local daemon may have started in a different directory. Remote paths
+// belong to the daemon's filesystem and may even use a different OS syntax.
+func (o cliOptions) daemonPath(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return path
+	}
+	if !lanternclient.IsLoopbackURL(o.daemonURL) || filepath.IsAbs(path) {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		fatal(o.jsonOut, fmt.Errorf("resolve local path %q: %w", path, err))
+	}
+	return abs
+}
+
 func runDaemonCommand(ctx context.Context, opts cliOptions) {
 	token, err := opts.resolvedToken()
 	if err != nil {
@@ -602,7 +610,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern send <path>"))
 		}
 		var rec daemonRecord
-		rec, err := c.Share(opts.positional[0], 0)
+		rec, err := c.Share(opts.daemonPath(opts.positional[0]), 0)
 		if err != nil {
 			fatal(opts.jsonOut, err)
 		}
@@ -625,7 +633,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			outputDir = opts.positional[1]
 		}
 		var rec daemonRecord
-		rec, err := c.Fetch(code, outputDir)
+		rec, err := c.Fetch(code, opts.daemonPath(outputDir))
 		if err != nil {
 			fatal(opts.jsonOut, err)
 		}

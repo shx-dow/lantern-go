@@ -2,7 +2,12 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -23,6 +28,23 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm run build
+
+  quick:
+    name: Quick feedback
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      # Keep this limited to packages that do not start peer networks or build the CLI.
+      - name: Fast tests
+        run: >-
+          go test -short ./api ./internal/crypto ./internal/paths
+          ./internal/protocol ./internal/version ./pkg/lanternclient
 
   # Linters and formatting are platform-independent, and running them once keeps
   # the matrix cheap. They also stay on Linux deliberately: gofmt and
