@@ -209,9 +209,16 @@ func TestInterruptedPushRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatalf("automatic recovery failed: %v", err)
 				}
+				// The receiver resolves the parent before journaling. On macOS
+				// the test's temporary root often starts with /var -> /private/var.
+				parent, err := filepath.EvalSymlinks(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := filepath.Join(parent, filepath.Base(dest))
 				if len(report.Actions) != 1 || report.Actions[0].Action != RecoveryRestoredOriginal ||
-					report.Actions[0].Destination != dest {
-					t.Fatalf("automatic recovery report = %+v, want one restored original for %s", report, dest)
+					report.Actions[0].Destination != want {
+					t.Fatalf("automatic recovery report = %+v, want one restored original for %s", report, want)
 				}
 			} else if err != nil || len(report.Actions) != 0 {
 				t.Fatalf("handled placement failure should leave no recovery work: report=%+v err=%v", report, err)
