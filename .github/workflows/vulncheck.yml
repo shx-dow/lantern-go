@@ -27,14 +27,8 @@ jobs:
         run: |
           set -uo pipefail
 
-          # GO-2024-3218 is a DHT content-censorship issue with no upstream fix.
-          # GO-2026-6278 is a weak WebSocket mask-key PRNG. v1.5.3 reverted the
-          # crypto/rand fix, and the only version the database calls fixed is a
-          # pre-release snapshot 14 commits behind v1.5.3. Lantern never opens a
-          # WebSocket connection: it listens on TCP/QUIC and its peers advertise
-          # the same. Naming an ID here keeps it from hiding a new finding, so
-          # remove it when a release fixes the advisory.
-          known='GO-2024-3218|GO-2026-6278'
+          # No fixed DHT version. See SECURITY.md for scope and review criteria.
+          known='GO-2024-3218'
 
           rc=0
           out=$(CGO_ENABLED=0 govulncheck ./... 2>&1) || rc=$?
@@ -50,7 +44,7 @@ jobs:
           new=$(printf '%s\n' "$out" \
             | grep -oE 'GO-[0-9]{4}-[0-9]+' \
             | sort -u \
-            | grep -vxE "$known" || true)
+            | grep -vxF "$known" || true)
           if [ "$rc" -eq 3 ] && ! grep -qE 'GO-[0-9]{4}-[0-9]+' <<<"$out"; then
             echo "govulncheck reported vulnerabilities without advisory IDs" >&2
             exit 1
@@ -61,4 +55,8 @@ jobs:
             exit 1
           fi
 
-          echo "no reachable vulnerabilities outside $known"
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::$known remains reachable. Review the discovery limitation in SECURITY.md before release."
+          else
+            echo "No reachable advisories reported. Review whether the $known exception can be removed."
+          fi

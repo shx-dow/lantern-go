@@ -41,7 +41,7 @@ selected candidate. A clean issue queue cannot establish release quality.
 | `go vet ./...` and `go mod verify` | Both passed locally | Static checks and module cache integrity |
 | [Main CI](https://github.com/shx-dow/lantern-go/actions/runs/49482875759) | Passed | [Workflow](../.github/workflows/ci.yml) runs vet, normal and race tests on Ubuntu, macOS and Windows with LAN tests enabled. Each job runs on one host. |
 | [Fuzz](https://github.com/shx-dow/lantern-go/actions/runs/50023885282) | Passed | Protocol, crypto and P2P targets in the [fuzz workflow](../.github/workflows/fuzz.yml) |
-| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/49482875649) | Passed under existing policy | [Workflow](../.github/workflows/vulncheck.yml) allows GO-2024-3218 and GO-2026-6278. Reassess both exceptions before tagging. |
+| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/49482875649) | Passed under the original policy | [Follow-up scan](write-path-review.md#dependency-exceptions) found only GO-2024-3218. The release decision remains open. |
 
 This was an internal review of code, tests, workflows and release history.
 No independent audit, release dispatch, live cross-device trial, installed
@@ -85,8 +85,8 @@ silently inherit a pass.
    the policy for in-flight transfers. Pass when refusals preserve existing
    content, new requests respect revocation, and only explicitly approved
    replacements succeed. Add regression tests for uncovered cases. Document
-   filesystem assumptions and disposition both vulnerability-check exceptions
-   with an owner and review date. Report sensitive findings privately under
+   filesystem assumptions. Record the release maintainer's decision on
+   GO-2024-3218 before tagging. Report sensitive findings privately under
    the [security policy](../SECURITY.md).
 3. **Verify recovery and truthful completion.** [Test results and open blocker](crash-recovery.md). Transfer maintainers. On
    disposable data interrupt a multi-range read, share-code fetch, file push
@@ -111,11 +111,11 @@ silently inherit a pass.
    For each of the six archives verify checksum, version and startup on the
    matching architecture. Exercise service install, status, restart and removal
    per supported OS. Mark untested targets experimental or omit them.
-5. **Publish the beta support contract.** Maintainer. Decide the supported
-   OS/architecture list, version window, config migration and rollback rules,
-   mixed-peer behavior and compatibility expectations for CLI JSON, HTTP v1
-   and MCP. Compare [OpenAPI](../api/openapi.yaml) with alpha.8, including
-   pairing redemption and trust updates. Capture representative old-client
+5. **Confirm the [beta support policy](../SECURITY.md#beta-support) in release notes.**
+   Record tested OS versions, platform scope and migration steps. The
+   [OpenAPI contract](../api/openapi.yaml) adds peer-specific invitation
+   redemption and a dedicated trust patch schema since alpha.8.
+   Capture representative old-client
    requests as fixtures. Unsupported combinations must fail clearly without
    changing stored grants or files. Update [README](../README.md),
    [API examples](daemon-api.md), security policy and release notes together.

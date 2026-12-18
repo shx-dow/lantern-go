@@ -101,13 +101,16 @@ preservation of custom per-file permissions inside more permissive folders.
 
 ### Dependency exceptions
 
-The [CI policy](../.github/workflows/vulncheck.yml) still lists both IDs.
-Proposed owner is the dependency maintainer, with review due before candidate
-sign-off and again on any dependency change. No exception was approved here.
+On 18 December 2026 the revised [CI check](../.github/workflows/vulncheck.yml)
+ran locally on Ubuntu under WSL with Go 1.26.12, CGO disabled and
+`govulncheck` v1.9.0. The database was updated on 16 December. One advisory
+remained reachable. The [release review policy](../SECURITY.md#dependency-advisory-review)
+assigns follow-up to the release maintainer before each release and on DHT
+dependency changes.
 
-| Go advisory | Recommended disposition |
+| Go advisory | Disposition |
 | --- | --- |
-| [GO-2026-6278](https://pkg.go.dev/vuln/GO-2026-6278) | Withdrawn on 9 December 2026. Remove the stale exception and rationale, then verify CI against the current database. |
-| [GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) | The Go database lists no fixed version for the DHT censorship advisory. Document discovery availability impact, fallback behavior and explicit maintainer risk acceptance or mitigation before beta. |
+| [GO-2026-6278](https://pkg.go.dev/vuln/GO-2026-6278) | Withdrawn on 9 December 2026. Removed the exception. A simulated recurrence failed the check. |
+| [GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) | Reachable in go-libp2p-kad-dht v0.43.1. No fixed version listed. CI warns. Explicit maintainer risk acceptance or verified mitigation remains open for beta. |
 
 Keep any sensitive findings in the [private reporting process](../SECURITY.md).

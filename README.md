@@ -6,8 +6,8 @@ no cloud store, and the agent never handles a share code.
 Bytes go peer to peer over libp2p. Agents drive it through the CLI, the daemon
 HTTP API, or an MCP server.
 
-> **Pre-alpha.** Alpha builds only, with no supported versions and no
-> compatibility promise. The write path has had no independent audit. Report a
+> **Pre-alpha.** Alpha builds are experimental. The [beta support policy](SECURITY.md#beta-support)
+> starts with the first published beta. The write path has had no independent audit. Report a
 > suspected vulnerability through [private advisory](SECURITY.md), not a public
 > issue.
 
@@ -41,7 +41,8 @@ survives a reboot. It prints the path on startup.
 
 ## Install
 
-Releases are alpha builds. There is no installer, package-manager entry, SDK, or
+Before updating, follow the [upgrade and rollback steps](SECURITY.md#upgrade-and-rollback).
+There is no installer, package-manager entry, SDK, or
 UI artifact. A release publishes six archives and one checksum file.
 
 Download the archive for your platform from the
