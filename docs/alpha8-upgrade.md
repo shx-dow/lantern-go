@@ -75,10 +75,52 @@ binary contained the expected version and commit.
 Both executed packages reported Go 1.26.12 and the expected commit. These
 hashes identify this run only. Verify checksums again for a published build.
 
+## Windows and WSL service rehearsal
+
+On 18 December 2026 the Windows amd64 host (build 26300, NTFS) exchanged
+files with Ubuntu 24.04.5 LTS amd64 (WSL, ext4) over the virtual network.
+This run used the alpha.8 and beta.1 packages identified above. The beta
+artifacts were built at `1e7d0ff`. The merge of PR #189 at `f4b392f` left
+the application source and Go dependencies unchanged.
+
+Both daemons used disposable data directories, a fixed peer port, LAN mode
+and local HTTP endpoints. Windows used Ubuntu's virtual IP and peer ID as
+a static peer. We added reciprocal trust via the HTTP API once and narrowed
+each peer's write scope to an inbox under its share.
+
+| Stage | Windows | Ubuntu | Both transfer directions |
+| --- | --- | --- | --- |
+| Initial service installation | alpha.8 | alpha.8 | Pass |
+| Windows upgraded first | beta.1 | alpha.8 | Pass |
+| Ubuntu upgraded next | beta.1 | beta.1 | Pass |
+| Restart both | beta.1 | beta.1 | Pass |
+| Terminate the Ubuntu test process and restart the Windows command | beta.1 | beta.1, automatically restarted by systemd | Pass |
+
+At each stage the service status, peer IDs, API tokens, device names,
+shared directories, aliases, trust tiers and writable roots matched the
+expected values. Each peer read the other peer's file, pushed a file with
+matching SHA-256 and contents, received a refusal outside the inbox, pushed
+a directory and fetched a share code. The directory was replaced in later
+stages and its contents checked. The last row exercises fresh transfers
+after a crash between operations. It does not test an in-flight transfer.
+
+### Service isolation and cleanup
+
+- Windows used the packaged CLI to install and remove the per-user startup
+  entry. The harness launched its exact registered command and checked
+  running status without signing the user out. The entry was absent afterward.
+- Ubuntu already had an active Lantern service. A test-only wrapper mapped
+  the CLI's systemctl calls to a uniquely named runtime unit with the
+  generated unit contents. The real user manager enabled, started, restarted
+  and removed that unit. After a forced exit, systemd started a new PID
+  automatically. The original daemon kept its PID throughout the run.
+  Final checks found no test unit and confirmed the original service was active.
+
 ## Remaining beta evidence
 
 All replacements finished before downgrade. Clear any unresolved recovery
 using the journal-aware version before considering rollback. Alpha.8 predates
-that journal. Repeat with installed services, native macOS, ARM64 hardware
-and separate devices. Invitation pairing, automatic discovery,
-and interrupted upgrade recovery remain outside this rehearsal.
+that journal. Verify Windows sign-in, default-name Linux service installation
+and login persistence in a clean account, native macOS, ARM64 hardware and
+separate physical devices. Invitation pairing, automatic discovery, network
+changes and interrupted upgrade recovery remain outside this rehearsal.

@@ -148,7 +148,7 @@ silently inherit a pass.
 
 | SHA / archive hash | OS, CPU, filesystem | Peer versions and roles | Case / expected result | Observed result / evidence | Owner / disposition |
 | --- | --- | --- | --- | --- | --- |
-| Pending | Windows ↔ Linux | alpha.8 → candidate | Upgrade one peer, preserve ID and limited grant | Unrun | Release maintainer |
+| [1e7d0ff packages](alpha8-upgrade.md#packaged-beta1-dry-run) | Windows NTFS ↔ Ubuntu WSL ext4, amd64 | alpha.8 → beta.1, Windows first | Upgrade one peer, preserve ID and limited grant | [Passed both ways](alpha8-upgrade.md#windows-and-wsl-service-rehearsal) | Release maintainer, physical hosts and login persistence pending |
 
 Use sanitized logs and fixture hashes. Exclude tokens, invitation codes,
 identity archives and private user paths from public reports.
