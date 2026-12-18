@@ -51,10 +51,34 @@ the in-place changes and snapshot rollback. Identity import used fresh tokens.
 | Linux alpha.8 tar.gz | `ed667b5b4029119f79609ebda43f8d6b43f7c57b7af4db019dc81cb0ce673870` |
 | Linux main binary, Go 1.26.12 | `e7a14ed720651dbec3ade60e8539e8cbdd36774ae165c0a17d17bf262b303d64` |
 
+## Packaged beta.1 dry run
+
+The [18 December release rehearsal](https://github.com/shx-dow/lantern-go/actions/runs/50356147159)
+used the same commit with `version=v0.1.0-beta.1` and `dry_run=true`.
+All six builds and archive verification passed. The publish job was skipped.
+No beta tag or release was created.
+
+All downloaded archives matched the workflow SHA-256 output. Each contained
+the expected binary, licence, README, security policy, API examples and
+OpenAPI contract. Binary headers matched the target architecture and each
+binary contained the expected version and commit.
+
+| Archive target | SHA-256 | Execution |
+| --- | --- | --- |
+| Windows amd64 | `75ce51362c38575793fe070bcddf019190e2d6913097d143f2fdd95f125caa43` | All seven stages passed |
+| Windows arm64 | `3d68ac234c4b6e5272a5564820859e2f1ea406f98c0811ed36aa1adbf3009344` | Archive checks only |
+| Linux amd64 | `7a10f4b91d1b3d183d1f703a5a991da89f06f6c35f35c1b7bf4744765f416676` | All seven stages passed under WSL |
+| Linux arm64 | `3372d0859198a46e753a64be80d6ec2625331da462f47ec9e28c5a2330771baf` | Archive checks only |
+| macOS amd64 | `7a9c2f3232b055e52b9440086a2555e319d4de56d14ee45151c44013a2d9a302` | Archive checks only |
+| macOS arm64 | `1a9a73d6398d0e66247190e3de45cc6e2d25c0caccbb88950763409dbd3a9463` | Archive checks only |
+
+Both executed packages reported Go 1.26.12 and the expected commit. These
+hashes identify this run only. Verify checksums again for a published build.
+
 ## Remaining beta evidence
 
 All replacements finished before downgrade. Clear any unresolved recovery
 using the journal-aware version before considering rollback. Alpha.8 predates
-that journal. Repeat with release workflow artifacts, installed services,
-native macOS and separate devices. Invitation pairing, automatic discovery,
+that journal. Repeat with installed services, native macOS, ARM64 hardware
+and separate devices. Invitation pairing, automatic discovery,
 and interrupted upgrade recovery remain outside this rehearsal.
