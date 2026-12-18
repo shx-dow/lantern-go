@@ -1,0 +1,60 @@
+# Alpha.8 upgrade and rollback rehearsal
+
+18 December 2026 · Passed on Windows amd64 and Ubuntu under WSL amd64.
+Each run used two foreground daemons on one host. The Windows and Linux pairs
+ran separately. The candidate was a local build of [merged main](https://github.com/shx-dow/lantern-go/commit/1e7d0ff478db76f97dc7b773e4769e392a16de33).
+
+## Results
+
+| Stage | Peer A | Peer B | Windows | Linux |
+| --- | --- | --- | --- | --- |
+| Establish trust and save both profiles | alpha.8 | alpha.8 | Pass | Pass |
+| Upgrade one peer | main | alpha.8 | Pass | Pass |
+| Upgrade both | main | main | Pass | Pass |
+| Restart with existing state | main | main | Pass | Pass |
+| Run old binaries against upgraded state | alpha.8 | alpha.8 | Pass | Pass |
+| Restore saved alpha.8 state directories | alpha.8 | alpha.8 | Pass | Pass |
+| Import encrypted alpha.8 identity archives into empty state directories | main | main | Pass | Pass |
+
+Each stage checked both directions. Peer IDs, aliases, read-write tiers,
+per-peer writable roots, device names and shared directories stayed consistent.
+The configuration files remained unchanged. Existing bearer tokens survived
+the in-place changes and snapshot rollback. Identity import used fresh tokens.
+
+## Procedure
+
+1. Verify the [alpha.8 release](https://github.com/shx-dow/lantern-go/releases/tag/v0.1.0-alpha.8)
+   archives against SHA256SUMS. Build main with CGO disabled and
+   `go build -trimpath -o <candidate> ./cmd/lantern`.
+2. Give each daemon a disposable state directory, JSON config, separate
+   loopback HTTP port and fixed P2P port. Use LAN mode and supply the first
+   peer's loopback multiaddress to the second. Enable writes to the share
+   and narrow each peer's grant to its inbox using reciprocal `POST /v1/trust`
+   requests. Keep these grants throughout the rehearsal.
+3. For each row inspect status and trust over the authenticated HTTP API.
+   Read an 8 KiB fixture, push a file and compare bytes and SHA-256, verify
+   a push outside the inbox is refused without creating a file, overwrite
+   a directory and check that the old entry disappears, then fetch a share
+   code and require a successful terminal state and matching contents.
+4. Stop both processes between rows. After the first row copy each complete
+   state directory and use alpha.8 identity export with a temporary passphrase.
+   For the last two rows restore the snapshot and import the archive separately.
+   Keep machine configuration and startup flags constant. Discard the profiles
+   and backups after testing.
+
+## SHA-256 evidence
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Windows alpha.8 ZIP | `e2cbc2883ae13ded1a472a9d41588663e567d481574d807a066922ea9a13b146` |
+| Windows main binary, Go 1.27.0 | `53da51ef8d2ebe6c5d3dc966fd85edd3f7ff6683d5d5e03df651570e4dbfce47` |
+| Linux alpha.8 tar.gz | `ed667b5b4029119f79609ebda43f8d6b43f7c57b7af4db019dc81cb0ce673870` |
+| Linux main binary, Go 1.26.12 | `e7a14ed720651dbec3ade60e8539e8cbdd36774ae165c0a17d17bf262b303d64` |
+
+## Remaining beta evidence
+
+All replacements finished before downgrade. Clear any unresolved recovery
+using the journal-aware version before considering rollback. Alpha.8 predates
+that journal. Repeat with release workflow artifacts, installed services,
+native macOS and separate devices. Invitation pairing, automatic discovery,
+and interrupted upgrade recovery remain outside this rehearsal.

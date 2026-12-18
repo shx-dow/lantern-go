@@ -69,7 +69,8 @@ silently inherit a pass.
 
 ### P0
 
-1. **Rehearse alpha.8 upgrade and recovery.** Release maintainer. Use the
+1. **Rehearse alpha.8 upgrade and recovery.** [Local Windows and Linux results](alpha8-upgrade.md)
+   passed on merged main. Release maintainer. Use the
    existing manual release workflow with dry run enabled on the chosen main
    commit. In disposable profiles, run alpha.8 setup, pair two devices, grant
    one limited writable directory and export the identity. Upgrade one device,
