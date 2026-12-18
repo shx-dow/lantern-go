@@ -2,8 +2,9 @@
 
 ## Status
 
-Lantern is pre-alpha. Releases are alpha only, with no supported versions and
-no compatibility promise, so treat it as experimental software.
+Lantern is pre-alpha. Alpha builds are experimental and have no support
+window or compatibility guarantee. The [beta policy](#beta-support)
+takes effect when the first beta is published. A dry run does not start support.
 
 ## Reporting a vulnerability
 
@@ -75,7 +76,81 @@ encrypted, authenticated transport.
 beyond `read` by default, but it has no natural end point. Revoke one you no
 longer want with `lantern trust remove <peer-id>`.
 
+## Dependency advisory review
+
+[GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) affects the Kademlia
+distributed hash table (DHT) used for discovery. On 18 December 2026,
+`govulncheck` reported the dependency at v0.43.1 as reachable. The Go
+database lists no fixed version. Discovery may fail even when the other
+device is online. Use `lantern doctor --probe-peers` and, if needed,
+configure a [static peer](README.md#static-peers) with a verified peer ID
+and reachable address. This provides another way to connect. It does not
+fix the DHT dependency.
+
+CI warns on this ID and fails on other reachable advisories or scanner
+errors. The release maintainer must reassess the exception before each
+release and whenever the DHT dependency changes. Record the decision in
+the release review. If a fix becomes available, update the dependency,
+rerun discovery and transfer tests, and remove the exception. Until then,
+publishing requires explicit maintainer acceptance of the availability risk
+or a verified mitigation.
+
+## Beta support
+
+Only the latest published beta receives fixes during the beta period.
+Support begins at publication and ends when a newer beta or stable release
+supersedes it. Fixes ship in a new release. We do not backport to older
+betas or alphas. Reports from any version are welcome through the private
+channel above. There is no guaranteed response time.
+
+| Target | Initial beta scope |
+| --- | --- |
+| Windows amd64 and Linux amd64 | Foreground daemon, CLI, HTTP v1 and MCP on the OS versions verified and listed in the release notes |
+| macOS amd64 and arm64, Windows arm64, Linux arm64 | Experimental until native package tests pass and release notes explicitly add support |
+| Background services | Experimental on each platform until install, restart, upgrade and removal are verified there |
+
+Each beta's release notes must identify tested OS versions, supported
+architectures, known limitations and migration steps. A downloadable
+archive alone does not qualify a platform for support. The write path
+remains independently unaudited.
+
 ## Version compatibility
+
+Use matching versions of the CLI, MCP server, daemon and peers. For rolling
+upgrades, test adjacent betas together and upgrade one device at a time.
+Mixed versions are a migration path only. For the first beta, the tested
+starting point is `v0.1.0-alpha.8`. Earlier alphas have no direct upgrade
+guarantee.
+
+| Interface | Policy within the beta series |
+| --- | --- |
+| Peer transfers | Keep authentication, permissions and digest checks in force. Reject unsupported operations clearly. Never relax access to accommodate an older peer. |
+| Configuration and identity | Preserve documented settings, peer IDs, pairings, tiers and writable roots. Document migrations and recovery steps before changing stored formats. A migration must never broaden a grant. |
+| HTTP v1 | Keep documented routes, required inputs and response field types compatible. New routes and optional fields may be added. Clients should tolerate unknown response fields. |
+| CLI and MCP | Preserve documented commands, flags, JSON field meanings and MCP tool names and required arguments. Human-readable text, logs and internal Go packages may change. |
+
+For an incompatible change, document the affected versions, replacement
+and migration steps in advance and retain the previous interface for at
+least one beta where safe. An urgent security fix may require an immediate
+break. Release notes must explain the minimum compatible version and upgrade
+order. The first beta establishes this baseline. The former Python SDK and
+built-in browser sharing page are outside it.
+
+### Upgrade and rollback
+
+Finish active transfers, export the encrypted identity and stop the daemon.
+Keep a private snapshot of its state directory, configuration and service
+flags. An identity export alone omits the token and machine settings. Keep
+separate backups of shared files. Verify the new archive's checksum before
+starting it. Confirm peer IDs, grants and writable roots before resuming writes.
+
+To roll back, first resolve any pending directory replacement with the
+journal-aware version. Alpha.8 cannot process the recovery journal. If
+recovery is unresolved, stop and preserve the state and candidate trees for
+review. Otherwise stop the daemon, preserve its current state and restore the
+matching snapshot, configuration and old binary. Check for grants revoked
+since the snapshot and reapply those restrictions before reconnecting peers.
+Restoring a profile does not undo transfers.
 
 For pushes between older builds, upgrade sending devices first. A sender
 that predates mandatory digests cannot push to a receiver that enforces them.

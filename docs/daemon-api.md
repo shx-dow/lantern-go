@@ -3,6 +3,10 @@
 Use the [OpenAPI contract](../api/openapi.yaml) for routes, request fields,
 response schemas, and limits.
 
+The [beta compatibility policy](../SECURITY.md#version-compatibility) covers
+HTTP v1 and MCP. Ignore unfamiliar response fields and send only documented
+request fields. Use matching client and daemon versions during normal operation.
+
 Set the bearer token for these loopback examples using the token file in your
 daemon's data directory:
 
