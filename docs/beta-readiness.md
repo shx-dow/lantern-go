@@ -1,0 +1,153 @@
+# Lantern beta readiness
+
+**17 December 2026 · Hold beta.** Prepare a candidate from reviewed main and
+test the packaged upgrade from alpha.8 first. The strongest evidence covers
+automated permission and integrity checks. The largest uncertainty is how
+installed devices behave across a version change, a restart or an interrupted
+directory replacement.
+
+**Beta blocker — automatic recovery implemented, packaged evidence pending.**
+[Crash tests](crash-recovery.md) reproduced a missing destination during
+directory replacement on Windows and Linux, with the old tree under a backup
+name. The working tree now records each replacement in a private journal,
+restores the verified original or keeps the verified completed replacement
+automatically on restart and before writes, and preserves ambiguous candidates
+with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
+Packaged daemon restarts, native macOS, real volume exhaustion and power-loss
+durability remain to verify before closing the blocker.
+
+## Baseline and scope
+
+Reviewed [main at 20e9a55](https://github.com/shx-dow/lantern-go/commit/20e9a556c3f5eb972ec6ff9737735bcd0f0785b7),
+55 commits beyond [v0.1.0-alpha.8](https://github.com/shx-dow/lantern-go/releases/tag/v0.1.0-alpha.8)
+(`ff4bd72`). The [comparison](https://github.com/shx-dow/lantern-go/compare/v0.1.0-alpha.8...20e9a55)
+includes changes to LAN discovery, idle-peer lookup, whole-file verification
+for multi-range downloads, identity import rollback, Windows service detection
+and MCP transfer confirmation. Published alpha.8 users do not have those changes.
+The Python SDK and built-in browser sharing page were removed. Explain both
+removals and the CLI or HTTP alternatives in upgrade notes.
+
+The tracker returned no open issues. Open PRs covered the
+[landing page](https://github.com/shx-dow/lantern-go/pull/175) and
+[dependencies](https://github.com/shx-dow/lantern-go/pull/171).
+Neither is included in this baseline. Recheck dependency changes on the
+selected candidate. A clean issue queue cannot establish release quality.
+
+### Checks observed
+
+| Evidence | Result | Scope |
+| --- | --- | --- |
+| Windows amd64, Go 1.27.0, `go test -count=1 -timeout 5m ./...` | 18 packages passed, one without tests | Default environment, no live LAN opt-in or local race run. Package success can include skips. |
+| `go vet ./...` and `go mod verify` | Both passed locally | Static checks and module cache integrity |
+| [Main CI](https://github.com/shx-dow/lantern-go/actions/runs/49482875759) | Passed | [Workflow](../.github/workflows/ci.yml) runs vet, normal and race tests on Ubuntu, macOS and Windows with LAN tests enabled. Each job runs on one host. |
+| [Fuzz](https://github.com/shx-dow/lantern-go/actions/runs/50023885282) | Passed | Protocol, crypto and P2P targets in the [fuzz workflow](../.github/workflows/fuzz.yml) |
+| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/49482875649) | Passed under existing policy | [Workflow](../.github/workflows/vulncheck.yml) allows GO-2024-3218 and GO-2026-6278. Reassess both exceptions before tagging. |
+
+This was an internal review of code, tests, workflows and release history.
+No independent audit, release dispatch, live cross-device trial, installed
+service upgrade or power-loss test was performed. No production-readiness
+claim follows from these results.
+
+## What is already covered
+
+| Area | Evidence in the repository | Remaining question |
+| --- | --- | --- |
+| Identity and pairing | [Mutual pairing](../internal/daemon/pairing_e2e_test.go), [restored pairing](../internal/daemon/identity_restore_e2e_test.go), [token handling](../internal/daemon/auth_test.go) | Does an installed upgrade preserve identity and grants, including after rollback? |
+| Authorization | [On-wire access tests](../internal/daemon/access_e2e_test.go) cover default read access, tier changes, daemon write gate, per-peer roots and restart. | Active revocation now has file and tree regression tests. Confirm on packaged builds. |
+| File placement | [Write tests](../internal/p2p/fswrite_test.go) and [internal review tests](../internal/p2p/audit_write_test.go) cover confinement, overwrite consent, truncation and concurrent writes. [Private-root permissions and hard-link preservation](write-path-review.md#filesystem-verification-after-the-revocation-change) passed on NTFS and ext4. [Journaled crash recovery](crash-recovery.md) passed focused race tests on NTFS and ext4. | Native macOS and second-account Windows checks remain open. Verify automatic recovery on packaged daemon restarts and real power loss. |
+| Integrity and recovery | [Digest tests](../internal/p2p/digest_test.go), [whole-file reads](../internal/p2p/read_digest_test.go) and [resume state](../internal/storage/resume_test.go) | Does a retry after a real disconnect produce the expected bytes and an accurate final status? |
+| Discovery | [Paired lookup](../internal/p2p/rendezvous_paired_test.go) and pairing tests exercise discovery. | Can separate hosts reconnect after sleep, address change or restart without pairing again? |
+| API and agents | [Contract checks](../api/openapi_test.go) check references, responses and route parity. [MCP tests](../internal/mcpserver/transfer_test.go) cover transfer handling. | Can older clients interpret candidate responses and handle unsupported operations clearly? Route parity alone cannot answer this. |
+| Distribution | [Release workflow](../.github/workflows/release.yml) builds amd64 and arm64 for Linux, macOS and Windows, checks SHA256SUMS and runs the Linux amd64 binary. | Can users run each advertised archive, install a service, upgrade and uninstall it? |
+
+## Proposed GitHub backlog
+
+These are draft issues. P0 blocks candidate sign-off. P1 blocks public beta
+unless the maintainer explicitly narrows the advertised scope. P2 is follow-up.
+Record results against a commit and archive checksum so a later build cannot
+silently inherit a pass.
+
+### P0
+
+1. **Rehearse alpha.8 upgrade and recovery.** Release maintainer. Use the
+   existing manual release workflow with dry run enabled on the chosen main
+   commit. In disposable profiles, run alpha.8 setup, pair two devices, grant
+   one limited writable directory and export the identity. Upgrade one device,
+   then both. Compare peer IDs, tiers, roots, service flags and effective
+   access after restart. Exercise rollback from a saved profile. Pass when
+   state survives or a documented recovery restores it without expanding access.
+   Record mixed-version outcomes for reads, pushes and share codes in both directions.
+2. **Review receiver permissions and replacement safety.** [Internal review and open decisions](write-path-review.md). Daemon and P2P
+   maintainers. Map CLI, HTTP and MCP requests to receiver-side checks. Review
+   file and directory behavior with writes disabled, read-only access, narrowed
+   roots, revoked grants, concurrent requests and existing destinations. Record
+   the policy for in-flight transfers. Pass when refusals preserve existing
+   content, new requests respect revocation, and only explicitly approved
+   replacements succeed. Add regression tests for uncovered cases. Document
+   filesystem assumptions and disposition both vulnerability-check exceptions
+   with an owner and review date. Report sensitive findings privately under
+   the [security policy](../SECURITY.md).
+3. **Verify recovery and truthful completion.** [Test results and open blocker](crash-recovery.md). Transfer maintainers. On
+   disposable data interrupt a multi-range read, share-code fetch, file push
+   and directory overwrite during transfer and finalization. Include a full
+   destination volume and daemon restart. Compare a precomputed SHA-256 file
+   manifest before and after retry. Pass when failure never reports success,
+   existing data stays recoverable, incomplete content is never presented as
+   final, and retained resume data is either reusable or safely discarded.
+   Check CLI exit status, HTTP result and MCP response against disk. The
+   working tree now includes automatic journaled directory recovery with
+   repeated-recovery and conflict tests on Windows and ext4; packaged restarts,
+   real volume exhaustion and native macOS remain to verify.
+
+### P1
+
+4. **Run the packaged device matrix.** Platform maintainers. Use Windows ↔
+   Linux, macOS ↔ Linux and Windows ↔ macOS with roles reversed. On each pair,
+   test fresh pairing, idle lookup, read, share code, authorized file and tree
+   push, denied push, restart and reconnect after a network change. Include a
+   separate-network trial for any advertised remote connectivity. Record
+   discovery method and manual intervention. Require all claimed paths to pass.
+   For each of the six archives verify checksum, version and startup on the
+   matching architecture. Exercise service install, status, restart and removal
+   per supported OS. Mark untested targets experimental or omit them.
+5. **Publish the beta support contract.** Maintainer. Decide the supported
+   OS/architecture list, version window, config migration and rollback rules,
+   mixed-peer behavior and compatibility expectations for CLI JSON, HTTP v1
+   and MCP. Compare [OpenAPI](../api/openapi.yaml) with alpha.8, including
+   pairing redemption and trust updates. Capture representative old-client
+   requests as fixtures. Unsupported combinations must fail clearly without
+   changing stored grants or files. Update [README](../README.md),
+   [API examples](daemon-api.md), security policy and release notes together.
+
+### P2
+
+6. **Arrange independent write-path review.** Agree on reviewer, scope,
+   revision, remediation and retest evidence. Keep the unaudited disclosure
+   until supported by that evidence. Proposed as a separate milestone unless
+   the maintainer makes it a beta prerequisite.
+7. **Automate repeatable release trials.** Turn the upgrade fixtures, native
+   archive startup checks and recovery scenarios above into repeatable jobs.
+   Track duration, skipped cases and intermittent failures across candidates.
+
+## Release decision
+
+1. **Candidate rehearsal.** Pick one SHA and run the dry build. Start with
+   Windows and Linux using alpha.8 on one side. Run issues 1–3 first, then
+   expand to issue 4. Use a further alpha if fixes need wider field testing.
+2. **Review.** Attach a result for each case using the record below. Require
+   passing CI, fuzz and vulnerability checks on the candidate, all P0 cases
+   passed, P1 complete for the published scope and zero unresolved critical
+   defects, unauthorized writes, data loss or false success reports. Rerun
+   affected cases after fixes. Missing evidence stays open.
+3. **Public beta.** With maintainer sign-off, publish `v0.1.0-beta.1` as a
+   prerelease, verify downloaded checksums and version, and update the
+   landing page status. Keep independent audit status distinct from the
+   release label. If verification fails, pause rollout and publish recovery
+   instructions based on the tested rollback.
+
+| SHA / archive hash | OS, CPU, filesystem | Peer versions and roles | Case / expected result | Observed result / evidence | Owner / disposition |
+| --- | --- | --- | --- | --- | --- |
+| Pending | Windows ↔ Linux | alpha.8 → candidate | Upgrade one peer, preserve ID and limited grant | Unrun | Release maintainer |
+
+Use sanitized logs and fixture hashes. Exclude tokens, invitation codes,
+identity archives and private user paths from public reports.

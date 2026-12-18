@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,6 +200,9 @@ func TestFSWriteCreatesMissingParents(t *testing.T) {
 // writeTruncated speaks the write protocol by hand so it can lie about
 // ContentLen and hang up mid-body, which the WriteFS client cannot do.
 func writeTruncated(ctx context.Context, from *Node, pi peer.AddrInfo, path string, claim int64, body []byte) (string, error) {
+	if err := from.Host.Connect(ctx, pi); err != nil {
+		return "", err
+	}
 	s, err := from.Host.NewStream(ctx, pi.ID, FSProtocolID)
 	if err != nil {
 		return "", err
@@ -207,21 +211,31 @@ func writeTruncated(ctx context.Context, from *Node, pi peer.AddrInfo, path stri
 	if err := s.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return "", err
 	}
-	if err := protocol.WriteMetadata(s, FSRequest{Op: OpWrite, Path: path, ContentLen: claim}); err != nil {
+	req := FSRequest{Op: OpWrite, Path: path, ContentLen: claim, Overwrite: true,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
+	if err := protocol.WriteMetadata(s, req); err != nil {
 		return "", err
 	}
 	var ack FSResponse
 	if err := protocol.ReadMetadata(s, &ack); err != nil {
 		return "", err
 	}
-	if ack.Error != "" {
-		return "", fmt.Errorf("remote: %s", ack.Error)
+	if ack.Error != "" || !ack.Ready {
+		return "", fmt.Errorf("receiver never accepted the body: %s", ack.Error)
 	}
 	if err := protocol.WriteFull(s, body); err != nil {
 		return "", err
 	}
-	// Hang up without the promised bytes.
-	return "", s.Close()
+	// End the body early but keep reading until the handler has cleaned up.
+	if err := s.CloseWrite(); err != nil {
+		return "", err
+	}
+	var result FSResponse
+	if err := protocol.ReadMetadata(s, &result); err != nil {
+		return "", err
+	}
+	_, err = io.Copy(io.Discard, s)
+	return result.Error, err
 }
 
 // A write that dies mid-flight must leave neither a partial destination nor
@@ -233,8 +247,9 @@ func TestFSWriteLeavesNoDebrisOnTruncation(t *testing.T) {
 	// Claim 500 bytes but send 10, then hang up.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	writeTruncated(ctx, requester, pi, filepath.Join(root, "partial.txt"), 500, []byte("0123456789"))
-	time.Sleep(300 * time.Millisecond) // let the server notice the hangup
+	if msg, err := writeTruncated(ctx, requester, pi, filepath.Join(root, "partial.txt"), 500, []byte("0123456789")); err != nil || msg == "" {
+		t.Fatalf("expected a receiver refusal, got %q, %v", msg, err)
+	}
 
 	dst := filepath.Join(root, "partial.txt")
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
@@ -244,10 +259,8 @@ func TestFSWriteLeavesNoDebrisOnTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range ents {
-		if filepath.Ext(e.Name()) == "" && len(e.Name()) > 12 && e.Name()[:12] == ".lantern-push" {
-			t.Fatalf("temp file left behind: %s", e.Name())
-		}
+	if len(ents) != 0 {
+		t.Fatalf("unexpected files after truncation: %v", ents)
 	}
 }
 

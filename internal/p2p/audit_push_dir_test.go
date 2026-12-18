@@ -533,7 +533,7 @@ func TestFSDirOverwriteChecksDestinationAfterReceiptValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer staged.Close()
-	_, err = expandArchive(staged.Path, dest, writePerm{dir: 0o700, file: 0o600}, true, func([]FSEntry) error {
+	_, err = expandArchive(staged.Path, dest, writePerm{dir: 0o700, file: 0o600}, true, &WritePolicy{}, func([]FSEntry) error {
 		return os.Mkdir(dest, 0o700)
 	})
 	if err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {

@@ -60,6 +60,53 @@ func TestTierOrderingAndCapabilities(t *testing.T) {
 	}
 }
 
+func TestPendingWriteGrantLifetime(t *testing.T) {
+	s, err := NewTrustStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := TrustSpec{PeerID: "peer-1", Tier: string(TierReadWrite)}
+	if _, err := s.Add(spec); err != nil {
+		t.Fatal(err)
+	}
+	_, grant, _ := s.writeEntry(spec.PeerID)
+	if _, err := s.SetAlias(spec.PeerID, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	s.save = func() error { return os.ErrPermission }
+	if _, err := s.SetTier(spec.PeerID, string(TierRead)); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	s.save = nil
+	if err := grant.publish(func() error { return nil }); err != nil {
+		t.Fatalf("alias or failed change invalidated grant: %v", err)
+	}
+	assertRevoked := func(old *writeGrant) {
+		t.Helper()
+		if err := old.publish(func() error {
+			t.Fatal("revoked grant permitted placement")
+			return nil
+		}); err == nil {
+			t.Fatal("missing revocation error")
+		}
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "inbox")
+	mkdirAll(t, sub)
+	if _, err := s.SetWritableRoots(spec.PeerID, []string{sub}, []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	assertRevoked(grant)
+	_, grant, _ = s.writeEntry(spec.PeerID)
+	if _, err := s.Remove(spec.PeerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(spec); err != nil {
+		t.Fatal(err)
+	}
+	assertRevoked(grant)
+}
+
 func TestAddDefaultsToReadOnly(t *testing.T) {
 	s, err := NewTrustStore(t.TempDir())
 	if err != nil {
