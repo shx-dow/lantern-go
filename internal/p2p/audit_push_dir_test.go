@@ -507,7 +507,9 @@ func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "big")
-	entries, digest, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false)
+	// Flushing 900 files can exceed fsCtx's 10 seconds on Windows CI.
+	// Let the normal stream idle timeout bound the wait for the receipt.
+	entries, digest, _, err := requester.WriteDirFS(t.Context(), pi, dest, archive, false)
 	if err != nil {
 		t.Fatalf("a tree whose receipt needs more than one frame should still land: %v", err)
 	}
