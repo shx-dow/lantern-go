@@ -1118,6 +1118,29 @@ var beforePlace = func(string) {}
 // Isolated subprocess tests interrupt the final move after backup.
 var publishExpandedTree = storage.PublishDirIfAbsent
 
+// UnpackZip flushes each file. Flush directories from the leaves up so
+// their entries are durable before publishing the root or recording its ID.
+func syncStagedDirectories(stage string) error {
+	var dirs []string
+	if err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := storage.SyncDirectory(dirs[i]); err != nil {
+			return err
+		}
+	}
+	return storage.SyncDirectory(filepath.Dir(stage))
+}
+
 // expandArchive expands the verified archive at zipPath into the directory
 // dest, and returns what landed.
 //
@@ -1192,6 +1215,9 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 	if err := validateReceipt(entries); err != nil {
 		return nil, err
 	}
+	if err := syncStagedDirectories(stage); err != nil {
+		return nil, fmt.Errorf("sync expanded tree: %w", err)
+	}
 
 	err = pol.publish(func() error {
 		replacementMu.Lock()
@@ -1209,7 +1235,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 				return fmt.Errorf("place expanded tree: %w", err)
 			}
 			done = true
-			return nil
+			return storage.SyncDirectory(dir)
 		}
 
 		journal := pol.Journal
@@ -1294,10 +1320,16 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 			return cause
 		}
 
+		if err := journal.syncDir(dir); err != nil {
+			return restoreOriginal(fmt.Errorf("sync original backup: %w", err))
+		}
 		if err := publishExpandedTree(stage, dest); err != nil {
 			return restoreOriginal(fmt.Errorf("place expanded tree: %w", err))
 		}
 		done = true
+		if err := journal.syncDir(dir); err != nil {
+			return fmt.Errorf("sync replacement at %s: %w; backup and journal retained", dest, err)
+		}
 
 		if err := requireTreeIdentity(dest, staged); err != nil {
 			return fmt.Errorf("published tree at %s changed while it was placed: %w; previous tree remains at %s; recovery journal %s retained",

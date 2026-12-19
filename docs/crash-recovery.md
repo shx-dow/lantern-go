@@ -1,8 +1,9 @@
 # Interrupted transfer and crash recovery
 
-**P0 open.** Process recovery works with a durable journal. A [virtual power
-cut](#virtual-power-cut) left the destination missing on separate ext4
-volumes even after the packaged daemon restarted twice. A
+**Fixed in source and verified on Linux ext4.** The original dry-run package
+failed the [virtual power cut](#virtual-power-cut) on separate disks. The
+[updated build](#persistence-ordering-retest) passed the same scenario three
+times. Repeat with fresh release artifacts before publishing. A
 process exit during directory overwrite used to leave the destination missing,
 with the old tree only under a sibling `.lantern-replaced-*` name. Lantern now
 records each intended directory replacement in a private journal and reconciles
@@ -170,21 +171,43 @@ and staged tree. On the third run the original backup matched the expected
 SHA-256 before and after a second restart. Do not infer ownership from a
 temporary filename or delete these candidates automatically.
 
-**Exit criteria.** Make the journal and newly created parent directories
-durable before the first move. Ensure the replacement data and directory
-changes are durable before retiring the backup or journal. Handle flush
-failures explicitly. Repeat both persistence orders, including interruption
-during restoration. Require either a verified destination or an explicit
-recovery refusal that preserves all candidates.
+### Persistence ordering retest
+
+On 19 December 2026 we rebuilt both the test binary and the daemon locally
+for Linux amd64 and reran the two-disk VM procedure. The changes flush
+extracted files, then staging directories from the leaves up. After writing
+the journal, the receiver syncs its directory and the state directory before
+moving the original. It syncs the shared parent after each move, before
+discarding a verified backup and before clearing the journal. Rollback and
+startup recovery also persist the restored name before retiring the record.
+
+| Guest power cut | Updated result |
+| --- | --- |
+| Between moves, shared disk flushed alone | Restored original on three fresh disk pairs |
+| Between moves, state alone, both or neither explicitly flushed | Restored original in each case |
+| After placement, with and without an explicit guest flush | Replacement present in both cases |
+| Second interruption during restoration | Original present after two more boots |
+
+To repeat the second interruption, boot the interrupted disks and run the
+same helper with phase `restore` before starting the daemon. On exit 77,
+cut guest power again without flushing. After reboot the rebuilt daemon
+logged `kept-original`, removed the verified stage and retained the original
+contents. The next boot also returned the original contents.
+
+All three disk exhaustion cases passed again on the ext4 guest. The
+[regression tests](../internal/p2p/crash_recovery_test.go) inject failures
+at journal publication, backup, replacement, cleanup and restoration. They
+check the returned error, surviving content and repeat recovery.
 
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and Windows power cuts, installed service recovery,
   physical drive behavior and network loss between separate devices remain
   unverified.
-- The journal file is atomically written and flushed before rename, but the
-  containing directory is not explicitly fsynced; sudden power loss can still
-  lose a recently published journal rename or file system metadata.
+- Windows requests write-through moves for directory publication and private
+  file replacement. Directory sync is a no-op there. Recursive deletion and
+  other metadata changes have no equivalent explicit barrier in this code.
+  The ext4 result cannot establish NTFS or APFS power-loss durability.
 - Abrupt process exit can still bypass temporary-file cleanup for an orphaned
   `.lantern-push-*` archive file. Recovery acts only on paths named in the
   private journal after identity validation; it never deletes files merely by

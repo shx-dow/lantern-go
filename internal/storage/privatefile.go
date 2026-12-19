@@ -36,7 +36,7 @@ func WritePrivateFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temporary file: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := publishPrivateFile(tmpPath, path); err != nil {
 		return fmt.Errorf("publish %s: %w", path, err)
 	}
 	return nil

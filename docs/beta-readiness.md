@@ -6,17 +6,18 @@ automated permission and integrity checks. The largest uncertainty is how
 installed devices behave across a version change, a restart or an interrupted
 directory replacement.
 
-**Beta blocker.** [Virtual power cuts](crash-recovery.md#virtual-power-cut)
-left the destination missing on three separate-disk trials. The packaged
-daemon accepted requests after restart. Real Linux disk exhaustion tests
-passed for file reception, archive extraction and journal writes.
+**Rebuild required before beta.** The initial package failed three
+separate-disk power cuts. The [updated Linux build](crash-recovery.md#persistence-ordering-retest)
+passed all three repeats, including a separate test of interruption during
+recovery. Real Linux disk exhaustion tests passed for file reception,
+archive extraction and journal writes.
 [Crash tests](crash-recovery.md) reproduced a missing destination during
 directory replacement on Windows and Linux, with the old tree under a backup
 name. The working tree now records each replacement in a private journal,
 restores the verified original or keeps the verified completed replacement
 automatically on restart and before writes, and preserves ambiguous candidates
 with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
-Verify persistence ordering across filesystems before closing the blocker.
+Repeat the rehearsal with new release packages before closing the blocker.
 
 ## Baseline and scope
 
@@ -99,8 +100,8 @@ silently inherit a pass.
    final, and retained resume data is either reusable or safely discarded.
    Check CLI exit status, HTTP result and MCP response against disk. The
    working tree now includes automatic journaled directory recovery with
-   repeated-recovery and conflict tests on Windows and ext4. Resolve the
-   separate-volume power-cut failure and repeat on supported platforms.
+   repeated-recovery and conflict tests on Windows and ext4. Repeat the
+   separate-volume power-cut checks on supported platforms.
 
 ### P1
 
