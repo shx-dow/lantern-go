@@ -50,6 +50,18 @@ func TestTransferCrashHelper(t *testing.T) {
 	}
 	root := os.Getenv("LANTERN_TEST_CRASH_ROOT")
 	switch phase {
+	case "restore":
+		journal, err := OpenRecoveryJournal(os.Getenv("LANTERN_TEST_CRASH_STATE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		recoveryCheckpoint = func(step string) {
+			if step == "restored" {
+				os.Exit(crashExit)
+			}
+		}
+		_, err = journal.Recover([]string{root})
+		t.Fatalf("missed restore checkpoint: %v", err)
 	case "file", "tree", "full", "file-placed", "tree-placed":
 		policy := writePolicy(root, 0)
 		stateDir := os.Getenv("LANTERN_TEST_CRASH_STATE")
@@ -360,6 +372,96 @@ func recordRecoveryFixture(t *testing.T, journal *RecoveryJournal) (root string,
 	}
 	entry.ID = id
 	return root, entry
+}
+
+func TestReplacementSyncFailure(t *testing.T) {
+	for _, phase := range []string{"journal", "state", "backup", "replacement", "cleanup"} {
+		t.Run(phase, func(t *testing.T) {
+			root, state := t.TempDir(), t.TempDir()
+			dest := filepath.Join(root, "target")
+			if err := os.Mkdir(dest, 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dest, "old.txt"), "original")
+			j, err := OpenRecoveryJournal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Fail one barrier. A subsequent rollback may sync successfully.
+			parentSyncs := 0
+			failed := false
+			j.syncDir = func(path string) error {
+				step := "journal"
+				switch filepath.Base(path) {
+				case filepath.Base(state):
+					step = "state"
+				case filepath.Base(root):
+					parentSyncs++
+					step = map[int]string{1: "backup", 2: "replacement", 3: "cleanup"}[parentSyncs]
+				}
+				if !failed && step == phase {
+					failed = true
+					return errors.New("injected sync error")
+				}
+				return storage.SyncDirectory(path)
+			}
+			client, pi := fsPairWith(t, root, policyWithJournal(root, j))
+			_, _, err = pushDirOver(t, client, pi, dest, true)
+			if err == nil || !strings.Contains(err.Error(), "injected sync error") {
+				t.Fatalf("expected sync failure at %s: %v", phase, err)
+			}
+			reopened, err := OpenRecoveryJournal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func() {
+				if phase == "replacement" || phase == "cleanup" {
+					checkRecoveredFile(t, filepath.Join(dest, "sub", "deep", "d.txt"), "deep")
+				} else {
+					checkRecoveredFile(t, filepath.Join(dest, "old.txt"), "original")
+				}
+			}
+			check()
+			if phase == "replacement" || phase == "cleanup" {
+				entries := readRecoveryEntries(t, reopened)
+				if len(entries) != 1 {
+					t.Fatal("lost recovery record before durable completion")
+				}
+				if phase == "replacement" {
+					checkRecoveredFile(t, filepath.Join(entries[0].Backup, "old.txt"), "original")
+				}
+			}
+			if _, err := reopened.Recover([]string{root}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			assertRecoveryNoWork(t, reopened, root)
+		})
+	}
+}
+
+func TestRestoreSyncFailureRetainsJournal(t *testing.T) {
+	j, err := OpenRecoveryJournal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, entry := recordRecoveryFixture(t, j)
+	if err := storage.PublishDirIfAbsent(entry.Dest, entry.Backup); err != nil {
+		t.Fatal(err)
+	}
+	j.syncDir = func(string) error { return syscall.EIO }
+	if _, err := j.Recover([]string{root}); err == nil {
+		t.Fatal("recovery succeeded despite a failed flush")
+	}
+	if len(readRecoveryEntries(t, j)) != 1 {
+		t.Fatal("lost record on failed restore sync")
+	}
+	checkRecoveredFile(t, filepath.Join(entry.Dest, "old.txt"), "original")
+	j.syncDir = storage.SyncDirectory
+	if _, err := j.Recover([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveryNoWork(t, j, root)
 }
 
 func TestRecoveryKeepsCompletedReplacement(t *testing.T) {

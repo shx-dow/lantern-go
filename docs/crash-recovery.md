@@ -1,6 +1,9 @@
 # Interrupted transfer and crash recovery
 
-**P0 implemented in the working tree; packaged evidence remains open.** A
+**Fixed in source and verified on Linux ext4.** The original dry-run package
+failed the [virtual power cut](#virtual-power-cut) on separate disks. The
+[updated build](#persistence-ordering-retest) passed the same scenario three
+times. Repeat with fresh release artifacts before publishing. A
 process exit during directory overwrite used to leave the destination missing,
 with the old tree only under a sibling `.lantern-replaced-*` name. Lantern now
 records each intended directory replacement in a private journal and reconciles
@@ -100,14 +103,111 @@ go vet ./...
 
 All passed.
 
+## Storage failure rehearsal, 19 December 2026
+
+The test binary used the Go source at `1babb87` plus the disk-full test.
+Recovery used the [Linux amd64 beta.1 dry-run package](alpha8-upgrade.md#packaged-beta1-dry-run).
+The production Go source matched the package revision.
+
+### Real disk exhaustion
+
+[TestDiskFullPush](../internal/p2p/disk_full_linux_test.go) exhausted real
+filesystem blocks during file reception, archive expansion and journal
+writing. All three operations reported ENOSPC, preserved the original bytes,
+and succeeded on retry after freeing space. The retry verified SHA-256 and
+an empty journal. This passed on an 8 MiB tmpfs in a private mount namespace
+and a 48 MiB ext4 guest disk. Two race-enabled runs passed on tmpfs.
+
+To repeat on Linux with user namespaces enabled, build outside the constrained
+volume and mount a fresh tmpfs only inside the test namespace.
+
+```sh
+set -eu
+work=$(mktemp -d)
+mkdir "$work/volume"
+go test -race -c -o "$work/p2p.test" ./internal/p2p
+unshare -Urm sh -ec '
+  mount -t tmpfs -o size=8M tmpfs "$1/volume"
+  LANTERN_TEST_DISPOSABLE_VOLUME="$1/volume" "$1/p2p.test" -test.run "^TestDiskFullPush$" -test.v
+' sh "$work"
+rm "$work/p2p.test"
+rmdir "$work/volume" "$work"
+```
+
+### Virtual power cut
+
+Use a disposable QEMU x86-64 guest with two fresh 48 MiB ext4 raw disks,
+writeback caching, a RAM-backed root, loopback enabled and no external network.
+Mount one disk at `/data` and the other at `/state` with `commit=120` to
+control the interval before background commits. These timings deliberately
+exercise different persistence orders. They do not measure failure frequency
+or physical drive cache behavior.
+
+1. Put a static Linux P2P test binary and the packaged daemon on the RAM disk.
+   Create `/state/recovery` and `/data/share/target`. Write the bytes
+   `original` without a newline to `target/old.txt`, then run `sync`.
+2. Run `TestTransferCrashHelper` alone with
+   `LANTERN_TEST_CRASH_PHASE=tree`, `LANTERN_TEST_CRASH_ROOT=/data/share`
+   and `LANTERN_TEST_CRASH_STATE=/state`. Exit 77 marks the point between
+   directory moves. Use `tree-placed` for the post-placement control.
+3. Apply the flush below, signal the host over serial and immediately kill
+   only the disposable VM process without guest shutdown. Boot from the
+   same disks. Start the packaged daemon with that state directory, share
+   and writes enabled. Wait for authenticated HTTP status before inspecting
+   the destination, backup, stage and journal.
+
+| Checkpoint | Guest flush before power cut | Result after startup |
+| --- | --- | --- |
+| Between moves | Neither volume explicitly flushed | Original present |
+| Between moves | Both volumes, `sync` | Daemon logged `restored-original`. Original present |
+| Between moves | Only state, `sync -f /state` | Daemon logged `kept-original`. Original present |
+| Between moves | Only shared files, `sync -f /data` | **Failed on three fresh disk pairs.** Daemon served requests with no destination |
+| After placement, before receipt | Neither explicitly flushed | Original present |
+| After placement, before receipt | Both volumes | Replacement present |
+
+In the failing case the state volume retained a temporary journal file
+without the published `journal.json`. The data volume retained the backup
+and staged tree. On the third run the original backup matched the expected
+SHA-256 before and after a second restart. Do not infer ownership from a
+temporary filename or delete these candidates automatically.
+
+### Persistence ordering retest
+
+On 19 December 2026 we rebuilt both the test binary and the daemon locally
+for Linux amd64 and reran the two-disk VM procedure. The changes flush
+extracted files, then staging directories from the leaves up. After writing
+the journal, the receiver syncs its directory and the state directory before
+moving the original. It syncs the shared parent after each move, before
+discarding a verified backup and before clearing the journal. Rollback and
+startup recovery also persist the restored name before retiring the record.
+
+| Guest power cut | Updated result |
+| --- | --- |
+| Between moves, shared disk flushed alone | Restored original on three fresh disk pairs |
+| Between moves, state alone, both or neither explicitly flushed | Restored original in each case |
+| After placement, with and without an explicit guest flush | Replacement present in both cases |
+| Second interruption during restoration | Original present after two more boots |
+
+To repeat the second interruption, boot the interrupted disks and run the
+same helper with phase `restore` before starting the daemon. On exit 77,
+cut guest power again without flushing. After reboot the rebuilt daemon
+logged `kept-original`, removed the verified stage and retained the original
+contents. The next boot also returned the original contents.
+
+All three disk exhaustion cases passed again on the ext4 guest. The
+[regression tests](../internal/p2p/crash_recovery_test.go) inject failures
+at journal publication, backup, replacement, cleanup and restoration. They
+check the returned error, surviving content and repeat recovery.
+
 ## Remaining evidence and limitations
 
-- Native macOS/APFS behavior, packaged or installed daemon restarts after an
-  interrupted replacement, real volume exhaustion during writes, network loss
-  between separate devices and power-loss durability remain to verify.
-- The journal file is atomically written and flushed before rename, but the
-  containing directory is not explicitly fsynced; sudden power loss can still
-  lose a recently published journal rename or file system metadata.
+- Native macOS/APFS and Windows power cuts, installed service recovery,
+  physical drive behavior and network loss between separate devices remain
+  unverified.
+- Windows requests write-through moves for directory publication and private
+  file replacement. Directory sync is a no-op there. Recursive deletion and
+  other metadata changes have no equivalent explicit barrier in this code.
+  The ext4 result cannot establish NTFS or APFS power-loss durability.
 - Abrupt process exit can still bypass temporary-file cleanup for an orphaned
   `.lantern-push-*` archive file. Recovery acts only on paths named in the
   private journal after identity validation; it never deletes files merely by

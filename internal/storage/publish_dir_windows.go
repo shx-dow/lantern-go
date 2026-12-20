@@ -9,6 +9,19 @@ import (
 
 // PublishDirIfAbsent atomically moves src to dst if dst is vacant.
 func PublishDirIfAbsent(src, dst string) error {
+	return moveWriteThrough(src, dst, 0)
+}
+
+func publishPrivateFile(src, dst string) error {
+	return moveWriteThrough(src, dst, windows.MOVEFILE_REPLACE_EXISTING)
+}
+
+// SyncDirectory has no portable Windows directory-handle equivalent.
+// Use write-through moves. Other metadata changes such as recursive
+// deletion do not have the same guarantee.
+func SyncDirectory(string) error { return nil }
+
+func moveWriteThrough(src, dst string, flags uint32) error {
 	from, err := directoryMovePath(src)
 	if err != nil {
 		return &os.LinkError{Op: "publish directory", Old: src, New: dst, Err: err}
@@ -17,7 +30,7 @@ func PublishDirIfAbsent(src, dst string) error {
 	if err != nil {
 		return &os.LinkError{Op: "publish directory", Old: src, New: dst, Err: err}
 	}
-	if err := windows.MoveFileEx(from, to, 0); err != nil {
+	if err := windows.MoveFileEx(from, to, flags|windows.MOVEFILE_WRITE_THROUGH); err != nil {
 		return &os.LinkError{Op: "publish directory", Old: src, New: dst, Err: err}
 	}
 	return nil

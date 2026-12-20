@@ -128,8 +128,9 @@ func (r RecoveryReport) String() string {
 // RecoveryJournal is the private persistent ledger of directory replacements
 // in a daemon state directory.
 type RecoveryJournal struct {
-	mu   sync.Mutex
-	path string
+	mu      sync.Mutex
+	path    string
+	syncDir func(string) error
 }
 
 // OpenRecoveryJournal returns the journal for stateDir. It does not create the
@@ -143,7 +144,8 @@ func OpenRecoveryJournal(stateDir string) (*RecoveryJournal, error) {
 		return nil, fmt.Errorf("resolve state directory: %w", err)
 	}
 	return &RecoveryJournal{
-		path: filepath.Join(abs, recoveryJournalDir, recoveryJournalFile),
+		path:    filepath.Join(abs, recoveryJournalDir, recoveryJournalFile),
+		syncDir: storage.SyncDirectory,
 	}, nil
 }
 
@@ -217,6 +219,14 @@ func (j *RecoveryJournal) saveLocked(state recoveryJournalState) error {
 	if err := storage.WritePrivateFile(j.path, data); err != nil {
 		return fmt.Errorf("write recovery journal: %w", err)
 	}
+	// The file was synced before rename. Persist its name and the recovery
+	// directory's entry before permitting a move on another filesystem.
+	if err := j.syncDir(dir); err != nil {
+		return fmt.Errorf("sync recovery journal directory: %w", err)
+	}
+	if err := j.syncDir(filepath.Dir(dir)); err != nil {
+		return fmt.Errorf("sync recovery state directory: %w", err)
+	}
 	return nil
 }
 
@@ -276,6 +286,11 @@ func (j *RecoveryJournal) forget(id string) error {
 	removed := false
 	for _, entry := range state.Entries {
 		if entry.ID == id {
+			// Includes rollback, where the restored name must survive even
+			// if the journal volume persists the removal immediately.
+			if err := j.syncDir(filepath.Dir(entry.Dest)); err != nil {
+				return fmt.Errorf("sync replacement parent before clearing journal: %w", err)
+			}
 			removed = true
 			continue
 		}
@@ -323,6 +338,9 @@ func (j *RecoveryJournal) Recover(allowedRoots []string) (RecoveryReport, error)
 		action, keep, changedEntry := j.recoverEntryLocked(entry, allowed, allowedErr)
 		report.Actions = append(report.Actions, action)
 		if changedEntry {
+			if err := j.syncDir(filepath.Dir(entry.Dest)); err != nil {
+				return report, fmt.Errorf("sync recovered directory before clearing journal: %w", err)
+			}
 			changed = true
 		}
 		if keep {
@@ -405,6 +423,9 @@ func (j *RecoveryJournal) recoverEntryLocked(entry recoveryEntry, allowedRoots [
 			recoveryCheckpoint("replacement-kept")
 			return action, false, true
 		case backupOriginal && !stage.exists:
+			if err := j.syncDir(filepath.Dir(entry.Dest)); err != nil {
+				return unresolved(fmt.Sprintf("sync replacement before backup cleanup: %v", err), entry.Dest, entry.Backup)
+			}
 			if err := os.RemoveAll(entry.Backup); err != nil {
 				return unresolved(fmt.Sprintf("completed replacement is at %s but the verified old tree %s could not be removed: %v",
 					entry.Dest, entry.Backup, err), entry.Dest, entry.Backup)
@@ -471,6 +492,9 @@ func (j *RecoveryJournal) recoverEntryLocked(entry recoveryEntry, allowedRoots [
 		if !restored {
 			return unresolved("restored original could not be verified at the destination"+
 				detailInspect(restoredErr), entry.Dest, existingPreserved(entry.Stage))
+		}
+		if err := j.syncDir(filepath.Dir(entry.Dest)); err != nil {
+			return unresolved(fmt.Sprintf("sync restored original: %v", err), entry.Dest, existingPreserved(entry.Stage))
 		}
 		recoveryCheckpoint("restored")
 		if stage.exists {
