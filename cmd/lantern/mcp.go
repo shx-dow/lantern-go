@@ -41,6 +41,13 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		return errors.New("usage: lantern mcp [--print-config] [--daemon-url URL] [--token-file FILE]")
 	}
 
+	if !*printConfig {
+		if *daemonURL != "" || *tokenFile != "" {
+			return errors.New("--daemon-url and --token-file only apply to --print-config")
+		}
+		return mcpserver.Serve(ctx, stdin, stdout)
+	}
+
 	// A value in the environment is what the shim itself would use, so the
 	// printed entry must name it too. Omitting an inherited setting would
 	// produce a config that only works in the shell that printed it.
@@ -53,11 +60,5 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		file = os.Getenv(lanternclient.TokenFileEnv)
 	}
 
-	if *printConfig {
-		return mcpserver.PrintConfig(stdout, mcpExecutable(), normalizeBaseURL(rawURL), file)
-	}
-	if rawURL != "" || file != "" {
-		return errors.New("--daemon-url and --token-file only apply to --print-config")
-	}
-	return mcpserver.Serve(ctx, stdin, stdout)
+	return mcpserver.PrintConfig(stdout, mcpExecutable(), normalizeBaseURL(rawURL), file)
 }

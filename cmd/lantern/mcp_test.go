@@ -79,6 +79,26 @@ func TestMCPPrintConfigNeverPrintsTheToken(t *testing.T) {
 	}
 }
 
+func TestMCPServeAcceptsDaemonEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LANTERN_DAEMON_TOKEN", "")
+	t.Setenv("LANTERND_TOKEN", "")
+	for _, tc := range []struct{ url, file string }{
+		{"http://127.0.0.1:46000", ""},
+		{"", path},
+		{"http://127.0.0.1:46000", path},
+	} {
+		t.Setenv("LANTERND_URL", tc.url)
+		t.Setenv(lanternclient.TokenFileEnv, tc.file)
+		if err := runMCP(t.Context(), nil, strings.NewReader(""), &bytes.Buffer{}); err != nil {
+			t.Errorf("serve with URL %q and file %q: %v", tc.url, tc.file, err)
+		}
+	}
+}
+
 func TestMCPRejectsArgumentsItCannotUse(t *testing.T) {
 	for _, args := range [][]string{
 		{"--print-config", "extra"},

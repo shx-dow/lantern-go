@@ -265,6 +265,19 @@ The [startup check](../cmd/lantern/mcp.go) applies the print-only flag
 restriction to inherited environment settings. The MCP trials used the
 default loopback URL and a temporary bearer token instead.
 
+### Lost receipt retest
+
+On 20 December 2026 locally rebuilt Windows and Linux amd64 senders passed
+all 15 controls and 30 interrupted cases above. The CLI, HTTP and MCP
+responses reported `push unconfirmed`, advised checking the destination
+before retrying and retained the underlying EOF. Explicit refusals remained
+distinct. All 30 retries with changed content and overwrite disabled were
+refused, and the destination hashes stayed unchanged.
+
+The MCP runs used both a custom loopback URL and a token file with no
+bearer token in the environment. Startup tests also covered each variable
+separately. The earlier dry-run packages still contain both issues.
+
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and Windows power cuts, installed service recovery,
@@ -283,5 +296,4 @@ default loopback URL and a temporary bearer token instead.
   sharing a writable root without that lock can still race the two renames;
   mismatched identities are then preserved and reported as unresolved rather
   than guessed.
-- Retest [lost push receipts](#lost-push-receipts) after improving the
-  diagnostic and restoring custom MCP daemon configuration.
+- Repeat the [lost receipt retest](#lost-receipt-retest) on fresh release packages.

@@ -2,11 +2,35 @@ package p2p
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/shx-dow/lantern-go/internal/protocol"
 )
+
+func TestLostPushReceipt(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		var wire bytes.Buffer
+		if partial {
+			if err := protocol.WriteMetadata(&wire, FSResponse{More: true, SHA256: "digest"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := readReceipt(&wire)
+		if !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "Check the destination before retrying") {
+			t.Fatalf("partial=%t: expected retry guidance and wrapped EOF, got %v", partial, err)
+		}
+	}
+	var wire bytes.Buffer
+	if err := protocol.WriteMetadata(&wire, FSResponse{Error: "destination exists"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readReceipt(&wire); err == nil || err.Error() != "remote: destination exists" {
+		t.Fatalf("receiver refusal changed: %v", err)
+	}
+}
 
 func TestReceiptStopsAtPageBudgetAndReportsTruncation(t *testing.T) {
 	// These entries fit in batches of 64. The full listing fits the entry

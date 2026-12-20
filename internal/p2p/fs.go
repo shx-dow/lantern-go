@@ -1530,7 +1530,7 @@ func readReceipt(s io.Reader) (FSResponse, error) {
 		}
 		var frame FSResponse
 		if err := protocol.ReadMetadata(s, &frame); err != nil {
-			return all, fmt.Errorf("read response: %w", err)
+			return all, fmt.Errorf("push unconfirmed. The receiver may have saved the data. Check the destination before retrying. Could not read the full receipt: %w", err)
 		}
 		if frame.Error != "" {
 			return all, fmt.Errorf("remote: %s", frame.Error)

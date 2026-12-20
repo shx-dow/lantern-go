@@ -19,10 +19,9 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. Static-peer trials bypassed discovery.
-2. [Lost receipt trials](crash-recovery.md#lost-push-receipts) found no
-   false success or silent overwrite in 30 cases. Explain the uncertain
-   outcome to callers and fix MCP startup with a custom daemon URL or token
-   file. Repeat the checks on the resulting packages.
+2. [Local retests](crash-recovery.md#lost-receipt-retest) passed for the
+   unconfirmed push diagnostic and MCP startup with a custom daemon URL
+   and token file. Repeat on fresh release packages after merge.
 3. Exercise NTFS power cuts for Windows support. Check private-root access
    from a second unprivileged account and record any skipped permission tests.
 4. Complete the advertised device matrix, including fresh pairing, idle
