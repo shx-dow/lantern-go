@@ -1,25 +1,50 @@
 # Lantern beta readiness
 
-**17 December 2026 · Hold beta.** Prepare a candidate from reviewed main and
-test the packaged upgrade from alpha.8 first. The strongest evidence covers
-automated permission and integrity checks. The largest uncertainty is how
-installed devices behave across a version change, a restart or an interrupted
-directory replacement.
+**20 December 2026 · Hold public beta.** Candidate `f1ce982` passed the
+[packaged upgrade and rollback trials](alpha8-upgrade.md#fresh-candidate-rehearsal).
+The [dry run](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
+verified six archives and skipped publication. The proposed initial scope is
+foreground Windows and Linux amd64 under the [beta policy](../SECURITY.md#beta-support).
 
-**Rebuild required before beta.** The initial package failed three
-separate-disk power cuts. The [updated Linux build](crash-recovery.md#persistence-ordering-retest)
-passed all three repeats, including a separate test of interruption during
-recovery. Real Linux disk exhaustion tests passed for file reception,
-archive extraction and journal writes.
+## Candidate decision
+
+| Check on f1ce982 | Result |
+| --- | --- |
+| [CI](https://github.com/shx-dow/lantern-go/actions/runs/50613421644) | Passed |
+| [Fuzz](https://github.com/shx-dow/lantern-go/actions/runs/50614415447) | Protocol, crypto and P2P passed a short run of 30 seconds per target |
+| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/50613421578) | Passed with one reachable advisory, GO-2024-3218 |
+| Upgrade and rollback | Seven stages each on Windows and WSL, plus five across their virtual network |
+
+Before sign-off, close these gaps against the candidate.
+
+1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
+   or verify a mitigation. Static-peer trials bypassed discovery.
+2. [Local retests](crash-recovery.md#lost-receipt-retest) passed for the
+   unconfirmed push diagnostic and MCP startup with a custom daemon URL
+   and token file. Repeat on fresh release packages after merge.
+3. Exercise NTFS power cuts for Windows support. Check private-root access
+   from a second unprivileged account and record any skipped permission tests.
+4. Complete the advertised device matrix, including fresh pairing, idle
+   discovery and reconnect after address changes. WSL shares a physical host
+   with Windows. Verify independent devices for any such claims.
+5. Check older client requests against the candidate and publish migration
+   and scope notes with the release. Keep other architectures, macOS and
+   background services experimental pending native verification.
+
+**Linux ext4 recovery verified.** The [fresh beta.1 package](crash-recovery.md#packaged-recovery-rehearsal)
+at `f1ce982` passed all three repeats of the previously failing separate-disk
+power cut. Interrupted restoration and disk exhaustion during file reception,
+archive extraction and journal writes also passed.
+
 [Crash tests](crash-recovery.md) reproduced a missing destination during
 directory replacement on Windows and Linux, with the old tree under a backup
 name. The working tree now records each replacement in a private journal,
 restores the verified original or keeps the verified completed replacement
 automatically on restart and before writes, and preserves ambiguous candidates
 with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
-Repeat the rehearsal with new release packages before closing the blocker.
+Native NTFS and APFS power cuts remain unverified.
 
-## Baseline and scope
+## Historical baseline and scope
 
 Reviewed [main at 20e9a55](https://github.com/shx-dow/lantern-go/commit/20e9a556c3f5eb972ec6ff9737735bcd0f0785b7),
 55 commits beyond [v0.1.0-alpha.8](https://github.com/shx-dow/lantern-go/releases/tag/v0.1.0-alpha.8)
@@ -91,7 +116,7 @@ silently inherit a pass.
    filesystem assumptions. Record the release maintainer's decision on
    GO-2024-3218 before tagging. Report sensitive findings privately under
    the [security policy](../SECURITY.md).
-3. **Verify recovery and truthful completion.** [Test results and open blocker](crash-recovery.md). Transfer maintainers. On
+3. **Verify recovery and truthful completion.** [Test results and limitations](crash-recovery.md). Transfer maintainers. On
    disposable data interrupt a multi-range read, share-code fetch, file push
    and directory overwrite during transfer and finalization. Include a full
    destination volume and daemon restart. Compare a precomputed SHA-256 file
@@ -101,7 +126,7 @@ silently inherit a pass.
    Check CLI exit status, HTTP result and MCP response against disk. The
    working tree now includes automatic journaled directory recovery with
    repeated-recovery and conflict tests on Windows and ext4. Repeat the
-   separate-volume power-cut checks on supported platforms.
+   separate-volume power-cut checks on NTFS and APFS.
 
 ### P1
 

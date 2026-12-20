@@ -2,9 +2,8 @@
 
 **Fixed in source and verified on Linux ext4.** The original dry-run package
 failed the [virtual power cut](#virtual-power-cut) on separate disks. The
-[updated build](#persistence-ordering-retest) passed the same scenario three
-times. Repeat with fresh release artifacts before publishing. A
-process exit during directory overwrite used to leave the destination missing,
+[fresh beta.1 package](#packaged-recovery-rehearsal) passed the same scenario
+three times. A process exit during directory overwrite used to leave the destination missing,
 with the old tree only under a sibling `.lantern-replaced-*` name. Lantern now
 records each intended directory replacement in a private journal and reconciles
 unfinished replacements automatically on restart before serving writes.
@@ -199,6 +198,86 @@ All three disk exhaustion cases passed again on the ext4 guest. The
 at journal publication, backup, replacement, cleanup and restoration. They
 check the returned error, surviving content and repeat recovery.
 
+### Packaged recovery rehearsal
+
+On 20 December 2026 we tested the Linux amd64 archive from
+[dry run 50613498520](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
+at `f1ce982`. Its SHA-256 matched the workflow output
+(`458efc16c98dfcea2f4474450e3b1149894d766de88f66b0d1d782062ee4bd39`).
+The crash helper built from that commit created the interruption points
+above. The unmodified packaged daemon handled startup recovery in QEMU.
+
+| Cut point | Result on fresh pairs of 48 MiB ext4 disks |
+| --- | --- |
+| Between moves, shared disk flushed alone | Original restored in 3/3 runs |
+| Between moves, state alone, both or neither flushed explicitly | Original restored in 3/3 runs |
+| After placement, with and without explicit flush | Complete replacement retained in 2/2 runs |
+| Second cut after restoration, before stage cleanup | Original retained and stage removed on reboot. Original still intact on the next boot |
+
+After each of ten authenticated status checks, we verified the expected
+paths and SHA-256 hashes on disk. Each journal had zero entries. No backup or staging
+directory remained. An orphaned temporary push archive remained in each case.
+
+We also ran `TestDiskFullPush` on ext4, then repeated it with a temporary
+test adapter that replaced the in-process receiver with the packaged daemon.
+The adapter granted the loopback test peer read-write access and sent the
+same pushes to the daemon. File reception, archive expansion and journal
+writes each reported ENOSPC, preserved the original and passed the digest
+and journal checks after space was freed and the push retried.
+
+## Lost push receipts
+
+On 20 December 2026 the unmodified Windows and Linux amd64 senders from
+[dry run 50613498520](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
+ran against disposable loopback receivers built from `f1ce982`. Each sender
+used its packaged daemon, CLI and MCP server. Only the receiver was
+instrumented. The tests used separate profiles and temporary read-write
+grants. Linux ran in a private WSL network namespace.
+
+To reproduce, return from the receiver's write handler after successful
+file publication or directory expansion, just before sending the response.
+For the partial case, send the first 128 directory entries with the real
+digest and `More=true`, then close the stream. Use a tree with 142 files.
+Exercise create and explicit replacement through each interface. Compare
+relative file paths and SHA-256 hashes against the source, change the source
+bytes, retry without overwrite and compare again.
+
+| Scenario | CLI | HTTP POST /v1/pushes | MCP push |
+| --- | --- | --- | --- |
+| Normal receipt, 15 controls | Exit 0 | 200 | Success |
+| No receipt, 24 file and tree cases across both platforms | Exit 1 | 502 | isError=true |
+| First page only, 6 Linux tree cases | Exit 1 | 502 | isError=true |
+
+All 30 interrupted pushes landed with the expected contents. All 30
+default retries refused the existing destination and preserved those
+contents. An explicit overwrite authorizes another replacement, so a
+client must check the destination before deciding whether to repeat it.
+
+The error `read response: read metadata length: EOF` leaves the outcome
+ambiguous. Report that placement is unconfirmed and may already have
+completed. Keep a definite receiver refusal distinguishable from a
+transport failure. These tests cover stream closure, not every timeout
+or crash point.
+
+Both packaged MCP servers exited 1 before initialization when either
+`LANTERND_URL` or `LANTERN_DAEMON_TOKEN_FILE` was set independently.
+The [startup check](../cmd/lantern/mcp.go) applies the print-only flag
+restriction to inherited environment settings. The MCP trials used the
+default loopback URL and a temporary bearer token instead.
+
+### Lost receipt retest
+
+On 20 December 2026 locally rebuilt Windows and Linux amd64 senders passed
+all 15 controls and 30 interrupted cases above. The CLI, HTTP and MCP
+responses reported `push unconfirmed`, advised checking the destination
+before retrying and retained the underlying EOF. Explicit refusals remained
+distinct. All 30 retries with changed content and overwrite disabled were
+refused, and the destination hashes stayed unchanged.
+
+The MCP runs used both a custom loopback URL and a token file with no
+bearer token in the environment. Startup tests also covered each variable
+separately. The earlier dry-run packages still contain both issues.
+
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and Windows power cuts, installed service recovery,
@@ -217,5 +296,4 @@ check the returned error, surviving content and repeat recovery.
   sharing a writable root without that lock can still race the two renames;
   mismatched identities are then preserved and reported as unresolved rather
   than guessed.
-- Confirming a lost-receipt outcome through the CLI, HTTP API and MCP on a
-  packaged build remains to be checked.
+- Repeat the [lost receipt retest](#lost-receipt-retest) on fresh release packages.

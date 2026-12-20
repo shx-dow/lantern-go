@@ -66,6 +66,13 @@ curl -s -X POST -H "Authorization: Bearer $LANTERN_DAEMON_TOKEN" \
   http://127.0.0.1:43782/v1/pushes
 ```
 
+If a push reports `push unconfirmed`, the receiver may already have saved
+the file or directory. Check the remote contents against the source before
+retrying. For a directory, compare the full listing and individual file
+digests. Avoid enabling overwrite just to bypass an existing destination.
+The CLI exits with an error, HTTP returns 502 and MCP sets `isError` when
+the receipt cannot be read in full.
+
 ## MCP
 
 Run `lantern mcp --print-config` to get the client entry. See
