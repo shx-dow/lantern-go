@@ -1,23 +1,23 @@
 # Lantern beta readiness
 
-**17 December 2026 · Hold beta.** Prepare a candidate from reviewed main and
-test the packaged upgrade from alpha.8 first. The strongest evidence covers
+**20 December 2026 · Hold beta.** Recheck the upgrade from alpha.8 on the
+fresh candidate before release. The strongest evidence covers
 automated permission and integrity checks. The largest uncertainty is how
 installed devices behave across a version change, a restart or an interrupted
 directory replacement.
 
-**Rebuild required before beta.** The initial package failed three
-separate-disk power cuts. The [updated Linux build](crash-recovery.md#persistence-ordering-retest)
-passed all three repeats, including a separate test of interruption during
-recovery. Real Linux disk exhaustion tests passed for file reception,
-archive extraction and journal writes.
+**Linux ext4 recovery verified.** The [fresh beta.1 package](crash-recovery.md#packaged-recovery-rehearsal)
+at `f1ce982` passed all three repeats of the previously failing separate-disk
+power cut. Interrupted restoration and disk exhaustion during file reception,
+archive extraction and journal writes also passed.
+
 [Crash tests](crash-recovery.md) reproduced a missing destination during
 directory replacement on Windows and Linux, with the old tree under a backup
 name. The working tree now records each replacement in a private journal,
 restores the verified original or keeps the verified completed replacement
 automatically on restart and before writes, and preserves ambiguous candidates
 with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
-Repeat the rehearsal with new release packages before closing the blocker.
+Native NTFS and APFS power cuts remain unverified.
 
 ## Baseline and scope
 
@@ -91,7 +91,7 @@ silently inherit a pass.
    filesystem assumptions. Record the release maintainer's decision on
    GO-2024-3218 before tagging. Report sensitive findings privately under
    the [security policy](../SECURITY.md).
-3. **Verify recovery and truthful completion.** [Test results and open blocker](crash-recovery.md). Transfer maintainers. On
+3. **Verify recovery and truthful completion.** [Test results and limitations](crash-recovery.md). Transfer maintainers. On
    disposable data interrupt a multi-range read, share-code fetch, file push
    and directory overwrite during transfer and finalization. Include a full
    destination volume and daemon restart. Compare a precomputed SHA-256 file
@@ -101,7 +101,7 @@ silently inherit a pass.
    Check CLI exit status, HTTP result and MCP response against disk. The
    working tree now includes automatic journaled directory recovery with
    repeated-recovery and conflict tests on Windows and ext4. Repeat the
-   separate-volume power-cut checks on supported platforms.
+   separate-volume power-cut checks on NTFS and APFS.
 
 ### P1
 
