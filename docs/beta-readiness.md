@@ -26,8 +26,11 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. Static-peer trials bypassed discovery.
-2. Exercise NTFS power cuts for Windows support. Check private-root access
-   from a second unprivileged account and record any skipped permission tests.
+2. **Block Windows sign-off on untracked backups.** In the [NTFS guest
+   rehearsal](crash-recovery.md#windows-ntfs-guest-rehearsal) both cuts
+   after placement left old data under the shared root despite an empty
+   journal. Fix and repeat before sign-off. [Separate-account checks](write-path-review.md#separate-windows-account)
+   passed before and after replacement.
 3. Complete the advertised device matrix, including fresh pairing, idle
    discovery and reconnect after address changes. WSL shares a physical host
    with Windows. Verify independent devices for any such claims.
@@ -46,7 +49,8 @@ name. The working tree now records each replacement in a private journal,
 restores the verified original or keeps the verified completed replacement
 automatically on restart and before writes, and preserves ambiguous candidates
 with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
-Native NTFS and APFS power cuts remain unverified.
+The Windows recovery guest passed the between-moves cut. Full Windows
+installation and APFS power cuts remain unverified.
 
 ## Historical baseline and scope
 

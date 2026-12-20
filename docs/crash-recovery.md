@@ -301,15 +301,45 @@ MCP initialization passed on each OS with the URL alone, token file alone
 and both together. Live MCP pushes used both settings without a bearer
 token in the environment.
 
+## Windows NTFS guest rehearsal
+
+On 20 December 2026 we booted a disposable Windows Recovery Environment
+guest (10.0.26100.1 amd64) in VirtualBox 7.1.8 with no network adapter.
+Two new 512 MiB virtual disks held the NTFS share and state separately.
+The Windows test helper used the Go source from `24078e9`. The unmodified
+Windows amd64 daemon from [dry run 50621529885](https://github.com/shx-dow/lantern-go/actions/runs/50621529885)
+handled recovery. The host powered off the guest without shutdown upon
+observing exit 77 from the helper. Each boot used the same share and
+state volumes and required an authenticated status response.
+
+- **Between moves.** Before startup the destination was absent. The journal,
+  backup and stage were present. Startup reported `restored-original`,
+  restored the exact eight bytes of `old.txt` and cleared the journal.
+  The stage and backup were gone. A temporary push archive remained.
+- **After placement, before the receipt.** The destination contained the
+  three expected files with their expected bytes. The journal was empty,
+  yet a sibling backup still contained the original eight bytes. A second
+  daemon startup left that backup in place. We added a distinct marker to
+  the current tree and repeated the post-placement cut on the same disks.
+  A second untracked backup contained that marker. Both backups remained
+  after authenticated startup, with no journal entries (2/2 reproductions).
+
+Treat the untracked backup as a release blocker. The Windows path removes
+the backup recursively before clearing the journal on a different volume.
+The result is consistent with those changes reaching stable storage in
+different orders. Do not delete files based on a name prefix. Retest with
+the same checkpoints after a fix and verify both destination contents and
+the absence of untracked backups.
+
 ## Remaining evidence and limitations
 
-- Native macOS/APFS and Windows power cuts, installed service recovery,
+- Native macOS/APFS and full Windows installation power cuts, installed service recovery,
   physical drive behavior and network loss between separate devices remain
   unverified.
 - Windows requests write-through moves for directory publication and private
   file replacement. Directory sync is a no-op there. Recursive deletion and
   other metadata changes have no equivalent explicit barrier in this code.
-  The ext4 result cannot establish NTFS or APFS power-loss durability.
+  The guest results do not establish physical drive cache behavior.
 - Abrupt process exit can still bypass temporary-file cleanup for an orphaned
   `.lantern-push-*` archive file. Recovery acts only on paths named in the
   private journal after identity validation; it never deletes files merely by

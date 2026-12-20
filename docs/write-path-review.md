@@ -64,7 +64,7 @@ The following checks use temporary data and local test peers.
    with a fresh grant. `TestPendingWriteGrantLifetime` checks root changes,
    removal, re-pairing, alias updates and failed persistence.
 2. **Filesystem permissions.** Windows and Linux checks passed as detailed
-   below. Native macOS results and a second-account Windows check remain open.
+   below. Native macOS results remain open.
 3. **Crash recovery — implemented in the working tree.** [Process termination
    and recovery tests](crash-recovery.md) confirmed the gap between directory
    moves and now verify automatic journaled reconciliation without manual
@@ -91,11 +91,26 @@ default and skips if the filesystem cannot create the link.
 
 Reproduce on each native filesystem with
 `go test -race -count=3 -v -run '^TestPush(PrivateRootPermissions|OverwritePreservesOtherHardLink)$' ./internal/p2p`.
-Record both named passes and any skips on the candidate revision. The
-[CI matrix](../.github/workflows/ci.yml) includes these tests automatically.
-For Windows, also verify on a disposable private share that a separate
-unprivileged account cannot list, read or modify the results before and after
-replacement. Inspecting the access list alone does not exercise that account.
+The [CI matrix](../.github/workflows/ci.yml) includes these tests automatically.
+On 20 December 2026 both passed three times without skips under the race
+detector on the Windows NTFS host using the Go source from `24078e9`.
+
+### Separate Windows account
+
+In an offline Windows Recovery Environment guest (amd64, 10.0.26100.1),
+we extended the private-root test temporarily to use an NTFS disk and
+run an access probe after creation and again after explicit replacement.
+The owner was the guest system account. At each stage the probe created
+a fresh non-admin local user, logged it on and impersonated that user
+for the file operations. The two users had distinct SIDs. Each could
+open a separate control file explicitly granted to it for reading and
+writing. Each was denied all nine opens requesting generic read, generic
+write or delete access on the protected root, the pushed file and a nested
+file in the expanded tree. The owner verified contents and inherited ACLs.
+Both guest accounts were removed. No host accounts were changed.
+
+This covers a system-owned private share in the recovery environment.
+An ordinary desktop user's profile and custom ACLs need separate coverage.
 These results cover inheritance under private roots. They do not establish
 preservation of custom per-file permissions inside more permissive folders.
 
