@@ -349,6 +349,26 @@ journal. Temporary push archives still remained.
 The daemon SHA-256 was
 `c14e615bc6f5881edf4ed6f42e2a8fa18fdb8316a55b1c4497eb95d1b057e531`.
 
+### Packaged Windows NTFS retest
+
+On 20 December 2026 [dry run 50654305832](https://github.com/shx-dow/lantern-go/actions/runs/50654305832)
+built `aea058b`. The Windows amd64 ZIP matched the workflow SHA-256
+`b5241f0f6894f5a5347a3f0958cc1f45a75b8c06a6a2ff03f0bfbaed0dfd090d`.
+The guest reported beta.1 at the expected commit. The matching Go test
+helper triggered each checkpoint and the unmodified packaged daemon
+handled startup on the same two disposable NTFS volumes across boots.
+
+Both cuts after placement passed. Before startup, neither run showed a
+backup or staging directory. After authenticated startup the journal was
+empty, the three replacement files contained the expected bytes and the
+old marker added for the second run was absent.
+
+The third cut interrupted the two moves. The backup and stage were present
+and the destination was absent before startup. The daemon reported
+`restored-original`, served authenticated status and retained the original
+tree including its distinct marker. The journal was empty and the stage
+and backup were gone. Each interruption left a temporary push archive.
+
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and full Windows installation power cuts, installed service recovery,

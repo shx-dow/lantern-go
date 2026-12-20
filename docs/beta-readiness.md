@@ -1,6 +1,9 @@
 # Lantern beta readiness
 
-**20 December 2026 · Hold public beta.** The [new packages](crash-recovery.md#packaged-receipt-retest)
+**20 December 2026 · Hold public beta.** The Windows amd64 package at
+`aea058b` passed [all three NTFS guest power cuts](crash-recovery.md#packaged-windows-ntfs-retest).
+All six archives matched the [dry-run checksums](https://github.com/shx-dow/lantern-go/actions/runs/50654305832).
+Publication was skipped. The [previous packages](crash-recovery.md#packaged-receipt-retest)
 at `24078e9` passed the receipt and MCP configuration retests on Windows
 and Ubuntu WSL amd64. The earlier candidate `f1ce982` passed the
 [packaged upgrade and rollback trials](alpha8-upgrade.md#fresh-candidate-rehearsal).
@@ -9,6 +12,13 @@ verified six archives and skipped publication. The proposed initial scope is
 foreground Windows and Linux amd64 under the [beta policy](../SECURITY.md#beta-support).
 
 ## Candidate decision
+
+For `aea058b`, [CI](https://github.com/shx-dow/lantern-go/actions/runs/50654288638)
+and [fuzzing for 30 seconds per target](https://github.com/shx-dow/lantern-go/actions/runs/50654387240)
+passed. [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/50654288616)
+still reported GO-2024-3218 under the existing exception.
+[Separate-account checks](write-path-review.md#separate-windows-account)
+previously passed before and after replacement.
 
 For `24078e9`, [CI](https://github.com/shx-dow/lantern-go/actions/runs/50621515062)
 and [fuzzing for 30 seconds per target](https://github.com/shx-dow/lantern-go/actions/runs/50621555260)
@@ -26,15 +36,10 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. Static-peer trials bypassed discovery.
-2. Repeat the [NTFS cleanup retest](crash-recovery.md#windows-directory-flush)
-   on a fresh Windows release package. Both post-placement cuts left
-   untracked backups on `24078e9` and passed with the local fix.
-   [Separate-account checks](write-path-review.md#separate-windows-account)
-   passed before and after replacement.
-3. Complete the advertised device matrix, including fresh pairing, idle
+2. Complete the advertised device matrix, including fresh pairing, idle
    discovery and reconnect after address changes. WSL shares a physical host
    with Windows. Verify independent devices for any such claims.
-4. Check older client requests against the candidate and publish migration
+3. Check older client requests against the candidate and publish migration
    and scope notes with the release. Keep other architectures, macOS and
    background services experimental pending native verification.
 
