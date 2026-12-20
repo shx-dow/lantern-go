@@ -278,15 +278,86 @@ The MCP runs used both a custom loopback URL and a token file with no
 bearer token in the environment. Startup tests also covered each variable
 separately. The earlier dry-run packages still contain both issues.
 
+### Packaged receipt retest
+
+On 20 December 2026 [dry run 50621529885](https://github.com/shx-dow/lantern-go/actions/runs/50621529885)
+built `24078e9`. All six archive hashes matched the workflow log. Publication
+was skipped. The two tested amd64 packages reported the expected commit.
+
+| Sender | Archive SHA-256 |
+| --- | --- |
+| Windows | `b4e0021060080171b1a42edf8c4693e1ced4db004c1d19993f813b9c1f64a59e` |
+| Ubuntu WSL | `004334baaee784c97a9558f518d432497105004ce6cccea27e8bcaf39730b547` |
+
+Each packaged sender ran against a local receiver built from the same source
+with the receipt interruptions described above. Each OS passed nine normal
+controls, twelve missing receipts and six partial receipts across CLI, HTTP
+and MCP. Every interrupted push reported an unconfirmed outcome with retry
+guidance and the underlying EOF. In all 36 cases, the files matched the
+source and a default retry with changed bytes was refused without changing
+the destination hashes.
+
+MCP initialization passed on each OS with the URL alone, token file alone
+and both together. Live MCP pushes used both settings without a bearer
+token in the environment.
+
+## Windows NTFS guest rehearsal
+
+On 20 December 2026 we booted a disposable Windows Recovery Environment
+guest (10.0.26100.1 amd64) in VirtualBox 7.1.8 with no network adapter.
+Two new 512 MiB virtual disks held the NTFS share and state separately.
+The Windows test helper used the Go source from `24078e9`. The unmodified
+Windows amd64 daemon from [dry run 50621529885](https://github.com/shx-dow/lantern-go/actions/runs/50621529885)
+handled recovery. The host powered off the guest without shutdown upon
+observing exit 77 from the helper. Each boot used the same share and
+state volumes and required an authenticated status response.
+
+- **Between moves.** Before startup the destination was absent. The journal,
+  backup and stage were present. Startup reported `restored-original`,
+  restored the exact eight bytes of `old.txt` and cleared the journal.
+  The stage and backup were gone. A temporary push archive remained.
+- **After placement, before the receipt.** The destination contained the
+  three expected files with their expected bytes. The journal was empty,
+  yet a sibling backup still contained the original eight bytes. A second
+  daemon startup left that backup in place. We added a distinct marker to
+  the current tree and repeated the post-placement cut on the same disks.
+  A second untracked backup contained that marker. Both backups remained
+  after authenticated startup, with no journal entries (2/2 reproductions).
+
+### Windows directory flush
+
+The affected build removed the backup recursively, then cleared the
+journal on another volume. Windows write-through moves did not cover the
+subsequent deletion. The Windows implementation now opens the parent
+directory with write access and `FILE_FLAG_BACKUP_SEMANTICS` and calls
+`FlushFileBuffers` before retiring the record. Normal publication and
+startup recovery use the same ordering. An open, flush or close error at
+this step leaves the recovery record in place for a later attempt.
+
+Existing backups left by an earlier build with an empty journal have
+no recorded identity. Preserve them for operator review. Never delete
+files based on a name prefix.
+
+In the same two-volume guest setup, a locally rebuilt Windows amd64 daemon
+and helper passed both post-placement cuts on 20 December 2026. We added
+a marker to the old tree for the second run. Neither boot showed a backup
+or staging directory before startup. After authenticated startup the new
+tree held all three expected files with the expected bytes, the marker was
+absent and the journal was empty. A third cut between moves restored the
+original tree including its new marker, removed the stage and cleared the
+journal. Temporary push archives still remained.
+The daemon SHA-256 was
+`c14e615bc6f5881edf4ed6f42e2a8fa18fdb8316a55b1c4497eb95d1b057e531`.
+
 ## Remaining evidence and limitations
 
-- Native macOS/APFS and Windows power cuts, installed service recovery,
+- Native macOS/APFS and full Windows installation power cuts, installed service recovery,
   physical drive behavior and network loss between separate devices remain
   unverified.
-- Windows requests write-through moves for directory publication and private
-  file replacement. Directory sync is a no-op there. Recursive deletion and
-  other metadata changes have no equivalent explicit barrier in this code.
-  The ext4 result cannot establish NTFS or APFS power-loss durability.
+- The Windows checks require a writable directory handle and a filesystem
+  that supports flushing it. Restricted ACLs or unsupported filesystems can
+  cause a push or startup recovery to return an error. The guest results
+  do not establish physical drive cache behavior.
 - Abrupt process exit can still bypass temporary-file cleanup for an orphaned
   `.lantern-push-*` archive file. Recovery acts only on paths named in the
   private journal after identity validation; it never deletes files merely by
@@ -296,4 +367,3 @@ separately. The earlier dry-run packages still contain both issues.
   sharing a writable root without that lock can still race the two renames;
   mismatched identities are then preserved and reported as unresolved rather
   than guessed.
-- Repeat the [lost receipt retest](#lost-receipt-retest) on fresh release packages.

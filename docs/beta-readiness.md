@@ -1,12 +1,19 @@
 # Lantern beta readiness
 
-**20 December 2026 · Hold public beta.** Candidate `f1ce982` passed the
+**20 December 2026 · Hold public beta.** The [new packages](crash-recovery.md#packaged-receipt-retest)
+at `24078e9` passed the receipt and MCP configuration retests on Windows
+and Ubuntu WSL amd64. The earlier candidate `f1ce982` passed the
 [packaged upgrade and rollback trials](alpha8-upgrade.md#fresh-candidate-rehearsal).
 The [dry run](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
 verified six archives and skipped publication. The proposed initial scope is
 foreground Windows and Linux amd64 under the [beta policy](../SECURITY.md#beta-support).
 
 ## Candidate decision
+
+For `24078e9`, [CI](https://github.com/shx-dow/lantern-go/actions/runs/50621515062)
+and [fuzzing for 30 seconds per target](https://github.com/shx-dow/lantern-go/actions/runs/50621555260)
+passed. [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/50621515070)
+passed under the existing exception for GO-2024-3218.
 
 | Check on f1ce982 | Result |
 | --- | --- |
@@ -19,15 +26,15 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. Static-peer trials bypassed discovery.
-2. [Local retests](crash-recovery.md#lost-receipt-retest) passed for the
-   unconfirmed push diagnostic and MCP startup with a custom daemon URL
-   and token file. Repeat on fresh release packages after merge.
-3. Exercise NTFS power cuts for Windows support. Check private-root access
-   from a second unprivileged account and record any skipped permission tests.
-4. Complete the advertised device matrix, including fresh pairing, idle
+2. Repeat the [NTFS cleanup retest](crash-recovery.md#windows-directory-flush)
+   on a fresh Windows release package. Both post-placement cuts left
+   untracked backups on `24078e9` and passed with the local fix.
+   [Separate-account checks](write-path-review.md#separate-windows-account)
+   passed before and after replacement.
+3. Complete the advertised device matrix, including fresh pairing, idle
    discovery and reconnect after address changes. WSL shares a physical host
    with Windows. Verify independent devices for any such claims.
-5. Check older client requests against the candidate and publish migration
+4. Check older client requests against the candidate and publish migration
    and scope notes with the release. Keep other architectures, macOS and
    background services experimental pending native verification.
 
@@ -42,7 +49,8 @@ name. The working tree now records each replacement in a private journal,
 restores the verified original or keeps the verified completed replacement
 automatically on restart and before writes, and preserves ambiguous candidates
 with an unresolved report. Windows and Ubuntu/WSL focused race suites passed.
-Native NTFS and APFS power cuts remain unverified.
+The Windows recovery guest passed the between-moves cut. Full Windows
+installation and APFS power cuts remain unverified.
 
 ## Historical baseline and scope
 

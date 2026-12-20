@@ -464,6 +464,44 @@ func TestRestoreSyncFailureRetainsJournal(t *testing.T) {
 	assertRecoveryNoWork(t, j, root)
 }
 
+func TestRecoveryRetainsRecordOnBackupCleanupSyncFailure(t *testing.T) {
+	state := t.TempDir()
+	j, err := OpenRecoveryJournal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, entry := recordRecoveryFixture(t, j)
+	if err := storage.PublishDirIfAbsent(entry.Dest, entry.Backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.PublishDirIfAbsent(entry.Stage, entry.Dest); err != nil {
+		t.Fatal(err)
+	}
+	j.syncDir = func(dir string) error {
+		if dir == filepath.Dir(entry.Backup) {
+			if _, err := os.Lstat(entry.Backup); os.IsNotExist(err) {
+				return syscall.EIO
+			}
+		}
+		return storage.SyncDirectory(dir)
+	}
+	if _, err := j.Recover([]string{root}); !errors.Is(err, syscall.EIO) {
+		t.Fatalf("expected parent flush failure after cleanup, got %v", err)
+	}
+	reopened, err := OpenRecoveryJournal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readRecoveryEntries(t, reopened)) != 1 {
+		t.Fatal("lost recovery record before durable backup cleanup")
+	}
+	if _, err := reopened.Recover([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	checkRecoveredFile(t, filepath.Join(entry.Dest, "top.txt"), "new")
+	assertRecoveryNoWork(t, reopened, root)
+}
+
 func TestRecoveryKeepsCompletedReplacement(t *testing.T) {
 	stateDir := t.TempDir()
 	journal, err := OpenRecoveryJournal(stateDir)
