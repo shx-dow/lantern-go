@@ -278,6 +278,29 @@ The MCP runs used both a custom loopback URL and a token file with no
 bearer token in the environment. Startup tests also covered each variable
 separately. The earlier dry-run packages still contain both issues.
 
+### Packaged receipt retest
+
+On 20 December 2026 [dry run 50621529885](https://github.com/shx-dow/lantern-go/actions/runs/50621529885)
+built `24078e9`. All six archive hashes matched the workflow log. Publication
+was skipped. The two tested amd64 packages reported the expected commit.
+
+| Sender | Archive SHA-256 |
+| --- | --- |
+| Windows | `b4e0021060080171b1a42edf8c4693e1ced4db004c1d19993f813b9c1f64a59e` |
+| Ubuntu WSL | `004334baaee784c97a9558f518d432497105004ce6cccea27e8bcaf39730b547` |
+
+Each packaged sender ran against a local receiver built from the same source
+with the receipt interruptions described above. Each OS passed nine normal
+controls, twelve missing receipts and six partial receipts across CLI, HTTP
+and MCP. Every interrupted push reported an unconfirmed outcome with retry
+guidance and the underlying EOF. In all 36 cases, the files matched the
+source and a default retry with changed bytes was refused without changing
+the destination hashes.
+
+MCP initialization passed on each OS with the URL alone, token file alone
+and both together. Live MCP pushes used both settings without a bearer
+token in the environment.
+
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and Windows power cuts, installed service recovery,
@@ -296,4 +319,3 @@ separately. The earlier dry-run packages still contain both issues.
   sharing a writable root without that lock can still race the two renames;
   mismatched identities are then preserved and reported as unresolved rather
   than guessed.
-- Repeat the [lost receipt retest](#lost-receipt-retest) on fresh release packages.
