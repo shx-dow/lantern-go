@@ -225,6 +225,46 @@ same pushes to the daemon. File reception, archive expansion and journal
 writes each reported ENOSPC, preserved the original and passed the digest
 and journal checks after space was freed and the push retried.
 
+## Lost push receipts
+
+On 20 December 2026 the unmodified Windows and Linux amd64 senders from
+[dry run 50613498520](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
+ran against disposable loopback receivers built from `f1ce982`. Each sender
+used its packaged daemon, CLI and MCP server. Only the receiver was
+instrumented. The tests used separate profiles and temporary read-write
+grants. Linux ran in a private WSL network namespace.
+
+To reproduce, return from the receiver's write handler after successful
+file publication or directory expansion, just before sending the response.
+For the partial case, send the first 128 directory entries with the real
+digest and `More=true`, then close the stream. Use a tree with 142 files.
+Exercise create and explicit replacement through each interface. Compare
+relative file paths and SHA-256 hashes against the source, change the source
+bytes, retry without overwrite and compare again.
+
+| Scenario | CLI | HTTP POST /v1/pushes | MCP push |
+| --- | --- | --- | --- |
+| Normal receipt, 15 controls | Exit 0 | 200 | Success |
+| No receipt, 24 file and tree cases across both platforms | Exit 1 | 502 | isError=true |
+| First page only, 6 Linux tree cases | Exit 1 | 502 | isError=true |
+
+All 30 interrupted pushes landed with the expected contents. All 30
+default retries refused the existing destination and preserved those
+contents. An explicit overwrite authorizes another replacement, so a
+client must check the destination before deciding whether to repeat it.
+
+The error `read response: read metadata length: EOF` leaves the outcome
+ambiguous. Report that placement is unconfirmed and may already have
+completed. Keep a definite receiver refusal distinguishable from a
+transport failure. These tests cover stream closure, not every timeout
+or crash point.
+
+Both packaged MCP servers exited 1 before initialization when either
+`LANTERND_URL` or `LANTERN_DAEMON_TOKEN_FILE` was set independently.
+The [startup check](../cmd/lantern/mcp.go) applies the print-only flag
+restriction to inherited environment settings. The MCP trials used the
+default loopback URL and a temporary bearer token instead.
+
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and Windows power cuts, installed service recovery,
@@ -243,5 +283,5 @@ and journal checks after space was freed and the push retried.
   sharing a writable root without that lock can still race the two renames;
   mismatched identities are then preserved and reported as unresolved rather
   than guessed.
-- Confirming a lost-receipt outcome through the CLI, HTTP API and MCP on a
-  packaged build remains to be checked.
+- Retest [lost push receipts](#lost-push-receipts) after improving the
+  diagnostic and restoring custom MCP daemon configuration.
