@@ -324,22 +324,40 @@ state volumes and required an authenticated status response.
   A second untracked backup contained that marker. Both backups remained
   after authenticated startup, with no journal entries (2/2 reproductions).
 
-Treat the untracked backup as a release blocker. The Windows path removes
-the backup recursively before clearing the journal on a different volume.
-The result is consistent with those changes reaching stable storage in
-different orders. Do not delete files based on a name prefix. Retest with
-the same checkpoints after a fix and verify both destination contents and
-the absence of untracked backups.
+### Windows directory flush
+
+The affected build removed the backup recursively, then cleared the
+journal on another volume. Windows write-through moves did not cover the
+subsequent deletion. The Windows implementation now opens the parent
+directory with write access and `FILE_FLAG_BACKUP_SEMANTICS` and calls
+`FlushFileBuffers` before retiring the record. Normal publication and
+startup recovery use the same ordering. An open, flush or close error at
+this step leaves the recovery record in place for a later attempt.
+
+Existing backups left by an earlier build with an empty journal have
+no recorded identity. Preserve them for operator review. Never delete
+files based on a name prefix.
+
+In the same two-volume guest setup, a locally rebuilt Windows amd64 daemon
+and helper passed both post-placement cuts on 20 December 2026. We added
+a marker to the old tree for the second run. Neither boot showed a backup
+or staging directory before startup. After authenticated startup the new
+tree held all three expected files with the expected bytes, the marker was
+absent and the journal was empty. A third cut between moves restored the
+original tree including its new marker, removed the stage and cleared the
+journal. Temporary push archives still remained.
+The daemon SHA-256 was
+`c14e615bc6f5881edf4ed6f42e2a8fa18fdb8316a55b1c4497eb95d1b057e531`.
 
 ## Remaining evidence and limitations
 
 - Native macOS/APFS and full Windows installation power cuts, installed service recovery,
   physical drive behavior and network loss between separate devices remain
   unverified.
-- Windows requests write-through moves for directory publication and private
-  file replacement. Directory sync is a no-op there. Recursive deletion and
-  other metadata changes have no equivalent explicit barrier in this code.
-  The guest results do not establish physical drive cache behavior.
+- The Windows checks require a writable directory handle and a filesystem
+  that supports flushing it. Restricted ACLs or unsupported filesystems can
+  cause a push or startup recovery to return an error. The guest results
+  do not establish physical drive cache behavior.
 - Abrupt process exit can still bypass temporary-file cleanup for an orphaned
   `.lantern-push-*` archive file. Recovery acts only on paths named in the
   private journal after identity validation; it never deletes files merely by

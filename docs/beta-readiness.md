@@ -26,10 +26,10 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. Static-peer trials bypassed discovery.
-2. **Block Windows sign-off on untracked backups.** In the [NTFS guest
-   rehearsal](crash-recovery.md#windows-ntfs-guest-rehearsal) both cuts
-   after placement left old data under the shared root despite an empty
-   journal. Fix and repeat before sign-off. [Separate-account checks](write-path-review.md#separate-windows-account)
+2. Repeat the [NTFS cleanup retest](crash-recovery.md#windows-directory-flush)
+   on a fresh Windows release package. Both post-placement cuts left
+   untracked backups on `24078e9` and passed with the local fix.
+   [Separate-account checks](write-path-review.md#separate-windows-account)
    passed before and after replacement.
 3. Complete the advertised device matrix, including fresh pairing, idle
    discovery and reconnect after address changes. WSL shares a physical host

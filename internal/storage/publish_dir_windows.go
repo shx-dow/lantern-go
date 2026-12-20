@@ -16,10 +16,33 @@ func publishPrivateFile(src, dst string) error {
 	return moveWriteThrough(src, dst, windows.MOVEFILE_REPLACE_EXISTING)
 }
 
-// SyncDirectory has no portable Windows directory-handle equivalent.
-// Use write-through moves. Other metadata changes such as recursive
-// deletion do not have the same guarantee.
-func SyncDirectory(string) error { return nil }
+// SyncDirectory flushes parent metadata after changes such as removing a
+// backup. Write-through moves alone do not cover subsequent deletions.
+func SyncDirectory(dir string) error {
+	path, err := directoryMovePath(dir)
+	if err != nil {
+		return &os.PathError{Op: "open directory for sync", Path: dir, Err: err}
+	}
+	const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	h, err := windows.CreateFile(path, windows.GENERIC_WRITE, share, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return &os.PathError{Op: "open directory for sync", Path: dir, Err: err}
+	}
+	return syncAndCloseDirectory(h, dir)
+}
+
+func syncAndCloseDirectory(h windows.Handle, dir string) error {
+	err := windows.FlushFileBuffers(h)
+	closeErr := windows.CloseHandle(h)
+	if err != nil {
+		return &os.PathError{Op: "sync directory", Path: dir, Err: err}
+	}
+	if closeErr != nil {
+		return &os.PathError{Op: "close directory", Path: dir, Err: closeErr}
+	}
+	return nil
+}
 
 func moveWriteThrough(src, dst string, flags uint32) error {
 	from, err := directoryMovePath(src)
