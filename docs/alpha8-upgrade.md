@@ -1,5 +1,35 @@
 # Alpha.8 upgrade and rollback rehearsal
 
+## Fresh candidate rehearsal
+
+On 20 December 2026 we verified the alpha.8 archive hashes below and used
+[dry run 50613498520](https://github.com/shx-dow/lantern-go/actions/runs/50613498520)
+from `f1ce982`. The beta.1 archive SHA-256 values were
+
+| Target | SHA-256 |
+| --- | --- |
+| Windows amd64 | `fe82f35263484631f909bc3bffbffb130bf0805f8a49c9190babaa53eb60a6a3` |
+| Linux amd64 | `458efc16c98dfcea2f4474450e3b1149894d766de88f66b0d1d782062ee4bd39` |
+
+Both Windows and Ubuntu WSL passed all seven stages in the table below
+using two local foreground daemons per OS. A separate Windows ↔ WSL trial
+passed the first five stages over the virtual network, upgrading Windows
+first. Windows dialed the WSL virtual IP as a static peer. The two rollback
+methods using saved profiles and encrypted identity archives ran within
+each OS. All profiles were disposable. No recovery record was pending
+during rollback. Follow the [rollback precautions](../SECURITY.md#version-compatibility)
+before using an older binary.
+
+Each stage preserved peer IDs, aliases, read-write tiers and inbox limits.
+Both directions passed authenticated HTTP reads with SHA-256 verification,
+file pushes, denial outside the inbox, directory replacement with removal
+of the old entry, and share-code fetches with terminal success and byte
+comparison. We established trust through the API. These runs do not cover
+invitation pairing, automatic discovery, installed services or separate
+physical devices.
+
+## Earlier rehearsal
+
 18 December 2026 · Passed on Windows amd64 and Ubuntu under WSL amd64.
 Each run used two foreground daemons on one host. The Windows and Linux pairs
 ran separately. The candidate was a local build of [merged main](https://github.com/shx-dow/lantern-go/commit/1e7d0ff478db76f97dc7b773e4769e392a16de33).
