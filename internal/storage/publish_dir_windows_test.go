@@ -5,9 +5,37 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+func TestPublishPrivateFileWithBusyReader(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.json")
+	if err := WritePrivateFile(path, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path) // Windows opens without FILE_SHARE_DELETE.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := WritePrivateFile(path, []byte("blocked")); err == nil {
+		t.Fatal("replacement succeeded with a persistent sharing conflict")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "old" {
+		t.Fatalf("previous content changed: %q, %v", b, err)
+	}
+	timer := time.AfterFunc(20*time.Millisecond, func() { reader.Close() })
+	defer timer.Stop()
+	if err := WritePrivateFile(path, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "new" {
+		t.Fatalf("replacement content: %q, %v", b, err)
+	}
+}
 
 func TestSyncDirectoryWindows(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "parent")

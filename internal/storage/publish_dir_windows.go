@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -13,7 +15,17 @@ func PublishDirIfAbsent(src, dst string) error {
 }
 
 func publishPrivateFile(src, dst string) error {
-	return moveWriteThrough(src, dst, windows.MOVEFILE_REPLACE_EXISTING)
+	// A short-lived open without delete sharing can block replacement of
+	// the journal or trust store. Retry only the same atomic rename, never
+	// remove the previous file or weaken its permissions.
+	for delay := 5 * time.Millisecond; ; delay *= 2 {
+		err := moveWriteThrough(src, dst, windows.MOVEFILE_REPLACE_EXISTING)
+		if delay > 80*time.Millisecond ||
+			(!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION)) {
+			return err
+		}
+		time.Sleep(delay)
+	}
 }
 
 // SyncDirectory flushes parent metadata after changes such as removing a
