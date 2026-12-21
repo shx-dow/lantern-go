@@ -17,6 +17,14 @@ Prints the version, commit, build date, Go toolchain, and platform of this
 binary.
 `
 
+// pushFlags is the Flags block shared by push and put, so both commands
+// document the same options.
+const pushFlags = `Flags:
+  --overwrite      replace an existing destination
+  --json           machine-readable JSONL on stdout
+  --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
+`
+
 type commandSpec struct {
 	usage       string
 	needsDaemon bool
@@ -53,7 +61,16 @@ var commands = map[string]commandSpec{
 		return nil
 	}},
 	"service": {usage: serviceUsage},
-	"ls":      {aliasFor: "files"},
+	"ls": {usage: `lantern ls [dir] [--json]
+lantern ls <device>:[dir] [--json]
+
+Use lantern ls to list local shares or lantern ls desktop: to list shares
+on a paired device. To see a directory, run lantern ls desktop:projects.
+
+Local listings use lantern files. Remote listings use lantern remote-files.
+A single drive letter followed by a colon stays local. For a one-letter
+device alias, use lantern remote-files <device> [dir].
+`, needsDaemon: true},
 	"devices": {aliasFor: "trust", aliasArg: "list"},
 	"send": {usage: `lantern send <path> [flags]
 
@@ -129,7 +146,7 @@ Lists the daemon's shared roots, or the files under one.
 With no dir, prints the roots themselves. With a dir, prints that directory:
 a name ending in "/" is a directory, and "lantern get" copies files only.
 
-"lantern ls" is the same command.
+Use lantern ls [dir] for the same local listing.
 `, needsDaemon: true},
 	"remote-files": {usage: `lantern remote-files <peer-id|alias> [dir] [--json]
 
@@ -169,11 +186,19 @@ the tree there. An existing destination is refused unless --overwrite is
 given, and overwriting a directory replaces the whole tree rather than merging
 into it.
 
-Flags:
-  --overwrite      replace an existing destination
-  --json           machine-readable JSONL on stdout
-  --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
-`, needsDaemon: true},
+` + pushFlags, needsDaemon: true},
+	"put": {usage: `lantern put <local> <device>:<path> [--overwrite] [--json]
+
+Copy a file or directory to a paired device. Give the full destination name.
+The receiver must allow writes and grant this device read-write access.
+
+  lantern put ./main.go desktop:projects/main.go
+
+This uses lantern push with the local source first. By default, an existing
+destination stops the transfer. With --overwrite, a directory replaces the
+entire destination tree.
+
+` + pushFlags, needsDaemon: true},
 	"help": {usage: `lantern help [command]
 
 Run lantern help for common commands or lantern help all for the complete

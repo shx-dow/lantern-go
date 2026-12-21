@@ -379,7 +379,7 @@ func parseArgs(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.pairCheckPeer, "check-peer", "", "check an existing pairing by peer ID")
 	fs.StringVar(&opts.pairReadPath, "verify-read", "", "verify a read from a paired path")
 	fs.DurationVar(&opts.pairTTL, "ttl", 0, "lifetime of a lantern pair invitation (default 10m)")
-	fs.BoolVar(&opts.overwrite, "overwrite", false, "replace an existing destination on push")
+	fs.BoolVar(&opts.overwrite, "overwrite", false, "replace an existing destination on push or put")
 	var helpRequested bool
 	fs.BoolVar(&helpRequested, "help", false, "show help")
 	fs.BoolVar(&helpRequested, "h", false, "shorthand for --help")
@@ -515,9 +515,9 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
     devices                      list paired devices
 
   shared files:
-    ls [dir]                     list local shares or a shared directory
+    ls [dir|device:[dir]]        list local or paired device shares
     get <device>:<path> [dest]   copy a file from a paired device
-    push <device>:<path> <local> copy a file or directory to a paired device
+    put <local> <device>:<path>  copy a file or directory to a paired device
 
   share by code:
     send <path>                  create a share code for a file or directory
@@ -528,8 +528,10 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
     doctor                       check this device and suggest fixes
 
 examples:
-  lantern pair
+  lantern ls desktop:
+  lantern ls desktop:projects
   lantern get desktop:notes.md
+  lantern put ./main.go desktop:projects/main.go
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
@@ -550,9 +552,11 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     trust roots <peer-id|alias> [dirs...]  confine a device's writes
     trust remove <peer-id>       unpair a device
     pair [invitation]            pair two devices with one paste, both ways
+    ls [dir|device:[dir]]        list local or paired device shares
     files [dir]                  list shared roots, or a directory under one
     remote-files <device> [dir]  list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
+    put <local> <device>:<path>  copy a file or directory to a paired device
     push <device>:<path> <local> copy a local file or directory to a paired device
     setup                        configure and start this device
     onboard                      set up two devices over SSH and verify a read
@@ -566,7 +570,6 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     help [command]               show command help or use "help all" for this list
 
   aliases:
-    ls [dir]                     same as "files [dir]"
     devices                      same as "trust list"
 
 flags:
@@ -592,15 +595,17 @@ flags:
   --check-peer ID   check an existing pairing by peer ID
   --verify-read PATH verify a read from a paired path
   --probe-peers     real reachability checks in doctor
-  --overwrite       replace an existing destination on push
+  --overwrite       replace an existing destination on push or put
 
 examples:
   lantern send ./photo.jpg
   lantern send --json ./photo.jpg
   lantern --daemon send ./photo.jpg
   lantern --daemon receive <code> --out ./inbox
-  lantern pair
+  lantern ls desktop:
+  lantern ls desktop:projects
   lantern get laptop:notes.md
+  lantern put ./main.go desktop:projects/main.go
   lantern push nas:backup/report.txt ./report.txt
   lantern status`
 
@@ -879,24 +884,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		if len(opts.positional) > 0 {
 			dir = opts.positional[0]
 		}
-		files, err := c.Files(dir)
-		if err != nil {
-			fatal(opts.jsonOut, err)
-		}
-		roots := listsRoots(dir)
-		if opts.jsonOut {
-			enc.Encode(map[string]any{"files": files})
-		} else if len(files) == 0 {
-			if roots {
-				fmt.Println("no shared roots (configure --shared-dirs on lanternd)")
-			} else {
-				fmt.Printf("no files in %s\n", dir)
-			}
-		} else if roots {
-			renderRoots(os.Stdout, files)
-		} else {
-			renderListing(os.Stdout, files)
-		}
+		runLocalFiles(c, opts, dir)
 	case "remote-files":
 		if len(opts.positional) < 1 {
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern remote-files <peer-id> [dir]"))
@@ -905,28 +893,15 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		if len(opts.positional) > 1 {
 			dir = opts.positional[1]
 		}
-		files, err := c.RemoteFiles(opts.positional[0], dir)
-		if err != nil {
-			fatal(opts.jsonOut, err)
-		}
-		roots := listsRoots(dir)
-		if opts.jsonOut {
-			enc.Encode(map[string]any{"files": files})
-		} else if len(files) == 0 {
-			if roots {
-				fmt.Println("no shared roots")
-			} else {
-				fmt.Printf("no files in %s\n", dir)
-			}
-		} else if roots {
-			renderRoots(os.Stdout, files)
-		} else {
-			renderListing(os.Stdout, files)
-		}
+		runRemoteFiles(c, opts, opts.positional[0], dir)
+	case "ls":
+		runLs(c, opts)
 	case "get":
 		runGet(ctx, c, opts)
 	case "push":
 		runPush(ctx, c, opts)
+	case "put":
+		runPut(ctx, c, opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", opts.command)
 		usage()

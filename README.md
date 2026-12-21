@@ -348,9 +348,14 @@ Put a file in the laptop's shared directory, then ask for it from the desktop:
 echo hello > ~/Share/notes.md
 
 # on the desktop
-lantern remote-files laptop     # the laptop's shared roots
+lantern ls laptop:              # the laptop's shared roots
 lantern get laptop:notes.md     # writes ./notes.md
 ```
+
+Use `lantern ls` to see your own shared roots. To browse a paired device,
+put its alias or peer ID before the colon. For example, `lantern ls desktop:projects`
+lists the same directory as `lantern remote-files desktop projects`.
+For a local name containing a colon, use `lantern files <dir>`.
 
 `lantern get <device>:<path>` takes the alias from pairing or a peer ID. The
 path is resolved by the serving device inside its shared dirs, so a name a
@@ -374,13 +379,14 @@ lantern trust tier desktop read-write
 lantern trust roots desktop ~/Inbox
 
 # on the desktop
-lantern push laptop:Inbox/notes.md ./notes.md
+lantern put ./notes.md laptop:Inbox/notes.md
 ```
 
-`lantern push <device>:<path> <local>` sends one file or a whole directory,
-which arrives as a tree. An existing destination is refused unless
-`--overwrite` is given; overwriting a directory replaces the whole tree rather
-than merging into it.
+`lantern put` takes the local source first. The equivalent command with the
+destination first is `lantern push laptop:Inbox/notes.md ./notes.md`.
+Both commands copy a file or a whole directory. Give the full destination
+name. If it already exists, the transfer fails unless you pass `--overwrite`.
+Overwriting a directory replaces its entire tree.
 
 To revoke a peer's write access on the receiving device, run
 `lantern trust tier desktop read` (replace `desktop` with the peer's name).

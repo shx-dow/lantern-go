@@ -9,7 +9,7 @@ import (
 // built binary because routing happens in main, not in parseArgs.
 var everyCommand = []string{
 	"send", "receive", "status", "list", "peers", "discover", "trust",
-	"files", "remote-files", "get", "push", "pair", "setup", "onboard", "service", "daemon", "mcp", "doctor", "version", "help",
+	"ls", "files", "remote-files", "get", "put", "push", "pair", "setup", "onboard", "service", "daemon", "mcp", "doctor", "version", "help",
 }
 
 // TestEveryCommandHelpExitsZeroAndNamesTheCommand is the control for
@@ -59,9 +59,9 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
     devices                      list paired devices
 
   shared files:
-    ls [dir]                     list local shares or a shared directory
+    ls [dir|device:[dir]]        list local or paired device shares
     get <device>:<path> [dest]   copy a file from a paired device
-    push <device>:<path> <local> copy a file or directory to a paired device
+    put <local> <device>:<path>  copy a file or directory to a paired device
 
   share by code:
     send <path>                  create a share code for a file or directory
@@ -72,8 +72,10 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
     doctor                       check this device and suggest fixes
 
 examples:
-  lantern pair
+  lantern ls desktop:
+  lantern ls desktop:projects
   lantern get desktop:notes.md
+  lantern put ./main.go desktop:projects/main.go
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
@@ -138,7 +140,7 @@ func TestHelpAllListsGlobalFlags(t *testing.T) {
 		"check an existing pairing by peer ID",
 		"verify a read from a paired path",
 		"real reachability checks in doctor",
-		"replace an existing destination on push",
+		"replace an existing destination on push or put",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help all does not contain the flag copy %q:\n%s", want, out)

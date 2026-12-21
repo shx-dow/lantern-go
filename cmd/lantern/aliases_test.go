@@ -13,8 +13,8 @@ func TestParseArgsNormalizesAliases(t *testing.T) {
 		wantPos []string
 		wantErr bool
 	}{
-		{name: "ls alone", args: []string{"ls"}, wantCmd: "files"},
-		{name: "ls with a dir", args: []string{"ls", "notes"}, wantCmd: "files", wantPos: []string{"notes"}},
+		{name: "ls alone", args: []string{"ls"}, wantCmd: "ls"},
+		{name: "ls with a dir", args: []string{"ls", "notes"}, wantCmd: "ls", wantPos: []string{"notes"}},
 		{name: "devices", args: []string{"devices"}, wantCmd: "trust", wantPos: []string{"list"}},
 		{name: "devices with an argument", args: []string{"devices", "extra"}, wantErr: true},
 		// An alias is a command name, not a word that turns up anywhere.
@@ -47,8 +47,10 @@ func TestAliasHelpDescribesTheRealCommand(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"help", "ls"}, "lantern files"},
-		{[]string{"ls", "--help"}, "lantern files"},
+		{[]string{"help", "ls"}, "lantern ls"},
+		{[]string{"ls", "--help"}, "lantern ls"},
+		{[]string{"help", "put"}, "lantern put"},
+		{[]string{"put", "--help"}, "lantern put"},
 		{[]string{"help", "devices"}, "lantern trust"},
 		{[]string{"devices", "--help"}, "lantern trust"},
 	} {
@@ -68,14 +70,14 @@ func TestAliasesAreListedInTopLevelHelp(t *testing.T) {
 		t.Fatalf("lantern help exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 	out := stdout + stderr
-	for _, want := range []string{"ls [dir]", "devices"} {
+	for _, want := range []string{"ls [dir|device:[dir]]", "devices"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("top-level help does not list %q:\n%s", want, out)
 		}
 	}
 }
 
-func TestLsAliasListsTheDaemonsFiles(t *testing.T) {
+func TestLsListsTheDaemonsFiles(t *testing.T) {
 	d := newFakeDaemon(t)
 
 	stdout, stderr, code := drive(t, d, "ls")
