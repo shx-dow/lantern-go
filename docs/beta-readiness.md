@@ -34,16 +34,14 @@ passed under the existing exception for GO-2024-3218.
 | [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/50613421578) | Passed with one reachable advisory, GO-2024-3218 |
 | Upgrade and rollback | Seven stages each on Windows and WSL, plus five across their virtual network |
 
-Before sign-off, close these gaps against the candidate.
+Before sign-off, run the final release dry run on the intended commit and
+review its checksums and package contents. Include the
+[beta.1 release notes](beta.1-release-notes.md) alongside the generated
+changelog when publishing. The workflow generates the changelog only.
 
-1. Include the [discovery limitation and fallback](#discovery-advisory)
-   in the beta.1 release notes.
-2. Repeat the [LAN discovery trials](#packaged-lan-discovery) and the
-   advertised device matrix on independent hosts. WSL shares a physical
-   host with Windows.
-3. Publish the [alpha.8 pairing guidance](alpha8-upgrade.md#alpha8-client-compatibility)
-   and scope notes with the release. Keep other architectures, macOS and
-   background services experimental pending native verification.
+The maintainer deferred independent-device verification for beta.1.
+Repeat the [LAN trials](#packaged-lan-discovery) on separate machines
+before claiming physical-device coverage. Windows and WSL share a host.
 
 **Linux ext4 recovery verified.** The [fresh beta.1 package](crash-recovery.md#packaged-recovery-rehearsal)
 at `f1ce982` passed all three repeats of the previously failing separate-disk
