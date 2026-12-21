@@ -1,6 +1,8 @@
 # Lantern beta readiness
 
-**20 December 2026 · Hold public beta.** The Windows amd64 package at
+**21 December 2026 · Hold public beta.** Local amd64 packages at
+`7031a55` passed the [LAN discovery retest](#packaged-lan-discovery).
+The Windows amd64 package at
 `aea058b` passed [all three NTFS guest power cuts](crash-recovery.md#packaged-windows-ntfs-retest).
 All six archives matched the [dry-run checksums](https://github.com/shx-dow/lantern-go/actions/runs/50654305832).
 Publication was skipped. The [previous packages](crash-recovery.md#packaged-receipt-retest)
@@ -36,8 +38,8 @@ Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
    or verify a mitigation. LAN-only trials do not exercise the public DHT.
-2. Resolve the [idle lookup and live IP failures](#packaged-lan-discovery) and repeat
-   the advertised device matrix on independent hosts. WSL shares a physical
+2. Repeat the [LAN discovery trials](#packaged-lan-discovery) and the
+   advertised device matrix on independent hosts. WSL shares a physical
    host with Windows.
 3. Check older client requests against the candidate and publish migration
    and scope notes with the release. Keep other architectures, macOS and
@@ -91,6 +93,29 @@ claim follows from these results.
 
 ## Packaged LAN discovery
 
+### Local beta.1 retest on 21 December 2026
+
+Rebuilt and unpacked the Windows and Linux amd64 archives at `7031a55`
+with Go 1.26.12. Both binaries matched the build outputs. The
+[refresh loop](../internal/p2p/mdns_refresh.go) renews mDNS every five
+minutes and checks current listener addresses every five seconds. The
+ten-minute lifetime of learned addresses stays unchanged.
+
+| Trial using the setup below | Result |
+| --- | --- |
+| Isolated Linux, restart on new ports, fixed IPs, idle for 570 or 630 seconds | Both trials showed zero connections on each side before the first read. Both passed without a restart after the wait. |
+| Isolated Linux, restart on new ports and a new IP, idle for 615 seconds | First reads and transfers succeeded in both directions. |
+| Isolated Linux, live IP change after 65 or 70 seconds offline | Both connected-peer lists were empty. The stationary peer's first read passed 15 seconds after link restoration in both trials, without a reverse read or restart. |
+| Windows ↔ WSL, idle for 615 seconds on an established pair or after changing ports | Both passed. The restarted pair already had connections at read time. |
+
+All trials passed bidirectional reads, file and tree pushes, denial outside
+the inbox and share-code fetches without static addresses or re-pairing.
+The full Windows test suite with LAN tests enabled and `go vet ./...` passed.
+Linux race tests passed for the P2P and daemon packages. Independent
+hardware, sleep/resume, macOS and separate networks remain unverified.
+
+### Original results before the fix
+
 On 20 December 2026 the `aea058b` beta.1 foreground daemons ran on Windows 11
 build 26300 and Ubuntu 24.04 WSL2, both amd64. A second setup ran the Linux
 package in two isolated network namespaces joined by a virtual Ethernet pair.
@@ -124,10 +149,8 @@ restart. Both showed zero connected peers immediately before the first read.
 | 630 seconds | Both reads timed out with HTTP 502. Restarting the second daemon on the same port restored reads and transfers both ways within six seconds of startup. |
 
 This brackets the [ten-minute address lifetime](../internal/p2p/host.go).
-Check whether repeated sightings reach Lantern before addresses expire.
 The zeroconf v2.2.0 client suppresses duplicate service entries until
-expiry and its server defaults to a 3,200-second TTL. Verify the actual
-refresh behavior before changing cache lifetimes.
+expiry and its server defaults to a 3,200-second TTL.
 
 **Live address change.** Keep both Linux daemons running, take the virtual
 link down for 65 seconds and confirm both connected-peer lists are empty.
@@ -144,19 +167,13 @@ daemon restored the stationary peer's read at the next check six seconds
 later. Both directions then passed the transfer checks. No new invitation
 or explicit address was needed.
 
-Investigate refreshing mDNS advertisements on interface changes.
-[Node startup](../internal/p2p/host.go) starts the service once and libp2p
-v0.52.0 builds its advertised address list at registration. Repeat the
-70-second trial with the stationary peer initiating the first read and
-require success without restarting either daemon.
+In this build mDNS started once and libp2p v0.52.0 captured its advertised
+addresses at registration.
 
 The focused Windows tests with `LANTERN_TEST_LAN=1` passed three runs on
 retry. The first batch exposed a flaky [invitation test](../internal/p2p/pairing_test.go).
 The random Base64URL secret contained the substring `tcp`, which the test
-mistook for an embedded address. Check the invitation structure instead.
-
-These trials leave independent hardware, sleep/resume, macOS and separate
-networks unverified.
+mistook for an embedded address. The updated test checks the invitation structure.
 
 ## What is already covered
 
