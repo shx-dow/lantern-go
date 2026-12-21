@@ -20,9 +20,13 @@ import (
 // setupUsage is the help text for `lantern setup`.
 const setupUsage = `lantern setup [flags]
 
-Configures this device, starts its per-user daemon, and checks that the local
-API is ready. A fresh setup uses the hostname and shares only the directories
-you explicitly choose. Existing configuration and service settings are reused.
+Run lantern setup in a terminal to choose a device name and optional shared
+folders. The first run starts the service and checks the local API. Run it
+again to review saved settings, edit them or manage startup.
+
+With flags or redirected input or output, setup skips the guide. By default
+it starts or reuses the daemon and checks readiness. A new configuration
+uses the hostname and shares no folders unless you specify them.
 
 Flags:
   --config FILE        config file (default: the per-user lanternd.json)
@@ -30,6 +34,7 @@ Flags:
   --shared-dirs DIRS   comma-separated directories to share
   --json               machine-readable readiness result
   --config-only        prompt and write config without starting the daemon
+  --start=false        same as --config-only
   --force              update the name and shared directories with --config-only
 
 With --config-only, the default shared directory is ~/Share. Run
@@ -196,10 +201,10 @@ func defaultSharedDir() (string, error) {
 	return filepath.Join(home, "Share"), nil
 }
 
-// prepareSharedDirs expands, cleans, de-duplicates, and creates the directories
-// the device will share. Absolute paths are written to the config because the
+// normalizeSharedDirs expands, cleans, and de-duplicates shared directories
+// without creating them. Absolute paths are written to the config because the
 // daemon does not expand "~" and may run from a different working directory.
-func prepareSharedDirs(roots []string) ([]string, error) {
+func normalizeSharedDirs(roots []string) ([]string, error) {
 	var dirs []string
 	seen := map[string]bool{}
 	for _, raw := range roots {
@@ -215,14 +220,26 @@ func prepareSharedDirs(roots []string) ([]string, error) {
 		if seen[abs] {
 			continue
 		}
-		if err := os.MkdirAll(abs, 0o755); err != nil {
-			return nil, fmt.Errorf("shared directory %s: %w", raw, err)
-		}
 		seen[abs] = true
 		dirs = append(dirs, abs)
 	}
+	return dirs, nil
+}
+
+// prepareSharedDirs expands, cleans, de-duplicates, and creates the directories
+// the device will share.
+func prepareSharedDirs(roots []string) ([]string, error) {
+	dirs, err := normalizeSharedDirs(roots)
+	if err != nil {
+		return nil, err
+	}
 	if len(dirs) == 0 {
 		return nil, errors.New("setup needs at least one shared directory")
+	}
+	for _, abs := range dirs {
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return nil, fmt.Errorf("shared directory %s: %w", abs, err)
+		}
 	}
 	return dirs, nil
 }

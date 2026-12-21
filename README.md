@@ -125,23 +125,38 @@ Unblock-File .\windows-amd64\lantern.exe
 If SmartScreen appears, choose More info, then Run anyway. Linux needs no extra
 step.
 
-Run setup on each device to configure and start its per-user daemon:
+Run setup in a terminal on each device.
 
 ```sh
 lantern setup
 ```
 
-On a fresh device, setup uses the hostname and shares no directories unless
-you choose them. To share a folder during first setup, use
-`lantern setup --shared-dirs "$HOME/Share"`. Setup reuses an existing
-configuration and daemon registration, then checks that the local API is
-ready. On Windows it also starts the daemon for this sign-in.
+On the first run, press Enter to use the hostname or type a device name.
+Leave the folder prompt blank to share nothing. To share folders, enter
+their paths separated by commas and review the list before confirming.
+The guide cannot accept a folder with a comma in its full path.
+Paired devices with read access can read files throughout those folders.
+After you approve setup, Lantern starts the daemon and checks the local API.
+If setup installs the service, it also registers Lantern to start at sign-in.
 
-To change the name or directories later, edit `lanternd.json` or use
-`lantern setup --config-only --force`, then restart the daemon with your
-platform's service manager. The command preserves other settings such as
-a fixed peer-to-peer port or static peers. Use `lantern setup --config-only`
-for interactive configuration without starting a service.
+Run `lantern setup` again to review the saved name, shared folders and
+startup registration. Press Enter to finish unchanged, or choose one action.
+You can rename the device, replace or clear the folder list, change startup
+at sign-in, or start a registered service and check its active settings.
+Removing the registration can stop Lantern and removes custom service flags.
+
+Restart the daemon after editing the name or folders. Until then, the
+previous settings can remain active. Service flags override saved settings.
+Setup never enables writes. If you already enabled writes without setting
+`--writable-dirs`, changing shared folders also changes where paired devices
+with write access can write.
+
+Flags or redirected input or output skip the guide. For example,
+`lantern setup --shared-dirs "$HOME/Share"` shares that folder on first
+setup. Use `lantern setup --json` for a readiness result in scripts.
+`lantern setup --config-only` prompts for missing values without starting
+the service and defaults to `~/Share`. Add `--force` to update an existing
+configuration.
 
 The per-user registration runs as you and needs no administrator rights.
 `lantern service status` reports its state, and `lantern service uninstall`

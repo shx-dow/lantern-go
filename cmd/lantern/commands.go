@@ -49,7 +49,7 @@ var commands = map[string]commandSpec{
 		return runOnboard(ctx, args, os.Stdout)
 	}},
 	"setup": {usage: setupUsage, run: func(ctx context.Context, args []string) error {
-		return runSetupContext(ctx, args, os.Stdin, os.Stdout)
+		return runSetupCommand(ctx, args, os.Stdin, os.Stdout)
 	}},
 	"identity": {usage: identityUsage, run: func(_ context.Context, args []string) error {
 		return runIdentity(args, os.Stdin, os.Stdout, os.Stderr)
