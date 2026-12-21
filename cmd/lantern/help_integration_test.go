@@ -8,7 +8,7 @@ import (
 // everyCommand is the full set the binary advertises. The help tests run the
 // built binary because routing happens in main, not in parseArgs.
 var everyCommand = []string{
-	"send", "receive", "status", "list", "peers", "discover", "trust",
+	"send", "receive", "status", "list", "peers", "discover", "devices", "trust",
 	"ls", "files", "remote-files", "get", "put", "push", "pair", "setup", "onboard", "service", "daemon", "mcp", "doctor", "version", "help",
 }
 
@@ -56,7 +56,7 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
   devices:
     setup                        configure and start this device
     pair [invitation]            create or accept a pairing invitation
-    devices                      list paired devices
+    devices                      show paired devices, connections and local access
 
   shared files:
     ls [dir|device:[dir]]        list local or paired device shares
@@ -79,7 +79,7 @@ examples:
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
-  lantern help all               show all commands, aliases and flags`, "\r\n", "\n") + "\n"
+  lantern help all               show all commands and flags`, "\r\n", "\n") + "\n"
 
 	for _, args := range [][]string{{}, {"help"}, {"-h"}, {"--help"}} {
 		stdout, stderr, code := runCLI(t, args...)
@@ -93,8 +93,8 @@ examples:
 	}
 }
 
-// The full help moved behind "help all"; every command, alias and flag still
-// has to be in it.
+// The full help moved behind "help all"; every command and flag still has to
+// be in it.
 func TestHelpAllListsEveryCommand(t *testing.T) {
 	for _, args := range [][]string{{"help", "all"}, {"--help", "all"}} {
 		stdout, stderr, code := runCLI(t, args...)
@@ -107,11 +107,69 @@ func TestHelpAllListsEveryCommand(t *testing.T) {
 				t.Errorf("full help from lantern %v does not list %q:\n%s", args, cmd, out)
 			}
 		}
-		for _, want := range []string{"help [command]", "aliases:", "flags:"} {
+		for _, want := range []string{
+			"help [command]", "flags:",
+			"    devices                      show paired devices, connections and local access",
+		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("full help from lantern %v does not contain %q:\n%s", args, want, out)
 			}
 		}
+		for _, stale := range []string{"aliases:", "same as \"trust list\"", "commands, aliases and flags"} {
+			if strings.Contains(out, stale) {
+				t.Errorf("full help from lantern %v still contains %q:\n%s", args, stale, out)
+			}
+		}
+	}
+}
+
+// The dedicated devices help and the old trust alias sentence are pinned
+// because both are copy a person reads when deciding what a command does.
+func TestDevicesHelpCopy(t *testing.T) {
+	want := `lantern devices [--json]
+
+List paired devices and the access each has on this device. The other
+device controls what you can do there.
+
+A connection is shown only while it is open. A device can be available
+without an open connection. An unknown connection means Lantern could
+not confirm its state. This command does not contact paired devices.
+
+Use lantern trust list for peer IDs and writable roots. Use lantern
+discover for connection details.
+
+Flags:
+  --json    print the same JSON as lantern trust list --json
+`
+	for _, args := range [][]string{{"help", "devices"}, {"devices", "--help"}} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("lantern %v exited %d\nstdout: %s\nstderr: %s", args, code, stdout, stderr)
+		}
+		if got := stdout + stderr; got != want {
+			t.Errorf("lantern %v help:\n%s\nwant:\n%s", args, got, want)
+		}
+	}
+
+	stdout, stderr, code := runCLI(t, "help", "trust")
+	if code != 0 {
+		t.Fatalf("lantern help trust exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	out := stdout + stderr
+	if !strings.Contains(out, "Use lantern devices for a summary of connections and access on this device.") {
+		t.Errorf("trust help does not point at devices:\n%s", out)
+	}
+	if strings.Contains(out, `same as "lantern trust list"`) {
+		t.Errorf("trust help kept the alias sentence:\n%s", out)
+	}
+
+	stdout, stderr, code = runCLI(t, "help", "help")
+	if code != 0 {
+		t.Fatalf("lantern help help exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	out = stdout + stderr
+	if !strings.Contains(out, "list of commands and flags") || strings.Contains(out, "aliases") {
+		t.Errorf("help help still mentions aliases:\n%s", out)
 	}
 }
 

@@ -459,8 +459,8 @@ func parseArgs(args []string) (cliOptions, error) {
 	if helpFirst {
 		opts.command = "help"
 	}
-	if err := applyAliases(&opts); err != nil {
-		return opts, err
+	if opts.command == "devices" && len(opts.positional) > 0 {
+		return opts, fmt.Errorf("usage: lantern devices")
 	}
 	return opts, nil
 }
@@ -512,7 +512,7 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
   devices:
     setup                        configure and start this device
     pair [invitation]            create or accept a pairing invitation
-    devices                      list paired devices
+    devices                      show paired devices, connections and local access
 
   shared files:
     ls [dir|device:[dir]]        list local or paired device shares
@@ -535,7 +535,7 @@ examples:
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
-  lantern help all               show all commands, aliases and flags`
+  lantern help all               show all commands and flags`
 
 const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
 
@@ -546,6 +546,7 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     list [transfers|history]     daemon transfers
     peers                        connected peers
     discover                     self + paired devices + connected peers
+    devices                      show paired devices, connections and local access
     trust list                   paired devices
     trust add <peer-id> [alias]  pair a device, at --tier (default read)
     trust tier <peer-id|alias> T change what a paired device may do
@@ -568,9 +569,6 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
                                 (lantern doctor --probe-peers for real reachability)
     version                      version, commit, build date, toolchain, platform
     help [command]               show command help or use "help all" for this list
-
-  aliases:
-    devices                      same as "trust list"
 
 flags:
   -h, --help        show help (also <command> --help)
@@ -785,6 +783,24 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		default:
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern list [transfers|history]"))
 		}
+	case "devices":
+		trusted, err := c.TrustList()
+		if err != nil {
+			fatal(opts.jsonOut, err)
+		}
+		if opts.jsonOut {
+			encodeTrustList(enc, trusted)
+			return
+		}
+		if len(trusted) == 0 {
+			renderDevices(os.Stdout, nil, nil)
+			return
+		}
+		snapshot, err := c.Devices(false)
+		if err != nil {
+			snapshot = nil
+		}
+		renderDevices(os.Stdout, trusted, snapshot)
 	case "trust":
 		sub := ""
 		if len(opts.positional) > 0 {
@@ -797,7 +813,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 				fatal(opts.jsonOut, err)
 			}
 			if opts.jsonOut {
-				enc.Encode(map[string]any{"trusted": trusted})
+				encodeTrustList(enc, trusted)
 			} else if len(trusted) == 0 {
 				fmt.Println("no paired devices")
 			} else {

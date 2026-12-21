@@ -28,8 +28,6 @@ const pushFlags = `Flags:
 type commandSpec struct {
 	usage       string
 	needsDaemon bool
-	aliasFor    string
-	aliasArg    string
 	run         func(context.Context, []string) error
 	ownHelp     bool
 	leadingOnly bool
@@ -71,7 +69,7 @@ Local listings use lantern files. Remote listings use lantern remote-files.
 A single drive letter followed by a colon stays local. For a one-letter
 device alias, use lantern remote-files <device> [dir].
 `, needsDaemon: true},
-	"devices": {aliasFor: "trust", aliasArg: "list"},
+	"devices": {usage: devicesUsage, needsDaemon: true},
 	"send": {usage: `lantern send <path> [flags]
 
 Shares a file or directory and prints a one-time code for the receiver. A
@@ -136,7 +134,7 @@ Flags:
   --tier T                access tier for trust add
   --writable-roots DIRS   comma-separated directories a paired device may write
 
-"lantern devices" is the same as "lantern trust list".
+Use lantern devices for a summary of connections and access on this device.
 `, needsDaemon: true},
 	"pair": {usage: pairUsage, needsDaemon: true},
 	"files": {usage: `lantern files [dir] [--json]
@@ -202,18 +200,14 @@ entire destination tree.
 	"help": {usage: `lantern help [command]
 
 Run lantern help for common commands or lantern help all for the complete
-list of commands, aliases and flags. Use lantern help get for an example
+list of commands and flags. Use lantern help get for an example
 of command-specific help.
 `},
 }
 
-// usageFor resolves aliases to their canonical help topic.
+// usageFor returns a command's help text.
 func usageFor(name string) string {
-	spec := commands[name]
-	if spec.aliasFor != "" {
-		spec = commands[spec.aliasFor]
-	}
-	return spec.usage
+	return commands[name].usage
 }
 
 func commandNeedsDaemon(name string) bool {

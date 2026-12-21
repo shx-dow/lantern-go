@@ -32,7 +32,7 @@ go build ./cmd/lantern
 
 ```sh
 lantern help         # common commands and examples
-lantern help all     # all commands, aliases and flags
+lantern help all     # all commands and flags
 lantern version      # version, commit, build date, toolchain, platform
 lantern doctor       # check the setup, and print a fix per problem
 lantern help daemon  # every daemon flag
@@ -323,10 +323,19 @@ The second command is what allows the desktop to read the laptop. The first
 gives the laptop the same access to the desktop, and gives the desktop the name
 and address it needs to dial.
 
-`lantern discover` lists the devices already paired with this one, connected or
-not, so running it again after pairing is how you confirm it took.
-`not connected, no known address` means this device has never seen the other one
-on the network.
+Run `lantern devices` to confirm the pairing. **Access on this device** shows
+what each paired device can do here. To check what you can do on the laptop,
+run the command on the laptop and look for the desktop. Writes also require
+the receiving daemon to allow them at the destination.
+
+`connected` means a connection is open now. An idle device can show
+`not connected` and still accept a transfer. If the daemon cannot report
+the connection state, Lantern shows `unknown`. Listing devices does not
+contact them.
+
+Use `lantern trust list` for peer IDs and writable roots or `lantern discover`
+for connection details. For scripts, `lantern devices --json` keeps the same
+output as `lantern trust list --json`.
 
 For paired operations, Lantern reuses an open connection or tries addresses
 learned from local discovery and previous connections. If those addresses

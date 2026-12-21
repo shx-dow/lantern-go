@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestParseArgsNormalizesAliases(t *testing.T) {
+func TestParseArgsCommandNamesAndArguments(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		args    []string
@@ -15,9 +15,9 @@ func TestParseArgsNormalizesAliases(t *testing.T) {
 	}{
 		{name: "ls alone", args: []string{"ls"}, wantCmd: "ls"},
 		{name: "ls with a dir", args: []string{"ls", "notes"}, wantCmd: "ls", wantPos: []string{"notes"}},
-		{name: "devices", args: []string{"devices"}, wantCmd: "trust", wantPos: []string{"list"}},
+		{name: "devices", args: []string{"devices"}, wantCmd: "devices"},
 		{name: "devices with an argument", args: []string{"devices", "extra"}, wantErr: true},
-		// An alias is a command name, not a word that turns up anywhere.
+		// A command name is not a word that turns up anywhere.
 		{name: "device word as an argument", args: []string{"send", "devices"}, wantCmd: "send", wantPos: []string{"devices"}},
 		{name: "device word under trust", args: []string{"trust", "devices"}, wantCmd: "trust", wantPos: []string{"devices"}},
 	} {
@@ -42,7 +42,7 @@ func TestParseArgsNormalizesAliases(t *testing.T) {
 	}
 }
 
-func TestAliasHelpDescribesTheRealCommand(t *testing.T) {
+func TestCommandHelpNamesTheCommand(t *testing.T) {
 	for _, c := range []struct {
 		args []string
 		want string
@@ -51,8 +51,8 @@ func TestAliasHelpDescribesTheRealCommand(t *testing.T) {
 		{[]string{"ls", "--help"}, "lantern ls"},
 		{[]string{"help", "put"}, "lantern put"},
 		{[]string{"put", "--help"}, "lantern put"},
-		{[]string{"help", "devices"}, "lantern trust"},
-		{[]string{"devices", "--help"}, "lantern trust"},
+		{[]string{"help", "devices"}, "lantern devices"},
+		{[]string{"devices", "--help"}, "lantern devices"},
 	} {
 		stdout, stderr, code := runCLI(t, c.args...)
 		if code != 0 {
@@ -64,7 +64,7 @@ func TestAliasHelpDescribesTheRealCommand(t *testing.T) {
 	}
 }
 
-func TestAliasesAreListedInTopLevelHelp(t *testing.T) {
+func TestTopLevelHelpListsCommands(t *testing.T) {
 	stdout, stderr, code := runCLI(t, "help")
 	if code != 0 {
 		t.Fatalf("lantern help exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -89,23 +89,6 @@ func TestLsListsTheDaemonsFiles(t *testing.T) {
 	}
 	if !requested(d, "GET /v1/files") {
 		t.Errorf("ls did not ask the daemon for files: %v", d.called())
-	}
-}
-
-func TestDevicesAliasListsPairedDevices(t *testing.T) {
-	d := newFakeDaemon(t)
-
-	stdout, stderr, code := drive(t, d, "devices")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	for _, want := range []string{"12D3kooONE", "nas"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("devices output is missing %q:\n%s", want, stdout)
-		}
-	}
-	if !requested(d, "GET /v1/trust") {
-		t.Errorf("devices did not ask the daemon for paired devices: %v", d.called())
 	}
 }
 
