@@ -79,13 +79,21 @@ longer want with `lantern trust remove <peer-id>`.
 ## Dependency advisory review
 
 [GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) affects the Kademlia
-distributed hash table (DHT) used for discovery. On 18 December 2026,
+distributed hash table (DHT) used for discovery. On 21 December 2026,
 `govulncheck` reported the dependency at v0.43.1 as reachable. The Go
 database lists no fixed version. Discovery may fail even when the other
 device is online. Use `lantern doctor --probe-peers` and, if needed,
 configure a [static peer](README.md#static-peers) with a verified peer ID
 and reachable address. This provides another way to connect. It does not
-fix the DHT dependency.
+fix the DHT dependency. For a known device, use a peer-ID operation such
+as a paired read once the static address is configured. Pin the receiving
+daemon's P2P port and update the address if the device moves. Verify its
+peer ID through a trusted channel before configuring the address.
+
+`--lan` skips public bootstrap peers but still starts the DHT. Static
+addresses do not guarantee discovery by invitation or share code. The
+[beta review](docs/beta-readiness.md#discovery-advisory) records which
+operations were tested and the remaining release decision.
 
 CI warns on this ID and fails on other reachable advisories or scanner
 errors. The release maintainer must reassess the exception before each

@@ -91,6 +91,28 @@ No independent audit, release dispatch, live cross-device trial, installed
 service upgrade or power-loss test was performed. No production-readiness
 claim follows from these results.
 
+## Discovery advisory
+
+**21 December 2026 · Partial mitigation, acceptance pending.** On Windows
+amd64 with Go 1.26.12 and CGO disabled, govulncheck v1.9.0 reported
+[GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) as the sole reachable
+advisory. The Go module proxy returned the pinned go-libp2p-kad-dht
+v0.43.1 as latest. The advisory lists no fixed release.
+
+The [static peer test](../pkg/lantern/remote_files_test.go) injects a
+failed paired lookup on loopback. The same peer-ID read succeeds after
+adding a static address, with no further lookup. A file outside the shared
+root remains inaccessible. The [pairing tests](../internal/daemon/pairing_e2e_test.go)
+also cover redemption with supplied addresses and an expected inviter ID.
+These tests exercise fallback behavior under simulated discovery failure.
+They do not establish availability on the public DHT.
+
+Keep the [release gate](../SECURITY.md#dependency-advisory-review) open.
+Address-free pairing and code-based fetching can still fail. Before
+publication, record maintainer acceptance of that residual risk with
+the fallback in release notes, or verify a design that removes reliance
+on the affected discovery path for supported operations.
+
 ## Packaged LAN discovery
 
 ### Local beta.1 retest on 21 December 2026
