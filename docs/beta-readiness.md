@@ -41,7 +41,7 @@ Before sign-off, close these gaps against the candidate.
 2. Repeat the [LAN discovery trials](#packaged-lan-discovery) and the
    advertised device matrix on independent hosts. WSL shares a physical
    host with Windows.
-3. Check older client requests against the candidate and publish migration
+3. Publish the [alpha.8 pairing guidance](alpha8-upgrade.md#alpha8-client-compatibility)
    and scope notes with the release. Keep other architectures, macOS and
    background services experimental pending native verification.
 

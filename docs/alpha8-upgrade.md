@@ -1,5 +1,50 @@
 # Alpha.8 upgrade and rollback rehearsal
 
+## Alpha.8 client compatibility
+
+On 21 December 2026 we built the CLI and Go client from `v0.1.0-alpha.8`
+(`ff4bd72`) and tested them against `d89ecd7` on Windows amd64 with Go
+1.26.12. Each run used two foreground LAN-only daemons on one machine,
+fresh private profiles, separate shared directories and no static peers.
+These were source builds. Earlier packaged upgrade results follow below.
+
+**For a new mixed-version pairing, create the invitation on alpha.8 and
+redeem it on the upgraded daemon.** Existing paired profiles can follow
+the rolling upgrade procedure below.
+
+| Inviter | Redeemer | Fresh LAN pairing with the alpha.8 client |
+| --- | --- | --- |
+| Candidate | Candidate | Passed twice |
+| Alpha.8 | Candidate | Passed twice |
+| Candidate | Alpha.8 | Timed out three times with HTTP 400 |
+| Alpha.8 | Alpha.8 | Same timeout in the control run |
+
+The alpha.8 redeemer reported no peers found for the invitation. On the
+third mixed-version failure we compared both trust lists and shared file
+contents before and after the request. Neither changed. The older daemon
+lacks the candidate's LAN lookup step for fresh invitations.
+
+The old CLI returned the expected daemon ID for `status` and completed
+`peers`, `devices`, `list history`, `list transfers` and `list shares`.
+The old Go client exercised invalid-token rejection, pairing, device and
+file listings, reads, trust updates, file and tree pushes, share creation,
+fetch polling, history, cancellation and trust removal. Successful runs
+compared received bytes and checked denial before granting writes, outside
+the writable inbox and after removing trust.
+
+Representative alpha.8 request bodies with fixture values substituted
+are shown below. Send the two PATCH requests separately to exercise the
+old client's partial updates. Use a valid invitation and paths from the
+isolated profiles.
+
+| Request | JSON body |
+| --- | --- |
+| POST /v1/pairing/redeem | `{"invitation":"<invitation>"}` |
+| PATCH /v1/trust/{peer_id} | `{"tier":"read-write"}` |
+| PATCH /v1/trust/{peer_id} | `{"writable_roots":["<inbox>"]}` |
+| POST /v1/pushes | `{"to":"<peer_id>","path":"<file>","remote_path":"<inbox-file>"}` |
+| POST /v1/pushes | `{"to":"<peer_id>","path":"<tree>","remote_path":"<inbox-tree>","overwrite":true}` |
+
 ## Fresh candidate rehearsal
 
 On 20 December 2026 we verified the alpha.8 archive hashes below and used
