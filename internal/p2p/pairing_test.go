@@ -41,19 +41,10 @@ func TestPairingPairsBothSidesInOnePaste(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(text, invitationPrefix) {
-		t.Errorf("invitation %q does not carry the prefix", text)
-	}
-	if !strings.Contains(text, ".") || strings.Count(strings.TrimPrefix(text, invitationPrefix), ".") != 1 {
-		t.Errorf("invitation %q is not <secret>.<expiry>", text)
-	}
-	if len(text) > 100 {
-		t.Errorf("invitation is %d characters; the address-free form should be about 70", len(text))
-	}
-	for _, leak := range []string{"ip4", "ip6", "tcp", "udp", inviter.Host.ID().String()} {
-		if strings.Contains(text, leak) {
-			t.Errorf("invitation %q leaks %q", text, leak)
-		}
+	// Arbitrary Base64URL secrets can contain words like "tcp".
+	inv, err := parseInvitation(text)
+	if err != nil || inv.ExpiresAt != expires.Unix() || len(text) > 100 || strings.Contains(text, inviter.Host.ID().String()) {
+		t.Fatal("expected an address-free invitation containing only the secret and expiry")
 	}
 	if wait := time.Until(expires); wait < DefaultPairTTL-time.Minute || wait > DefaultPairTTL {
 		t.Errorf("expiry is %s away, want about %s", wait, DefaultPairTTL)

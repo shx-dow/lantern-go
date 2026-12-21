@@ -48,6 +48,7 @@ type Node struct {
 	cancel      context.CancelFunc
 	localDir    string
 	mdnsService mdns.Service
+	mdnsDone    chan struct{}
 	closeOnce   sync.Once
 	closeErr    error
 
@@ -238,19 +239,14 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	}
 
 	if !o.noMDNS {
-		service := newMDNSService(node)
-		if err := service.Start(); err != nil {
-			fmt.Printf("mDNS warning: %v\n", errors.Join(err, service.Close()))
-		} else {
-			node.mdnsService = service
-		}
+		node.startMDNS()
 	}
 	return node, nil
 }
 
 // Tests substitute a service to exercise startup and shutdown without multicast.
 var newMDNSService = func(n *Node) mdns.Service {
-	return mdns.NewMdnsService(n.Host, "lantern", &mdnsDiscovery{node: n})
+	return mdns.NewMdnsService(mdnsHost{n.Host}, "lantern", &mdnsDiscovery{node: n})
 }
 
 // SeenAddressTTL bounds how long an address learned from a network
@@ -294,6 +290,9 @@ func (n *Node) Close() error {
 			n.cancel()
 		}
 		var mdnsErr, dhtErr, hostErr error
+		if n.mdnsDone != nil {
+			<-n.mdnsDone
+		}
 		if n.mdnsService != nil {
 			mdnsErr = n.mdnsService.Close()
 		}

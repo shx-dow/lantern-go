@@ -1,6 +1,11 @@
 # Lantern beta readiness
 
-**20 December 2026 · Hold public beta.** The [new packages](crash-recovery.md#packaged-receipt-retest)
+**21 December 2026 · Hold public beta.** Local amd64 packages at
+`7031a55` passed the [LAN discovery retest](#packaged-lan-discovery).
+The Windows amd64 package at
+`aea058b` passed [all three NTFS guest power cuts](crash-recovery.md#packaged-windows-ntfs-retest).
+All six archives matched the [dry-run checksums](https://github.com/shx-dow/lantern-go/actions/runs/50654305832).
+Publication was skipped. The [previous packages](crash-recovery.md#packaged-receipt-retest)
 at `24078e9` passed the receipt and MCP configuration retests on Windows
 and Ubuntu WSL amd64. The earlier candidate `f1ce982` passed the
 [packaged upgrade and rollback trials](alpha8-upgrade.md#fresh-candidate-rehearsal).
@@ -9,6 +14,13 @@ verified six archives and skipped publication. The proposed initial scope is
 foreground Windows and Linux amd64 under the [beta policy](../SECURITY.md#beta-support).
 
 ## Candidate decision
+
+For `aea058b`, [CI](https://github.com/shx-dow/lantern-go/actions/runs/50654288638)
+and [fuzzing for 30 seconds per target](https://github.com/shx-dow/lantern-go/actions/runs/50654387240)
+passed. [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/50654288616)
+still reported GO-2024-3218 under the existing exception.
+[Separate-account checks](write-path-review.md#separate-windows-account)
+previously passed before and after replacement.
 
 For `24078e9`, [CI](https://github.com/shx-dow/lantern-go/actions/runs/50621515062)
 and [fuzzing for 30 seconds per target](https://github.com/shx-dow/lantern-go/actions/runs/50621555260)
@@ -25,16 +37,11 @@ passed under the existing exception for GO-2024-3218.
 Before sign-off, close these gaps against the candidate.
 
 1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
-   or verify a mitigation. Static-peer trials bypassed discovery.
-2. Repeat the [NTFS cleanup retest](crash-recovery.md#windows-directory-flush)
-   on a fresh Windows release package. Both post-placement cuts left
-   untracked backups on `24078e9` and passed with the local fix.
-   [Separate-account checks](write-path-review.md#separate-windows-account)
-   passed before and after replacement.
-3. Complete the advertised device matrix, including fresh pairing, idle
-   discovery and reconnect after address changes. WSL shares a physical host
-   with Windows. Verify independent devices for any such claims.
-4. Check older client requests against the candidate and publish migration
+   or verify a mitigation. LAN-only trials do not exercise the public DHT.
+2. Repeat the [LAN discovery trials](#packaged-lan-discovery) and the
+   advertised device matrix on independent hosts. WSL shares a physical
+   host with Windows.
+3. Check older client requests against the candidate and publish migration
    and scope notes with the release. Keep other architectures, macOS and
    background services experimental pending native verification.
 
@@ -84,6 +91,90 @@ No independent audit, release dispatch, live cross-device trial, installed
 service upgrade or power-loss test was performed. No production-readiness
 claim follows from these results.
 
+## Packaged LAN discovery
+
+### Local beta.1 retest on 21 December 2026
+
+Rebuilt and unpacked the Windows and Linux amd64 archives at `7031a55`
+with Go 1.26.12. Both binaries matched the build outputs. The
+[refresh loop](../internal/p2p/mdns_refresh.go) renews mDNS every five
+minutes and checks current listener addresses every five seconds. The
+ten-minute lifetime of learned addresses stays unchanged.
+
+| Trial using the setup below | Result |
+| --- | --- |
+| Isolated Linux, restart on new ports, fixed IPs, idle for 570 or 630 seconds | Both trials showed zero connections on each side before the first read. Both passed without a restart after the wait. |
+| Isolated Linux, restart on new ports and a new IP, idle for 615 seconds | First reads and transfers succeeded in both directions. |
+| Isolated Linux, live IP change after 65 or 70 seconds offline | Both connected-peer lists were empty. The stationary peer's first read passed 15 seconds after link restoration in both trials, without a reverse read or restart. |
+| Windows ↔ WSL, idle for 615 seconds on an established pair or after changing ports | Both passed. The restarted pair already had connections at read time. |
+
+All trials passed bidirectional reads, file and tree pushes, denial outside
+the inbox and share-code fetches without static addresses or re-pairing.
+The full Windows test suite with LAN tests enabled and `go vet ./...` passed.
+Linux race tests passed for the P2P and daemon packages. Independent
+hardware, sleep/resume, macOS and separate networks remain unverified.
+
+### Original results before the fix
+
+On 20 December 2026 the `aea058b` beta.1 foreground daemons ran on Windows 11
+build 26300 and Ubuntu 24.04 WSL2, both amd64. A second setup ran the Linux
+package in two isolated network namespaces joined by a virtual Ethernet pair.
+Each pair used fresh private profiles, `--lan`, loopback HTTP and no static
+peers. Only the namespace tests changed IP addresses.
+
+Both invitation directions worked without a supplied address. Each peer
+started with read access. After granting writes to one inbox per side, we
+checked both directions with fresh 8 KiB random files, SHA-256 comparisons,
+file and directory pushes, writes denied outside the inbox and share-code
+fetches. Reads failed while the other daemon was offline and succeeded after
+it restarted. Both daemons also restarted on new ports, with a new IP on one
+side in the namespace trial. Peer IDs, tiers and writable roots survived.
+Reads and transfers worked without pairing again.
+
+**Idle lookup.** Windows and WSL passed reads and transfers after 615 seconds
+both on an established pair and after a restart on new ports. In the latter
+run each daemon already listed three connections before the read. This
+leaves open whether a disconnected pair can still discover each other.
+
+In isolated Linux namespaces, restart both paired daemons on new ports and
+change the second IP before startup. Leave them idle for 615 seconds.
+The first read in each direction failed with HTTP 502 and a dial timeout.
+
+Two independent repeats kept the IPs fixed and changed only the ports on
+restart. Both showed zero connected peers immediately before the first read.
+
+| Idle wait requested | Result |
+| --- | --- |
+| 570 seconds | Reads and transfers passed both ways. |
+| 630 seconds | Both reads timed out with HTTP 502. Restarting the second daemon on the same port restored reads and transfers both ways within six seconds of startup. |
+
+This brackets the [ten-minute address lifetime](../internal/p2p/host.go).
+The zeroconf v2.2.0 client suppresses duplicate service entries until
+expiry and its server defaults to a 3,200-second TTL.
+
+**Live address change.** Keep both Linux daemons running, take the virtual
+link down for 65 seconds and confirm both connected-peer lists are empty.
+Change the second endpoint from `192.0.2.2` to `192.0.2.9` on the same /24
+and restore the link. After 15 seconds the stationary peer's first read
+failed with HTTP 502 (no route). A read initiated by the moved peer worked,
+then both directions passed the transfer checks. A shorter 10-second outage
+with an address change had passed on the first attempt.
+
+Repeat with a 70-second outage and no traffic initiated by the moved peer.
+The stationary peer's reads at approximately 15, 60, 125 and 210 seconds
+after link restoration all failed with HTTP 502. Restarting just the moved
+daemon restored the stationary peer's read at the next check six seconds
+later. Both directions then passed the transfer checks. No new invitation
+or explicit address was needed.
+
+In this build mDNS started once and libp2p v0.52.0 captured its advertised
+addresses at registration.
+
+The focused Windows tests with `LANTERN_TEST_LAN=1` passed three runs on
+retry. The first batch exposed a flaky [invitation test](../internal/p2p/pairing_test.go).
+The random Base64URL secret contained the substring `tcp`, which the test
+mistook for an embedded address. The updated test checks the invitation structure.
+
 ## What is already covered
 
 | Area | Evidence in the repository | Remaining question |
@@ -92,7 +183,7 @@ claim follows from these results.
 | Authorization | [On-wire access tests](../internal/daemon/access_e2e_test.go) cover default read access, tier changes, daemon write gate, per-peer roots and restart. | Active revocation now has file and tree regression tests. Confirm on packaged builds. |
 | File placement | [Write tests](../internal/p2p/fswrite_test.go) and [internal review tests](../internal/p2p/audit_write_test.go) cover confinement, overwrite consent, truncation and concurrent writes. [Private-root permissions and hard-link preservation](write-path-review.md#filesystem-verification-after-the-revocation-change) passed on NTFS and ext4. [Journaled crash recovery](crash-recovery.md) passed focused race tests on NTFS and ext4. | Native macOS and second-account Windows checks remain open. Verify automatic recovery on packaged daemon restarts and real power loss. |
 | Integrity and recovery | [Digest tests](../internal/p2p/digest_test.go), [whole-file reads](../internal/p2p/read_digest_test.go) and [resume state](../internal/storage/resume_test.go) | Does a retry after a real disconnect produce the expected bytes and an accurate final status? |
-| Discovery | [Paired lookup](../internal/p2p/rendezvous_paired_test.go) and pairing tests exercise discovery. | Can separate hosts reconnect after sleep, address change or restart without pairing again? |
+| Discovery | [Packaged LAN trials](#packaged-lan-discovery) and [paired lookup](../internal/p2p/rendezvous_paired_test.go) | Can the stationary peer reconnect after a live IP change on independent devices? |
 | API and agents | [Contract checks](../api/openapi_test.go) check references, responses and route parity. [MCP tests](../internal/mcpserver/transfer_test.go) cover transfer handling. | Can older clients interpret candidate responses and handle unsupported operations clearly? Route parity alone cannot answer this. |
 | Distribution | [Release workflow](../.github/workflows/release.yml) builds amd64 and arm64 for Linux, macOS and Windows, checks SHA256SUMS and runs the Linux amd64 binary. | Can users run each advertised archive, install a service, upgrade and uninstall it? |
 
