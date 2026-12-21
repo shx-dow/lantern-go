@@ -36,12 +36,12 @@ passed under the existing exception for GO-2024-3218.
 
 Before sign-off, close these gaps against the candidate.
 
-1. Record explicit maintainer acceptance of the [DHT availability risk](../SECURITY.md#dependency-advisory-review)
-   or verify a mitigation. LAN-only trials do not exercise the public DHT.
+1. Include the [discovery limitation and fallback](#discovery-advisory)
+   in the beta.1 release notes.
 2. Repeat the [LAN discovery trials](#packaged-lan-discovery) and the
    advertised device matrix on independent hosts. WSL shares a physical
    host with Windows.
-3. Check older client requests against the candidate and publish migration
+3. Publish the [alpha.8 pairing guidance](alpha8-upgrade.md#alpha8-client-compatibility)
    and scope notes with the release. Keep other architectures, macOS and
    background services experimental pending native verification.
 
@@ -84,12 +84,41 @@ selected candidate. A clean issue queue cannot establish release quality.
 | `go vet ./...` and `go mod verify` | Both passed locally | Static checks and module cache integrity |
 | [Main CI](https://github.com/shx-dow/lantern-go/actions/runs/49482875759) | Passed | [Workflow](../.github/workflows/ci.yml) runs vet, normal and race tests on Ubuntu, macOS and Windows with LAN tests enabled. Each job runs on one host. |
 | [Fuzz](https://github.com/shx-dow/lantern-go/actions/runs/50023885282) | Passed | Protocol, crypto and P2P targets in the [fuzz workflow](../.github/workflows/fuzz.yml) |
-| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/49482875649) | Passed under the original policy | [Follow-up scan](write-path-review.md#dependency-exceptions) found only GO-2024-3218. The release decision remains open. |
+| [Vulncheck](https://github.com/shx-dow/lantern-go/actions/runs/49482875649) | Passed under the original policy | [Follow-up scan](write-path-review.md#dependency-exceptions) found only GO-2024-3218. See the [beta.1 decision](#discovery-advisory). |
 
 This was an internal review of code, tests, workflows and release history.
 No independent audit, release dispatch, live cross-device trial, installed
 service upgrade or power-loss test was performed. No production-readiness
 claim follows from these results.
+
+## Discovery advisory
+
+**21 December 2026 · Maintainer accepted the residual availability risk for v0.1.0-beta.1 only.** On Windows
+amd64 with Go 1.26.12 and CGO disabled, govulncheck v1.9.0 reported
+[GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) as the sole reachable
+advisory. The Go module proxy returned the pinned go-libp2p-kad-dht
+v0.43.1 as latest. The advisory lists no fixed release.
+
+The [static peer test](../pkg/lantern/remote_files_test.go) injects a
+failed paired lookup on loopback. The same peer-ID read succeeds after
+adding a static address, with no further lookup. A file outside the shared
+root remains inaccessible. The [pairing tests](../internal/daemon/pairing_e2e_test.go)
+also cover redemption with supplied addresses and an expected inviter ID.
+These tests exercise fallback behavior under simulated discovery failure.
+They do not establish availability on the public DHT.
+
+The maintainer accepted this risk on 21 December 2026 because known
+peers can use verified addresses when discovery fails. This decision
+covers GO-2024-3218 with go-libp2p-kad-dht v0.43.1 only. Keep the CI
+warning and reassess before any subsequent release or dependency change
+under the [security policy](../SECURITY.md#dependency-advisory-review).
+
+**Release note for beta.1.** Discovery may fail even when both devices
+are online. This can interrupt address-free pairing and share-code
+fetches. For a paired device, verify its peer ID and reachable address
+through a trusted channel, configure a [static peer](../README.md#static-peers)
+and retry by peer ID. Update the address if the device moves. LAN mode
+still uses the DHT.
 
 ## Packaged LAN discovery
 

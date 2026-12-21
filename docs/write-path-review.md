@@ -126,6 +126,6 @@ dependency changes.
 | Go advisory | Disposition |
 | --- | --- |
 | [GO-2026-6278](https://pkg.go.dev/vuln/GO-2026-6278) | Withdrawn on 9 December 2026. Removed the exception. A simulated recurrence failed the check. |
-| [GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) | Reachable in go-libp2p-kad-dht v0.43.1. No fixed version listed. CI warns. Explicit maintainer risk acceptance or verified mitigation remains open for beta. |
+| [GO-2024-3218](https://pkg.go.dev/vuln/GO-2024-3218) | Reachable in go-libp2p-kad-dht v0.43.1. No fixed version listed. CI warns. [Maintainer acceptance](beta-readiness.md#discovery-advisory) applies to beta.1 only. |
 
 Keep any sensitive findings in the [private reporting process](../SECURITY.md).
