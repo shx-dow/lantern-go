@@ -206,6 +206,10 @@ func main() {
 	}
 	if opts.command == "help" {
 		if len(opts.positional) > 0 {
+			if opts.positional[0] == "all" {
+				fmt.Fprintln(os.Stderr, fullHelp)
+				return
+			}
 			if text := usageFor(opts.positional[0]); text != "" {
 				fmt.Fprint(os.Stderr, text)
 				return
@@ -503,8 +507,35 @@ func normalizeBaseURL(v string) string {
 	return "http://" + strings.TrimSuffix(v, "/")
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
+const defaultHelp = `usage: lantern [flags] <command> [args]
+
+  devices:
+    setup                        configure and start this device
+    pair [invitation]            create or accept a pairing invitation
+    devices                      list paired devices
+
+  shared files:
+    ls [dir]                     list local shares or a shared directory
+    get <device>:<path> [dest]   copy a file from a paired device
+    push <device>:<path> <local> copy a file or directory to a paired device
+
+  share by code:
+    send <path>                  create a share code for a file or directory
+    receive <code> [output-dir]  download a share by code
+
+  tools:
+    mcp                          run the MCP server over stdio
+    doctor                       check this device and suggest fixes
+
+examples:
+  lantern pair
+  lantern get desktop:notes.md
+  lantern send ./photo.jpg
+
+  lantern help <command>         show usage and options for one command
+  lantern help all               show all commands, aliases and flags`
+
+const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
 
   commands:
     send <path>                  share a file or directory (dirs arrive as <name>.zip)
@@ -520,7 +551,7 @@ func usage() {
     trust remove <peer-id>       unpair a device
     pair [invitation]            pair two devices with one paste, both ways
     files [dir]                  list shared roots, or a directory under one
-    remote-files <peer-id> [dir] list a peer's shared roots or a directory
+    remote-files <device> [dir]  list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
     push <device>:<path> <local> copy a local file or directory to a paired device
     setup                        configure and start this device
@@ -532,7 +563,7 @@ func usage() {
     doctor                       diagnose a setup and print the fix for each problem
                                 (lantern doctor --probe-peers for real reachability)
     version                      version, commit, build date, toolchain, platform
-    help [command]               show help for a command
+    help [command]               show command help or use "help all" for this list
 
   aliases:
     ls [dir]                     same as "files [dir]"
@@ -554,6 +585,14 @@ flags:
   --token-file FILE daemon bearer token file (default: the daemon's token in the
                     per-user data dir, or $LANTERN_DAEMON_TOKEN_FILE). Read
                     automatically only when the daemon URL is loopback.
+  --tier T          access tier for trust add
+  --writable-roots DIRS comma-separated directories a paired device may write
+  --roots DIRS      same as --writable-roots
+  --ttl DURATION    lifetime of a lantern pair invitation (default 10m)
+  --check-peer ID   check an existing pairing by peer ID
+  --verify-read PATH verify a read from a paired path
+  --probe-peers     real reachability checks in doctor
+  --overwrite       replace an existing destination on push
 
 examples:
   lantern send ./photo.jpg
@@ -563,7 +602,10 @@ examples:
   lantern pair
   lantern get laptop:notes.md
   lantern push nas:backup/report.txt ./report.txt
-  lantern status`)
+  lantern status`
+
+func usage() {
+	fmt.Fprintln(os.Stderr, defaultHelp)
 }
 
 // daemonRecord aliases the shared client record for compactness.

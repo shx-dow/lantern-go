@@ -47,22 +47,102 @@ func TestEveryCommandHelpExitsZeroAndNamesTheCommand(t *testing.T) {
 	}
 }
 
-// The top-level list is how someone finds a command they have not used yet, so
-// it has to include the ones this binary actually has. daemon, mcp, and help
-// were missing.
-func TestTopLevelHelpListsEveryCommand(t *testing.T) {
-	stdout, stderr, code := runCLI(t, "help")
-	if code != 0 {
-		t.Fatalf("lantern help exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
-	}
-	out := stdout + stderr
-	for _, cmd := range everyCommand {
-		if !strings.Contains(out, cmd) {
-			t.Errorf("top-level help does not list %q:\n%s", cmd, out)
+// The default help is the short list of common commands and examples. It is
+// deliberately small, so pin the exact copy rather than only checking that
+// some words appear.
+func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
+	want := strings.ReplaceAll(`usage: lantern [flags] <command> [args]
+
+  devices:
+    setup                        configure and start this device
+    pair [invitation]            create or accept a pairing invitation
+    devices                      list paired devices
+
+  shared files:
+    ls [dir]                     list local shares or a shared directory
+    get <device>:<path> [dest]   copy a file from a paired device
+    push <device>:<path> <local> copy a file or directory to a paired device
+
+  share by code:
+    send <path>                  create a share code for a file or directory
+    receive <code> [output-dir]  download a share by code
+
+  tools:
+    mcp                          run the MCP server over stdio
+    doctor                       check this device and suggest fixes
+
+examples:
+  lantern pair
+  lantern get desktop:notes.md
+  lantern send ./photo.jpg
+
+  lantern help <command>         show usage and options for one command
+  lantern help all               show all commands, aliases and flags`, "\r\n", "\n") + "\n"
+
+	for _, args := range [][]string{{}, {"help"}, {"-h"}, {"--help"}} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("lantern %v exited %d\nstdout: %s\nstderr: %s", args, code, stdout, stderr)
+		}
+		got := strings.ReplaceAll(stdout+stderr, "\r\n", "\n")
+		if got != want {
+			t.Errorf("lantern %v output:\n%s\nwant:\n%s", args, got, want)
 		}
 	}
-	if !strings.Contains(out, "help [command]") {
-		t.Errorf("top-level help does not say how to get a command's help:\n%s", out)
+}
+
+// The full help moved behind "help all"; every command, alias and flag still
+// has to be in it.
+func TestHelpAllListsEveryCommand(t *testing.T) {
+	for _, args := range [][]string{{"help", "all"}, {"--help", "all"}} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("lantern %v exited %d\nstdout: %s\nstderr: %s", args, code, stdout, stderr)
+		}
+		out := stdout + stderr
+		for _, cmd := range everyCommand {
+			if !strings.Contains(out, cmd) {
+				t.Errorf("full help from lantern %v does not list %q:\n%s", args, cmd, out)
+			}
+		}
+		for _, want := range []string{"help [command]", "aliases:", "flags:"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("full help from lantern %v does not contain %q:\n%s", args, want, out)
+			}
+		}
+	}
+}
+
+// Every flag the global parser accepts is listed in help all, including the
+// ones that used to live only in a command's own help.
+func TestHelpAllListsGlobalFlags(t *testing.T) {
+	stdout, stderr, code := runCLI(t, "help", "all")
+	if code != 0 {
+		t.Fatalf("lantern help all exited %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	out := stdout + stderr
+	for _, flag := range []string{
+		"-h", "--help", "--json", "--out", "--port", "--data-dir",
+		"--daemon", "--daemon-url", "--daemon-token", "--token-file",
+		"--tier", "--writable-roots", "--roots", "--ttl", "--check-peer",
+		"--verify-read", "--probe-peers", "--overwrite",
+	} {
+		if !strings.Contains(out, flag) {
+			t.Errorf("help all does not list %s:\n%s", flag, out)
+		}
+	}
+	for _, want := range []string{
+		"access tier for trust add",
+		"comma-separated directories a paired device may write",
+		"lifetime of a lantern pair invitation (default 10m)",
+		"check an existing pairing by peer ID",
+		"verify a read from a paired path",
+		"real reachability checks in doctor",
+		"replace an existing destination on push",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help all does not contain the flag copy %q:\n%s", want, out)
+		}
 	}
 }
 

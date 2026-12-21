@@ -31,6 +31,8 @@ go build ./cmd/lantern
 ```
 
 ```sh
+lantern help         # common commands and examples
+lantern help all     # all commands, aliases and flags
 lantern version      # version, commit, build date, toolchain, platform
 lantern doctor       # check the setup, and print a fix per problem
 lantern help daemon  # every daemon flag

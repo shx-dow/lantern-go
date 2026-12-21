@@ -176,7 +176,9 @@ Flags:
 `, needsDaemon: true},
 	"help": {usage: `lantern help [command]
 
-Shows the top-level help, or the help for one command.
+Run lantern help for common commands or lantern help all for the complete
+list of commands, aliases and flags. Use lantern help get for an example
+of command-specific help.
 `},
 }
 
