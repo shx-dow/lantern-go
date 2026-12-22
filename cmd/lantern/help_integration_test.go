@@ -9,7 +9,7 @@ import (
 // built binary because routing happens in main, not in parseArgs.
 var everyCommand = []string{
 	"send", "receive", "status", "list", "peers", "discover", "devices", "trust",
-	"ls", "files", "remote-files", "get", "put", "push", "pair", "setup", "onboard", "service", "daemon", "mcp", "doctor", "version", "help",
+	"ls", "files", "remote-files", "get", "put", "push", "pair", "setup", "onboard", "service", "identity", "daemon", "mcp", "doctor", "version", "help",
 }
 
 // TestEveryCommandHelpExitsZeroAndNamesTheCommand is the control for
@@ -79,7 +79,7 @@ examples:
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
-  lantern help all               show all commands and flags`, "\r\n", "\n") + "\n"
+  lantern help all               list all commands and common flags`, "\r\n", "\n") + "\n"
 
 	for _, args := range [][]string{{}, {"help"}, {"-h"}, {"--help"}} {
 		stdout, stderr, code := runCLI(t, args...)
@@ -202,6 +202,19 @@ func TestHelpAllListsGlobalFlags(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help all does not contain the flag copy %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestSetupCommandHelpNamesConfigOnly(t *testing.T) {
+	for _, args := range [][]string{{"help", "setup"}, {"setup", "--help"}} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("lantern %v exited %d\nstdout: %s\nstderr: %s", args, code, stdout, stderr)
+		}
+		out := stdout + stderr
+		if !strings.Contains(out, "--config-only") {
+			t.Errorf("lantern %v help does not name --config-only:\n%s", args, out)
 		}
 	}
 }

@@ -11,6 +11,9 @@ lantern help get
 lantern daemon --help
 ```
 
+`lantern help all` lists commands and common flags. Use `lantern help setup`
+or `lantern setup --help` for setup options such as `--config-only`.
+
 In the usage below, brackets mark optional arguments. Replace uppercase
 placeholders with your values. Quote paths containing spaces.
 

@@ -12,6 +12,7 @@ setup. Use `lantern setup --json` for a readiness result in scripts.
 the service and defaults to `~/Share`. To update the name and shared folders
 in a valid configuration, run `lantern setup --config-only --force`.
 This preserves other supported settings. Restart the daemon to apply changes.
+If the file contains invalid JSON, [repair it first](troubleshooting.md#repair-a-configuration-file).
 
 ## Run at sign-in
 

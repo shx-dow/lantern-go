@@ -41,13 +41,19 @@ non-zero when a check fails, so it works as a CI gate.
 An idle paired device or a silent mDNS check can produce a warning even
 when the setup works.
 
-If `doctor` reports invalid JSON, save a private backup of the file it names,
-repair the JSON and rerun `lantern doctor`. The suggested `lantern setup --force`
-command cannot repair a malformed file. Even with `--config-only`, setup
-must read the existing settings before updating them.
-
 Check `lantern service status` and [startup settings](configuration.md#run-at-sign-in).
 If multicast is blocked, see [static peers](networking.md#static-peers).
 If only an MCP client fails, check the [agent setup](agents.md).
+
+## Repair a configuration file
+
+If `doctor` reports invalid JSON, make a private backup of the file it names
+before editing it. Correct the syntax in the original file, keeping your
+device name, shared folders and other settings. Run the same `lantern doctor`
+command again, including `--config` if you used it. Confirm that the
+`config` check passes before restarting the daemon.
+
+`lantern setup --config-only --force` needs a valid file to preserve your
+other settings. It cannot repair malformed JSON.
 
 [Back to Lantern](../README.md)

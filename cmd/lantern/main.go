@@ -535,7 +535,7 @@ examples:
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command
-  lantern help all               show all commands and flags`
+  lantern help all               list all commands and common flags`
 
 const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
 

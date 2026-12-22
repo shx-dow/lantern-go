@@ -200,7 +200,7 @@ func checkConfig(path string) Check {
 			Name:   "config",
 			Status: Fail,
 			Detail: err.Error(),
-			Fix:    fmt.Sprintf("repair the JSON in %s, or run \"lantern setup --force\" to replace it", path),
+			Fix:    fmt.Sprintf("Back up %s privately, repair the JSON in the original file, then rerun the same doctor command.", path),
 		}
 	}
 	return Check{Name: "config", Status: Pass, Detail: fmt.Sprintf("read %s", path)}
