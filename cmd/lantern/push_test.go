@@ -7,27 +7,39 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // pushDaemon answers POST /v1/pushes with body and records the request. A test
 // gets back the decoded body it sent, so it can assert what the CLI claimed
 // rather than what the daemon happened to echo.
-func pushDaemon(t *testing.T, status int, body string) (*httptest.Server, *map[string]any) {
+func pushDaemon(t *testing.T, status int, body string) (*httptest.Server, func() map[string]any) {
 	t.Helper()
-	got := map[string]any{}
+	var mu sync.Mutex
+	var latest map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/pushes" {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&got)
+		var got map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode push request: %v", err)
+		}
+		mu.Lock()
+		latest = got
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	return srv, &got
+	return srv, func() map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return latest
+	}
 }
 
 func writeSource(t *testing.T) string {
@@ -42,7 +54,7 @@ func writeSource(t *testing.T) string {
 // The negative control for this command: before it existed, `lantern push`
 // was an unknown command and never reached the daemon at all.
 func TestPushSendsTheLocalFileAndSaysWhereItLanded(t *testing.T) {
-	srv, got := pushDaemon(t, http.StatusOK, `{
+	srv, request := pushDaemon(t, http.StatusOK, `{
 		"device":"12D3kooONE","remote_path":"backup/report.txt","bytes":5,
 		"sha256":"aa","local_sha256":"aa",
 		"entry":{"name":"report.txt","size":5,"is_dir":false}
@@ -54,17 +66,18 @@ func TestPushSendsTheLocalFileAndSaysWhereItLanded(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if (*got)["to"] != "nas" {
-		t.Errorf("to = %v, want nas", (*got)["to"])
+	got := request()
+	if got["to"] != "nas" {
+		t.Errorf("to = %v, want nas", got["to"])
 	}
-	if (*got)["path"] != local {
-		t.Errorf("path = %v, want %q", (*got)["path"], local)
+	if got["path"] != local {
+		t.Errorf("path = %v, want %q", got["path"], local)
 	}
-	if (*got)["remote_path"] != "backup/report.txt" {
-		t.Errorf("remote_path = %v, want backup/report.txt", (*got)["remote_path"])
+	if got["remote_path"] != "backup/report.txt" {
+		t.Errorf("remote_path = %v, want backup/report.txt", got["remote_path"])
 	}
-	if _, sent := (*got)["overwrite"]; sent {
-		t.Errorf("overwrite was sent when it was not asked for: %v", *got)
+	if _, sent := got["overwrite"]; sent {
+		t.Errorf("overwrite was sent when it was not asked for: %v", got)
 	}
 	for _, want := range []string{"pushed", local, "nas:backup/report.txt"} {
 		if !strings.Contains(stdout, want) {
@@ -102,7 +115,7 @@ func TestPushJSONReportsTheVerifiedDigests(t *testing.T) {
 }
 
 func TestPushOverwriteReachesTheDaemon(t *testing.T) {
-	srv, got := pushDaemon(t, http.StatusOK, `{
+	srv, request := pushDaemon(t, http.StatusOK, `{
 		"device":"12D3kooONE","remote_path":"report.txt","bytes":5,
 		"sha256":"aa","local_sha256":"aa",
 		"entry":{"name":"report.txt","size":5,"is_dir":false}
@@ -114,8 +127,9 @@ func TestPushOverwriteReachesTheDaemon(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if (*got)["overwrite"] != true {
-		t.Errorf("overwrite did not reach the daemon: %v", *got)
+	got := request()
+	if got["overwrite"] != true {
+		t.Errorf("overwrite did not reach the daemon: %v", got)
 	}
 }
 

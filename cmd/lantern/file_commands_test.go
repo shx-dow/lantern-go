@@ -98,7 +98,7 @@ func TestLsJSONMatchesFilesAndRemoteFiles(t *testing.T) {
 }
 
 func TestPutSendsLocalFirstAndMatchesPushJSON(t *testing.T) {
-	srv, got := pushDaemon(t, http.StatusOK, `{
+	srv, request := pushDaemon(t, http.StatusOK, `{
 		"device":"desktop","remote_path":"projects/report.txt","bytes":5,
 		"sha256":"aa","local_sha256":"aa",
 		"entry":{"name":"report.txt","size":5,"is_dir":false}
@@ -110,17 +110,18 @@ func TestPutSendsLocalFirstAndMatchesPushJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("put exited %d: %s", code, putErr)
 	}
-	if (*got)["to"] != "desktop" {
-		t.Errorf("to = %v, want desktop", (*got)["to"])
+	got := request()
+	if got["to"] != "desktop" {
+		t.Errorf("to = %v, want desktop", got["to"])
 	}
-	if (*got)["path"] != local {
-		t.Errorf("path = %v, want %q", (*got)["path"], local)
+	if got["path"] != local {
+		t.Errorf("path = %v, want %q", got["path"], local)
 	}
-	if (*got)["remote_path"] != "projects/report.txt" {
-		t.Errorf("remote_path = %v, want projects/report.txt", (*got)["remote_path"])
+	if got["remote_path"] != "projects/report.txt" {
+		t.Errorf("remote_path = %v, want projects/report.txt", got["remote_path"])
 	}
-	if _, sent := (*got)["overwrite"]; sent {
-		t.Errorf("overwrite was sent when it was not asked for: %v", *got)
+	if _, sent := got["overwrite"]; sent {
+		t.Errorf("overwrite was sent when it was not asked for: %v", got)
 	}
 
 	pushOut, pushErr, code := runCLI(t, "--daemon-url", srv.URL, "--json",
@@ -145,7 +146,7 @@ func TestPutSendsLocalFirstAndMatchesPushJSON(t *testing.T) {
 }
 
 func TestPutOverwriteReachesTheDaemon(t *testing.T) {
-	srv, got := pushDaemon(t, http.StatusOK, `{
+	srv, request := pushDaemon(t, http.StatusOK, `{
 		"device":"desktop","remote_path":"report.txt","bytes":5,
 		"sha256":"aa","local_sha256":"aa",
 		"entry":{"name":"report.txt","size":5,"is_dir":false}
@@ -157,8 +158,9 @@ func TestPutOverwriteReachesTheDaemon(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if (*got)["overwrite"] != true {
-		t.Errorf("overwrite did not reach the daemon: %v", *got)
+	got := request()
+	if got["overwrite"] != true {
+		t.Errorf("overwrite did not reach the daemon: %v", got)
 	}
 }
 
