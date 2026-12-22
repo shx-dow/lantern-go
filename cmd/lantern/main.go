@@ -691,7 +691,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			os.Exit(1)
 		}
 	case "pair":
-		runPair(c, opts)
+		runPairContext(ctx, c, opts)
 	case "status":
 		st, err := c.Status()
 		if err != nil {

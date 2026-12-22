@@ -303,18 +303,27 @@ On one device, print an invitation:
 lantern pair
 ```
 
-Send the string it prints to the other device, however you like, and run this
-there:
+In a terminal, Lantern prints a command and the invitation's expiry time.
+**Keep the invitation private.** Transfer the command privately to the
+other device and run it there before it expires. To keep the invitation
+out of shell history, run this on the other device instead:
 
 ```sh
-lantern pair <invitation>
+lantern pair -
 ```
 
-One paste pairs both directions: each device knows the other's name and may read
-inside the other's shared directories. The invitation is single use, expires in
-ten minutes, and lives only in the daemon's memory, so restarting the daemon
-cancels it. It cannot grant writes, because that stays a start-time decision on
-the serving device.
+Paste only the invitation (the part starting with `lantern-pair1.`) on the
+next line and press Enter. It works once and expires after ten minutes by
+default. Restarting the inviting daemon cancels it.
+
+A new pairing lets each device read the other's shared folders. Pairing
+never grants write access or changes existing permissions.
+
+After redemption, the interactive command names the paired device and
+checks which folders it shares. An empty list means the device responded
+with no shared folders. If the check fails, the pairing still stands.
+Check sharing on the other device and retry the `lantern ls` command shown
+in the terminal. You do not need another invitation.
 
 The invitation carries only a secret and an expiry. The redeeming device finds
 the inviter over the DHT, or over mDNS on a LAN, so both devices must be online

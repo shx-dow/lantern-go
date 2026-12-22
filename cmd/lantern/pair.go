@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -20,18 +21,20 @@ import (
 const pairUsage = `lantern pair [invitation|-] [--ttl DURATION]
 lantern pair --check-peer PEER_ID [--verify-read PATH]
 
-Pairs two devices with a single paste, in both directions.
+Run lantern pair on one device. In a terminal, it prints a command to run
+on the other device. Keep the invitation private. To keep it out of shell
+history, run lantern pair - and paste just the invitation on the next line.
 
-On one device, "lantern pair" prints an invitation. Send it to the other
-device however you like, and run "lantern pair <invitation>" there. Both
-devices end up paired at tier "read", each named after the other's device
-name, so "lantern get <name>:<path>" works without a rename.
+A new pairing lets each device read the other's shared folders. Existing
+permissions stay the same. Pairing never grants write access.
 
-An invitation is single use and expires -- ten minutes by default, --ttl to
-change it (at most 24 hours). It is held in memory only, so restarting the
-daemon invalidates any outstanding invitation, and it cannot grant writes:
-write access remains a start-time decision on the serving device
-(--allow-writes, --writable-dirs).
+An invitation works once and expires after ten minutes by default. Use
+--ttl to change its lifetime (up to 24 hours). Restarting the inviting
+daemon cancels outstanding invitations.
+
+After pairing in a terminal, Lantern checks the other device's shared
+folders. If the check fails, the devices stay paired. Use lantern devices
+to review the pairing or lantern ls <device>: to try listing folders again.
 
 Both devices must be able to find each other: on a LAN through mDNS, or
 across networks through the DHT. If they cannot -- a firewall, or no route
@@ -46,10 +49,31 @@ Flags:
   --json           machine-readable JSONL on stdout
 `
 
-// runPair prints an invitation, or redeems one. The daemon holds the
+var (
+	pairStdinIsTerminal  = func(f *os.File) bool { return setupStdinIsTerminal(f) }
+	pairStdoutIsTerminal = func(f *os.File) bool { return setupStdoutIsTerminal(f) }
+	pairRootsTimeout     = 5 * time.Second
+)
+
+// shouldGuidePair keeps the interactive copy for a plain run in a real
+// terminal. Flags that scripts use, and any redirect, keep the existing
+// non-interactive contract.
+func shouldGuidePair(opts cliOptions, in, out *os.File) bool {
+	if opts.jsonOut || opts.pairCheckPeer != "" || opts.pairReadPath != "" {
+		return false
+	}
+	return pairStdinIsTerminal(in) && pairStdoutIsTerminal(out)
+}
+
+// runPairContext prints an invitation, or redeems one. The daemon holds the
 // invitation and makes the pairing decision; this only moves the string.
-func runPair(c *lanternclient.Client, opts cliOptions) {
-	enc := json.NewEncoder(os.Stdout)
+func runPairContext(ctx context.Context, c *lanternclient.Client, opts cliOptions) {
+	runPairWith(ctx, c, opts, os.Stdin, os.Stdout, shouldGuidePair(opts, os.Stdin, os.Stdout))
+}
+
+func runPairWith(ctx context.Context, c *lanternclient.Client, opts cliOptions, in io.Reader, out io.Writer, interactive bool) {
+	interactive = interactive && !opts.jsonOut && opts.pairCheckPeer == "" && opts.pairReadPath == ""
+	enc := json.NewEncoder(out)
 	if len(opts.positional) > 1 || (opts.pairCheckPeer != "" && len(opts.positional) != 0) {
 		fatal(opts.jsonOut, fmt.Errorf("usage: lantern pair [invitation]"))
 	}
@@ -70,31 +94,40 @@ func runPair(c *lanternclient.Client, opts cliOptions) {
 			enc.Encode(inv)
 			return
 		}
-		fmt.Println("Send this invitation to the other device. There, run:")
-		fmt.Println("  lantern pair <invitation>")
-		fmt.Println()
-		fmt.Println(inv.Invitation)
-		fmt.Println()
+		if interactive {
+			if err := printPairInvitation(out, inv); err != nil {
+				fatal(false, err)
+			}
+			return
+		}
+		fmt.Fprintln(out, "Send this invitation to the other device. There, run:")
+		fmt.Fprintln(out, "  lantern pair <invitation>")
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, inv.Invitation)
+		fmt.Fprintln(out)
 		if t, err := time.Parse(time.RFC3339, inv.ExpiresAt); err == nil {
-			fmt.Printf("Single use. Expires at %s.\n", t.Local().Format("15:04"))
+			fmt.Fprintf(out, "Single use. Expires at %s.\n", t.Local().Format("15:04"))
 		} else {
-			fmt.Printf("Single use. Expires at %s.\n", inv.ExpiresAt)
+			fmt.Fprintf(out, "Single use. Expires at %s.\n", inv.ExpiresAt)
 		}
 		return
 	}
 
 	var res lanternclient.PairResult
 	var err error
+	var invitation string
 	if opts.pairCheckPeer != "" {
 		res, err = existingPairing(c, opts.pairCheckPeer)
 	} else {
-		var invitation string
-		invitation, err = readPairInvitation(opts.positional[0], os.Stdin)
+		invitation, err = readPairInvitation(opts.positional[0], in)
 		if err == nil {
 			res, err = c.PairRedeem(invitation)
 		}
 	}
 	if err != nil {
+		if interactive {
+			err = redactPairInvitationError(err, invitation)
+		}
 		fatal(opts.jsonOut, err)
 	}
 	if opts.pairReadPath != "" {
@@ -122,21 +155,202 @@ func runPair(c *lanternclient.Client, opts cliOptions) {
 		if err != nil {
 			fatal(false, fmt.Errorf("paired with %s; read verification failed: %w", res.PeerID, err))
 		}
-		fmt.Printf("paired with %s; verified a read of %s\n", res.PeerID, opts.pairReadPath)
+		fmt.Fprintf(out, "paired with %s; verified a read of %s\n", res.PeerID, opts.pairReadPath)
 		return
 	}
 	if opts.jsonOut {
 		enc.Encode(res)
 		return
 	}
+	if interactive {
+		if err := runInteractivePairRedemption(ctx, c, res, out); err != nil {
+			fatal(false, err)
+		}
+		return
+	}
 	name := res.DeviceName
 	if name == "" {
 		name = res.PeerID
 	}
-	fmt.Printf("paired with %s (%s) at tier %s\n", name, res.PeerID, res.Tier)
+	fmt.Fprintf(out, "paired with %s (%s) at tier %s\n", name, res.PeerID, res.Tier)
 	if opts.pairCheckPeer == "" {
-		fmt.Println("both devices are paired; try `lantern remote-files " + name + "`")
+		fmt.Fprintf(out, "both devices are paired; try `lantern remote-files %s`\n", name)
 	}
+}
+
+func printPairInvitation(out io.Writer, inv lanternclient.PairInvitation) error {
+	invitation := strings.TrimSpace(inv.Invitation)
+	if !safePairInvitation(invitation) {
+		return errors.New("the daemon returned an invalid invitation")
+	}
+	if expires, err := time.Parse(time.RFC3339, strings.TrimSpace(inv.ExpiresAt)); err == nil {
+		if _, err := fmt.Fprintf(out, "Keep this one-time invitation private. It expires at %s.\n",
+			expires.Local().Format("2006-01-02 15:04:05 -0700")); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintln(out, "Keep this one-time invitation private. The expiry time is unavailable."); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(out, `For a new pairing, each device can read the other's shared folders.
+Pairing never grants write access. Existing permissions stay the same.
+
+Run this command on the other device before the invitation expires:
+  lantern pair %s
+
+Your shell may save the command in its history. To avoid that, run
+lantern pair - instead and paste only the invitation on the next line.
+`, invitation)
+	return err
+}
+
+// safePairInvitation is the CLI's display check, not the pairing protocol's.
+// It accepts only text that is recognisable as an invitation and safe to put
+// in a shell command; the daemon still decides whether the invitation works.
+func safePairInvitation(invitation string) bool {
+	const prefix = "lantern-pair1."
+	if !strings.HasPrefix(invitation, prefix) || len(invitation) == len(prefix) {
+		return false
+	}
+	for _, r := range invitation {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func runInteractivePairRedemption(ctx context.Context, c *lanternclient.Client, res lanternclient.PairResult, out io.Writer) error {
+	name := pairDisplayName(res.DeviceName, res.PeerID)
+	if err := writeLine(out, "Paired with %s.", name); err != nil {
+		return err
+	}
+	if err := writeLine(out, "Checking shared folders..."); err != nil {
+		return err
+	}
+
+	peerID, ok := safePairPeerID(res.PeerID)
+	if !ok {
+		return writePairUnverified(out, "")
+	}
+	rootsCtx, cancel := context.WithTimeout(ctx, pairRootsTimeout)
+	defer cancel()
+	roots, err := c.RemoteFilesContext(rootsCtx, peerID, "")
+	if err != nil {
+		return writePairUnverified(out, peerID)
+	}
+	if roots == nil {
+		return writePairUnverified(out, peerID)
+	}
+	if len(roots) == 0 {
+		if err := writeLine(out, "%s responded with no shared folders.", name); err != nil {
+			return err
+		}
+		return writeLine(out, "To share a folder, run lantern setup on that device.")
+	}
+	if err := writeLine(out, "Shared folders on %s:", name); err != nil {
+		return err
+	}
+	for _, root := range roots {
+		if err := writeLine(out, "  %s", sanitizePairText(root.Name)); err != nil {
+			return err
+		}
+	}
+	if command, ok := pairListCommand(peerID); ok {
+		if err := writeLine(out, "List them again with:"); err != nil {
+			return err
+		}
+		return writeLine(out, "%s", command)
+	}
+	return writeLine(out, "Run lantern devices to review the pairing.")
+}
+
+func writePairUnverified(out io.Writer, peerID string) error {
+	if err := writeLine(out, "Pairing succeeded, but Lantern could not verify access to shared folders."); err != nil {
+		return err
+	}
+	if command, ok := pairListCommand(peerID); ok {
+		if err := writeLine(out, "Check sharing on the other device, then try:"); err != nil {
+			return err
+		}
+		return writeLine(out, "%s", command)
+	}
+	return writeLine(out, "Run lantern devices to review the pairing.")
+}
+
+// pairListCommand always names the actual peer ID. The friendly device name
+// can differ from the local alias, or be a single letter, and must not turn
+// into a path or another command.
+func pairListCommand(peerID string) (string, bool) {
+	peerID, ok := safePairPeerID(peerID)
+	if !ok {
+		return "", false
+	}
+	return "  lantern ls " + peerID + ":", true
+}
+
+func safePairPeerID(peerID string) (string, bool) {
+	peerID = strings.TrimSpace(peerID)
+	if len(peerID) < 2 {
+		return "", false
+	}
+	for _, r := range peerID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			continue
+		}
+		return "", false
+	}
+	return peerID, true
+}
+
+func pairDisplayName(deviceName, peerID string) string {
+	if name := sanitizePairText(strings.TrimSpace(deviceName)); name != "" {
+		return name
+	}
+	if safe, ok := safePairPeerID(peerID); ok {
+		return safe
+	}
+	if safe := sanitizePairText(strings.TrimSpace(peerID)); safe != "" {
+		return safe
+	}
+	return "the other device"
+}
+
+// sanitizePairText keeps untrusted names and paths from writing terminal
+// control sequences or extra lines into the friendly output.
+func sanitizePairText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+func redactPairInvitationError(err error, invitation string) error {
+	if err == nil {
+		return nil
+	}
+	invitation = strings.TrimSpace(invitation)
+	if invitation == "" {
+		return err
+	}
+	msg := err.Error()
+	if strings.Contains(msg, invitation) {
+		return errors.New("could not redeem the invitation")
+	}
+	secret := strings.TrimPrefix(invitation, "lantern-pair1.")
+	if before, _, ok := strings.Cut(secret, "."); ok {
+		secret = before
+	}
+	if secret != "" && strings.Contains(msg, secret) {
+		return errors.New("could not redeem the invitation")
+	}
+	return err
 }
 
 func readPairInvitation(arg string, in io.Reader) (string, error) {
