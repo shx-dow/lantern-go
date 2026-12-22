@@ -9,8 +9,9 @@ Flags or redirected input or output skip the guide. For example,
 `lantern setup --shared-dirs "$HOME/Share"` shares that folder on first
 setup. Use `lantern setup --json` for a readiness result in scripts.
 `lantern setup --config-only` prompts for missing values without starting
-the service and defaults to `~/Share`. Add `--force` to update an existing
-configuration.
+the service and defaults to `~/Share`. To update the name and shared folders
+in a valid configuration, run `lantern setup --config-only --force`.
+This preserves other supported settings. Restart the daemon to apply changes.
 
 ## Run at sign-in
 

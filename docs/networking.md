@@ -38,10 +38,11 @@ daemon before starting a foreground one.
 lantern daemon --peer /ip4/192.168.1.20/tcp/41002/p2p/PEER_ID
 ```
 
-Each value is a full multiaddr ending in `/p2p/<peer-id>`. The address is kept
-for the running process and dialed on demand. A paired device's address is also
-recorded in the trust store, so it survives a restart. Pin the p2p port with
-`--p2p-port` on both sides, or the address goes stale on every restart.
+Each value is a full multiaddr ending in `/p2p/<peer-id>`. At startup, the
+daemon tries each static peer in the background. It waits 20 seconds between
+rounds and stops retrying a peer once it connects. A paired device's address
+is also recorded in the trust store. Pin the P2P port with `--p2p-port` on
+both sides so the addresses stay valid across restarts.
 
 In WSL2, use the Windows host's vEthernet address on the WSL side and the WSL
 address on the Windows side. Run `lantern doctor --probe-peers` on both after

@@ -80,7 +80,8 @@ for existing setups and manual pairing.
 | Share with an unpaired device | `lantern send ./photo.jpg` |
 | Accept a share code | `lantern receive <code>` |
 | Diagnose this device | `lantern doctor` |
-| Find every command and flag | `lantern help all` |
+| List commands and common flags | `lantern help all` |
+| Check flags for one command | `lantern help setup` |
 
 See [file transfers](docs/transfers.md) for directories, share codes and
 overwrite behavior, or the [CLI reference](docs/cli.md) for scripting.
