@@ -98,7 +98,7 @@ func runSetupContext(ctx context.Context, args []string, in io.Reader, out io.Wr
 	if *force {
 		existing, err := daemon.LoadConfigFile(path)
 		if err != nil {
-			return fmt.Errorf("%w\n  Back up %s privately, repair the JSON in the original file, then rerun setup.", err, path)
+			return fmt.Errorf("%w\n  Back up %s privately, repair the JSON in the original file, then rerun setup", err, path)
 		}
 		cfg = existing
 	}

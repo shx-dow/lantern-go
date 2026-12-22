@@ -19,7 +19,7 @@ import (
 
 const mcpUsageError = "usage: lantern mcp [setup | --print-config] [--daemon-url URL] [--token-file FILE]"
 
-var errUnsafeMCPDaemonURL = errors.New("Use an HTTP or HTTPS daemon URL without credentials, a query or a fragment.")
+var errUnsafeMCPDaemonURL = errors.New("use an HTTP or HTTPS daemon URL without credentials, a query or a fragment")
 
 // mcpExecutable is the path an MCP client should launch. A GUI client often
 // runs with a PATH that does not include a shell-installed binary, so the
@@ -62,7 +62,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 
 	if !setup && !*printConfig {
 		if *daemonURL != "" || *tokenFile != "" {
-			return errors.New("Use lantern mcp setup for instructions or lantern mcp --print-config for JSON.")
+			return errors.New("use lantern mcp setup for instructions or lantern mcp --print-config for JSON")
 		}
 		return mcpserver.Serve(ctx, stdin, stdout)
 	}

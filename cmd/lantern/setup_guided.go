@@ -26,7 +26,7 @@ var (
 	errGuidedSettingsChanged    = errors.New("settings changed during setup, run lantern setup again")
 	errGuidedStartupUnknown     = errors.New("cannot determine startup settings, run lantern service status")
 	errGuidedStartupUnsupported = errors.New("startup at sign-in is unavailable on this platform")
-	errGuidedNotRegistered      = errors.New("Lantern is not registered to start at sign-in. Run lantern setup and choose option 3 to register it, or run lantern daemon in a terminal.")
+	errGuidedNotRegistered      = errors.New("startup at sign-in is not registered. Run lantern setup and choose option 3 to register it, or run lantern daemon in a terminal")
 )
 
 var (
@@ -250,7 +250,7 @@ func normalizeFolderInput(raw string) ([]string, error) {
 	}
 	for _, dir := range dirs {
 		if strings.Contains(dir, ",") {
-			return nil, errors.New("Choose a folder whose full path contains no commas.")
+			return nil, errors.New("choose a folder whose full path contains no commas")
 		}
 	}
 	return dirs, nil

@@ -275,7 +275,7 @@ func TestSetupForceRefusesMalformedConfigAndPreservesIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("setup --force accepted a malformed config")
 	}
-	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun setup."
+	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun setup"
 	if !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %q, want recovery advice %q", err, want)
 	}

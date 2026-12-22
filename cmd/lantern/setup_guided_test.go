@@ -483,7 +483,7 @@ func TestGuidedFirstRunRejectsCommaInNormalizedFolder(t *testing.T) {
 	t.Setenv("HOME", commaHome)
 	t.Setenv("USERPROFILE", commaHome)
 	out, err := f.run("\n~/Docs\n")
-	if err == nil || err.Error() != "Choose a folder whose full path contains no commas." {
+	if err == nil || err.Error() != "choose a folder whose full path contains no commas" {
 		t.Fatalf("err = %v, want comma path rejection; output:\n%s", err, out)
 	}
 	f.requireMissing(f.configPath)
@@ -1194,7 +1194,7 @@ func TestGuidedRepeatStartsAndChecksActiveSettings(t *testing.T) {
 		f.writeConfigRaw(`{"device_name":"desk","shared_dirs":["/saved"]}` + "\n")
 		before := f.readConfigBytes()
 		out, err := f.run("4\n")
-		want := "Lantern is not registered to start at sign-in. Run lantern setup and choose option 3 to register it, or run lantern daemon in a terminal."
+		want := "startup at sign-in is not registered. Run lantern setup and choose option 3 to register it, or run lantern daemon in a terminal"
 		if !errors.Is(err, errGuidedNotRegistered) || err.Error() != want {
 			t.Fatalf("err = %v, want %q", err, want)
 		}

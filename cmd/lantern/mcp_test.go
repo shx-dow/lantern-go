@@ -126,8 +126,8 @@ func TestMCPArgumentErrorCopy(t *testing.T) {
 		{[]string{"setup", "extra"}, mcpUsageError},
 		{[]string{"setup", "--print-config"}, mcpUsageError},
 		{[]string{"--print-config", "extra"}, mcpUsageError},
-		{[]string{"--daemon-url", "http://127.0.0.1:43782"}, "Use lantern mcp setup for instructions or lantern mcp --print-config for JSON."},
-		{[]string{"--token-file", "token"}, "Use lantern mcp setup for instructions or lantern mcp --print-config for JSON."},
+		{[]string{"--daemon-url", "http://127.0.0.1:43782"}, "use lantern mcp setup for instructions or lantern mcp --print-config for JSON"},
+		{[]string{"--token-file", "token"}, "use lantern mcp setup for instructions or lantern mcp --print-config for JSON"},
 	} {
 		err := runMCP(context.Background(), tc.args, strings.NewReader(""), &bytes.Buffer{})
 		if err == nil || err.Error() != tc.want {
