@@ -1,0 +1,105 @@
+# Connect an AI agent to Lantern
+
+Run `lantern setup` on the machine where the MCP client runs. For remote
+files, pair the devices and check the name with `lantern devices`. Then
+print the setup guide from the Lantern executable you intend to keep.
+
+```sh
+lantern mcp setup
+```
+
+The guide prints JSON and TOML without editing client files. Copy the block
+for your client. In an existing JSON file, merge just the `lantern` entry
+under `mcpServers` so you keep your other servers. Keep machine-specific
+paths out of version control.
+
+| Client | Where to put the generated settings |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | Put the JSON in `.mcp.json` at the project root. Review the approval prompt and check with `claude mcp get lantern`. |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | Open **Settings → Developer → Edit Config**, save the JSON, then fully quit and reopen the app. |
+| [Codex](https://developers.openai.com/codex/mcp/) | Add or update the TOML section in `~/.codex/config.toml`. Check with `codex mcp list`. |
+| [Cursor](https://cursor.com/guides/coding-agent-mcp) | Use the JSON in `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in one project. Enable Lantern in MCP settings. |
+| Other stdio clients | Use the executable path as the command, `mcp` as the single argument, and the generated environment settings. |
+
+The client launches `lantern mcp` itself. Use `lantern mcp --print-config`
+for JSON alone. On Windows, keep the escaped backslashes in the generated
+blocks. If the client has separate input fields, enter the path normally,
+including any spaces.
+
+For a custom local daemon, use `lantern mcp setup --daemon-url URL --token-file FILE`.
+The guide also reads `LANTERND_URL` and `LANTERN_DAEMON_TOKEN_FILE`.
+Loopback configurations reference the token file by path. For a remote
+daemon, use HTTPS and supply `LANTERN_DAEMON_TOKEN` through the client's
+secure environment. Keep token values out of URLs, configuration and chat.
+
+To verify, start a new session and substitute a paired name for `laptop`.
+
+> Use Lantern's devices tool to find laptop. Call remote_files with its peer
+> ID and list the shared folders.
+
+An empty list means the device returned no shared folders. If the tools are
+missing, check the executable path and reload the client. If a tool fails,
+run `lantern doctor` and try `lantern ls laptop:` with the same daemon settings.
+
+For an unpaired device, use a [share code](transfers.md#share-by-code).
+Keep the code out of agent prompts and logs.
+
+## Noninteractive setup for agents
+
+When the agent has noninteractive SSH access to the serving device, run
+`onboard` on the reading device. Both devices need Lantern on `PATH`, and the
+serving device needs a POSIX login shell and an SSH host key already trusted
+by the reading device.
+
+```sh
+lantern onboard --source laptop --shared-dirs '~/Projects/demo' --verify-read notes.md --json
+```
+
+The command starts or reuses both daemons, checks whether each device has
+paired with the other, and verifies a read from the chosen file. It passes
+the invitation in memory and uses the peer ID returned over SSH to identify
+the inviter before sending the secret. It tries the serving device's
+addresses returned over SSH before falling back to discovery. This can pair
+a Windows reader with a serving device in WSL2 NAT when the Windows reader
+can reach its Lantern port. Omit `--shared-dirs` if the serving device
+already shares the folder. The single quotes in the example leave `~` for
+Lantern to expand on the serving device.
+
+The JSON result includes `source_paired`, `reader_paired`, and
+`read_verified`. On failure, `failed_step` identifies where it stopped.
+Rerun after fixing the failure. If both pairings already exist, the command
+checks the read without minting another invitation.
+
+If the agent reaches the devices through separate command channels, run the
+individual commands below.
+
+Choose one of these commands for each device.
+
+```sh
+lantern setup --json
+lantern setup --shared-dirs "$HOME/Projects/demo" --json
+```
+
+Use the second form on a fresh device when the user has chosen a directory
+to share. A fresh setup without shared directories exposes none. Both forms
+reuse existing configuration and service arguments. The command reports
+`daemon_ready: true` with the device's peer ID and effective shared roots
+once the local API responds. If the requested settings differ from an existing
+configuration, setup reports the conflict so the agent can surface it.
+
+Mint an invitation with `lantern pair --json` on the device sharing the file.
+Pass only its `invitation` field and a newline over an authorized channel to
+stdin on the other device.
+
+```sh
+lantern pair - --verify-read notes.md --json
+```
+
+This checks the sender digest for a one-byte read from the named file. The
+result distinguishes a successful pairing from a successful read. If the
+pairing already exists, use `lantern pair --check-peer PEER_ID --verify-read
+notes.md --json` on the reading device to check it again without a new
+invitation. If the agent has access to only one device, the user can still
+paste the invitation on the other device.
+
+[Back to Lantern](../README.md)

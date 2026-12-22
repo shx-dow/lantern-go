@@ -1,0 +1,54 @@
+# Advanced networking
+
+Lantern uses LAN discovery by default. Both devices need to be online.
+An invitation carries a secret and an expiry. The device accepting it
+must find the sender through multicast DNS (mDNS) on a LAN or the
+distributed hash table (DHT) across networks.
+
+Use `lantern daemon --no-lan` to enable public DHT bootstrap peers.
+The default `--lan` still starts the DHT. See the
+[discovery advisory](../SECURITY.md#dependency-advisory-review).
+For custom bootstrap addresses and static relays, see
+[daemon settings](configuration.md#settings) and `lantern help daemon`.
+
+## How paired devices reconnect
+
+For paired operations, Lantern reuses an open connection or tries addresses
+learned from local discovery and previous connections. If those addresses
+are missing or fail, it looks up the peer through a distributed hash table
+(DHT) rendezvous derived from both peer IDs and retries the connection.
+When a device's advertised addresses change, its daemon republishes the
+rendezvous. A read, list, or push starts only after it connects. A failed
+transfer is never replayed automatically.
+
+Connection recovery requires a usable route between the devices. If a
+firewall or network address translation blocks every route, the devices can
+remain paired while reads and pushes are unavailable. Use
+`lantern doctor --probe-peers` to check reachability.
+
+## Static peers
+
+If discovery cannot introduce two devices, for example a WSL2 NAT, a Docker
+bridge, or Wi-Fi that blocks multicast, name the address directly.
+Verify the remote peer ID over a trusted channel. Replace PEER_ID and the
+example IP and port with that device's details. Stop any running local
+daemon before starting a foreground one.
+
+```sh
+lantern daemon --peer /ip4/192.168.1.20/tcp/41002/p2p/PEER_ID
+```
+
+Each value is a full multiaddr ending in `/p2p/<peer-id>`. The address is kept
+for the running process and dialed on demand. A paired device's address is also
+recorded in the trust store, so it survives a restart. Pin the p2p port with
+`--p2p-port` on both sides, or the address goes stale on every restart.
+
+In WSL2, use the Windows host's vEthernet address on the WSL side and the WSL
+address on the Windows side. Run `lantern doctor --probe-peers` on both after
+starting them.
+
+A static address helps when you already know the peer ID. It cannot
+guarantee invitation or share-code discovery. See [manual pairing](quickstart.md#pair-manually-by-peer-id)
+if the devices cannot redeem an invitation.
+
+[Back to Lantern](../README.md)

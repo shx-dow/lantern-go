@@ -226,7 +226,17 @@ jobs:
           base="lantern_${TAG}_${{ matrix.goos }}-${{ matrix.goarch }}"
           cp LICENSE README.md SECURITY.md "$stage/"
           mkdir -p "$stage/docs" "$stage/api"
-          cp docs/daemon-api.md "$stage/docs/"
+          cp docs/daemon-api.md \
+            docs/installation.md \
+            docs/quickstart.md \
+            docs/transfers.md \
+            docs/permissions.md \
+            docs/agents.md \
+            docs/configuration.md \
+            docs/troubleshooting.md \
+            docs/networking.md \
+            docs/cli.md \
+            "$stage/docs/"
           cp api/openapi.yaml "$stage/api/"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             (cd dist && zip -q -r "$base.zip" "${{ matrix.goos }}-${{ matrix.goarch }}")
@@ -320,7 +330,18 @@ jobs:
           fi
           # The README links to these by relative path. A download that cannot
           # follow them is not the documentation the repository publishes.
-          for f in README.md LICENSE SECURITY.md docs/daemon-api.md api/openapi.yaml; do
+          for f in \
+            README.md LICENSE SECURITY.md api/openapi.yaml \
+            docs/daemon-api.md \
+            docs/installation.md \
+            docs/quickstart.md \
+            docs/transfers.md \
+            docs/permissions.md \
+            docs/agents.md \
+            docs/configuration.md \
+            docs/troubleshooting.md \
+            docs/networking.md \
+            docs/cli.md; do
             if [ ! -f "$top/$f" ]; then
               echo "::error::archive is missing $f"
               exit 1
