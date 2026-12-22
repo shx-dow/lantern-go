@@ -68,7 +68,7 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
     receive <code> [output-dir]  download a share by code
 
   tools:
-    mcp                          run the MCP server over stdio
+    mcp                          run the stdio server or see lantern mcp setup
     doctor                       check this device and suggest fixes
 
 examples:

@@ -524,7 +524,7 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
     receive <code> [output-dir]  download a share by code
 
   tools:
-    mcp                          run the MCP server over stdio
+    mcp                          run the stdio server or see lantern mcp setup
     doctor                       check this device and suggest fixes
 
 examples:
@@ -564,7 +564,7 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)
-    mcp                          run the MCP stdio server for agents
+    mcp                          run the stdio server or see lantern mcp setup
     doctor                       diagnose a setup and print the fix for each problem
                                 (lantern doctor --probe-peers for real reachability)
     version                      version, commit, build date, toolchain, platform

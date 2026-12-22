@@ -452,34 +452,46 @@ pushing.
 
 ## Use it from an agent
 
-The MCP server is a stdio shim over the daemon API. It holds no transfer logic,
-so it needs the daemon running and the devices already paired. Print a client
-entry:
+Run `lantern setup` on the machine where the MCP client runs. For remote
+files, pair the devices and check the name with `lantern devices`. Then
+print the setup guide from the Lantern executable you intend to keep.
 
 ```sh
-lantern mcp --print-config
+lantern mcp setup
 ```
 
-Paste the JSON into your MCP client's server configuration (the file and key
-differ per client) and restart the client. The entry names this executable and
-the daemon URL; the bearer token stays in the daemon's data directory and is not
-copied into the config.
+The guide prints JSON and TOML without editing client files. Copy the block
+for your client. In an existing JSON file, merge just the `lantern` entry
+under `mcpServers` so you keep your other servers. Keep machine-specific
+paths out of version control.
 
-Then ask the agent for a file by device and name:
+| Client | Where to put the generated settings |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | Put the JSON in `.mcp.json` at the project root. Review the approval prompt and check with `claude mcp get lantern`. |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | Open **Settings → Developer → Edit Config**, save the JSON, then fully quit and reopen the app. |
+| [Codex](https://developers.openai.com/codex/mcp/) | Add or update the TOML section in `~/.codex/config.toml`. Check with `codex mcp list`. |
+| [Cursor](https://cursor.com/guides/coding-agent-mcp) | Use the JSON in `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in one project. Enable Lantern in MCP settings. |
+| Other stdio clients | Use the executable path as the command, `mcp` as the single argument, and the generated environment settings. |
 
-> Read notes.md from laptop.
+The client launches `lantern mcp` itself. Use `lantern mcp --print-config`
+for JSON alone. On Windows, keep the escaped backslashes in the generated
+blocks. If the client has separate input fields, enter the path normally,
+including any spaces.
 
-The agent calls `devices` to resolve the alias, then `read`. The same path from
-a terminal, for checking without an agent:
+For a custom local daemon, use `lantern mcp setup --daemon-url URL --token-file FILE`.
+The guide also reads `LANTERND_URL` and `LANTERN_DAEMON_TOKEN_FILE`.
+Loopback configurations reference the token file by path. For a remote
+daemon, use HTTPS and supply `LANTERN_DAEMON_TOKEN` through the client's
+secure environment. Keep token values out of URLs, configuration and chat.
 
-```sh
-lantern trust list          # paired devices and their tiers
-lantern get laptop:notes.md # writes ./notes.md
-```
+To verify, start a new session and substitute a paired name for `laptop`.
 
-If the agent says no device matches, run `lantern discover` and `lantern doctor`
-on both devices. The pairing or the daemon is usually what needs attention, not
-the MCP client.
+> Use Lantern's devices tool to find laptop. Call remote_files with its peer
+> ID and list the shared folders.
+
+An empty list means the device returned no shared folders. If the tools are
+missing, check the executable path and reload the client. If a tool fails,
+run `lantern doctor` and try `lantern ls laptop:` with the same daemon settings.
 
 Unpaired peers and whole directories use the share code:
 

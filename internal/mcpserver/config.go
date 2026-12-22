@@ -8,9 +8,10 @@ import (
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
-// ClientConfig is the document an MCP client reads to launch this shim. It is
-// shaped like the `mcpServers` block every client accepts, so the output can be
-// pasted into a client config without editing.
+// ClientConfig is the document JSON-configured MCP clients read to launch this
+// shim. It is shaped like the `mcpServers` block used by Claude Code, Claude
+// Desktop, Cursor and other stdio clients; Codex uses TOML instead, so merge the
+// lantern entry rather than pasting this JSON into every client's config.
 type ClientConfig struct {
 	MCPServers map[string]ServerEntry `json:"mcpServers"`
 }

@@ -546,12 +546,18 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 
 // Usage is the agent shim's help text, also shown by `lantern help mcp`.
 const Usage = `lantern mcp
+lantern mcp setup [--daemon-url URL] [--token-file FILE]
+lantern mcp --print-config [--daemon-url URL] [--token-file FILE]
 
-Runs the MCP stdio server, the bridge between an agent and the daemon. It
-holds no transfer logic: every tool proxies the daemon's local API, so it
-cannot drift from the CLI or the SDKs.
+Run lantern mcp setup for Claude Code, Claude Desktop, Codex, Cursor and
+other stdio clients. It prints instructions and configuration for this
+installation without changing any client files.
 
-Point it at a running daemon:
+An MCP client launches lantern mcp over stdio. Run lantern setup first,
+then lantern pair to connect another device. Use --print-config for JSON
+alone. The URL and token file flags apply to setup and --print-config.
+
+Daemon environment:
 
   LANTERND_URL           daemon base URL (default http://127.0.0.1:43782)
   LANTERN_DAEMON_TOKEN   daemon bearer token (or LANTERND_TOKEN)
@@ -561,19 +567,6 @@ Point it at a running daemon:
 
 With neither token variable set, a loopback daemon's token file is read
 automatically, so registering the command above is enough.
-
-Register it with an MCP client as one command:
-
-  {"mcpServers": {"lantern": {"command": "lantern", "args": ["mcp"]}}}
-
-Print that entry instead of running the server:
-
-  lantern mcp --print-config [--daemon-url URL] [--token-file FILE]
-
-The printed entry names this executable by absolute path, so a client started
-by a GUI with a different PATH still finds it. It sets LANTERND_URL only when
-the daemon is not at the default, and the token file only for a loopback
-daemon. The token itself is never printed.
 
 Tools:
   devices                      paired devices with aliases and status
