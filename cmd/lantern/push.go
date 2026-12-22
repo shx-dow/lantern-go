@@ -11,6 +11,8 @@ import (
 // syntax wrong is shown the shape that works rather than only the failure.
 const pushUsage = "usage: lantern push <device>:<path> <local> [--overwrite] (for example: lantern push laptop:notes.md ./notes.md)"
 
+const putUsage = "usage: lantern put <local> <device>:<path> [--overwrite] (for example: lantern put ./main.go desktop:projects/main.go)"
+
 // runPush copies one local file or directory to a paired device. The daemon
 // does the archiving, dialing, verification, and placement; the CLI only maps
 // the arguments onto one request.
@@ -22,11 +24,26 @@ func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
 	if err != nil {
 		fatal(opts.jsonOut, err)
 	}
-	local := opts.positional[1]
+	pushLocal(ctx, c, opts, device, remotePath, opts.positional[1])
+}
 
-	res, err := c.PushContext(ctx, device, opts.daemonPath(local), remotePath, opts.overwrite)
+// runPut is push with the local source written first.
+func runPut(ctx context.Context, c *daemonClient, opts cliOptions) {
+	if len(opts.positional) != 2 {
+		fatal(opts.jsonOut, fmt.Errorf("%s", putUsage))
+	}
+	local := opts.positional[0]
+	device, remotePath, err := parseDevicePath(opts.positional[1], putUsage)
 	if err != nil {
 		fatal(opts.jsonOut, err)
+	}
+	pushLocal(ctx, c, opts, device, remotePath, local)
+}
+
+func pushLocal(ctx context.Context, c *daemonClient, opts cliOptions, device, remotePath, local string) {
+	res, err := c.PushContext(ctx, device, opts.daemonPath(local), remotePath, opts.overwrite)
+	if err != nil {
+		fatalCommand(opPush, opts, err)
 	}
 	if opts.jsonOut {
 		out := map[string]any{

@@ -258,6 +258,36 @@ func TestSetupForceKeepsOtherSettings(t *testing.T) {
 	}
 }
 
+func TestSetupForceRefusesMalformedConfigAndPreservesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lanternd.json")
+	original := []byte("{nope")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runSetup([]string{
+		"--config-only",
+		"--config", path,
+		"--force",
+		"--device-name", "replacement",
+		"--shared-dirs", t.TempDir(),
+	}, strings.NewReader(""), io.Discard)
+	if err == nil {
+		t.Fatal("setup --force accepted a malformed config")
+	}
+	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun setup"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %q, want recovery advice %q", err, want)
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(data, original) {
+		t.Errorf("failed forced setup changed the file from %q to %q", original, data)
+	}
+}
+
 func TestSetupUsesTheDefaultConfigPath(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)

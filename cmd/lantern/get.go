@@ -59,7 +59,7 @@ func runGet(ctx context.Context, c *daemonClient, opts cliOptions) {
 
 	res, err := download.File(ctx, c, device, path, dest)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opGet, opts, err)
 	}
 	if opts.jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{

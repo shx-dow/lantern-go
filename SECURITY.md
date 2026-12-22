@@ -92,7 +92,7 @@ peer ID through a trusted channel before configuring the address.
 
 `--lan` skips public bootstrap peers but still starts the DHT. Static
 addresses do not guarantee discovery by invitation or share code. The
-[beta review](docs/beta-readiness.md#discovery-advisory) records which
+[beta review](https://github.com/shx-dow/lantern-go/blob/main/docs/beta-readiness.md#discovery-advisory) records which
 operations were tested and the remaining release decision.
 
 CI warns on this ID and fails on other reachable advisories or scanner

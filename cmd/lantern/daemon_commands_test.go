@@ -29,6 +29,8 @@ type fakeDaemon struct {
 	// requests records method and path, so a test can assert the CLI called
 	// what it should and nothing more.
 	requests []string
+	// uris records method and request URI, including any query string.
+	uris []string
 	// failures maps a path prefix to a status the daemon returns instead.
 	failures map[string]int
 	// body, when set, is returned for every route instead of the normal map.
@@ -43,7 +45,15 @@ func (d *fakeDaemon) record(r *http.Request) {
 	d.mu.Lock()
 	d.arrived++
 	d.requests = append(d.requests, r.Method+" "+r.URL.Path)
+	d.uris = append(d.uris, r.Method+" "+r.URL.RequestURI())
 	d.mu.Unlock()
+}
+
+// calledURIs is called() with each request's query string included.
+func (d *fakeDaemon) calledURIs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.uris...)
 }
 
 // arrivals is how many HTTP calls the fake actually received.
@@ -97,6 +107,13 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			return
 		}
 
+		if strings.HasPrefix(r.URL.Path, "/v1/peers/") && strings.HasSuffix(r.URL.Path, "/files") {
+			ok(map[string]any{"files": []map[string]any{
+				{"name": "notes.md", "size": 12, "is_dir": false},
+			}})
+			return
+		}
+
 		switch r.URL.Path {
 		case "/v1/status":
 			ok(map[string]any{
@@ -133,7 +150,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			ok(map[string]any{"history": []map[string]any{
 				{"id": "old", "state": "failed", "file_name": "gone.txt", "error": "peer went away"},
 			}})
-		case "/v1/files", "/v1/peers/12D3kooONE/files":
+		case "/v1/files":
 			ok(map[string]any{"files": []map[string]any{
 				{"name": "notes.md", "size": 12, "is_dir": false},
 			}})

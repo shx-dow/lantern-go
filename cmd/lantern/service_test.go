@@ -116,16 +116,16 @@ func TestServiceInstallRejectsAnUnknownFlag(t *testing.T) {
 	}
 }
 
-// The top-level help has to mention the new command, and `<command> --help`
+// The full help has to mention the service command, and `<command> --help`
 // has to name it on the first line. The shared help test covers the second
 // property; this pins the first.
 func TestTopLevelHelpMentionsService(t *testing.T) {
-	stdout, stderr, code := runCLI(t, "help")
+	stdout, stderr, code := runCLI(t, "help", "all")
 	out := stdout + stderr
 	if code != 0 {
-		t.Fatalf("lantern help exited %d:\n%s", code, out)
+		t.Fatalf("lantern help all exited %d:\n%s", code, out)
 	}
 	if !strings.Contains(out, "service install|uninstall|status") {
-		t.Errorf("top-level help does not mention the service command:\n%s", out)
+		t.Errorf("full help does not mention the service command:\n%s", out)
 	}
 }

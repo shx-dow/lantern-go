@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net"
@@ -691,7 +692,8 @@ func TestCheckConfigAcceptsAValidFile(t *testing.T) {
 
 func TestCheckConfigNamesAMalformedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
-	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+	original := []byte("{nope")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := checkConfig(path)
@@ -701,8 +703,16 @@ func TestCheckConfigNamesAMalformedFile(t *testing.T) {
 	if !strings.Contains(c.Detail, path) {
 		t.Errorf("detail does not name the file: %+v", c)
 	}
-	if c.Fix == "" {
-		t.Errorf("failure has no fix: %+v", c)
+	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun the same doctor command."
+	if c.Fix != want {
+		t.Errorf("fix = %q, want %q", c.Fix, want)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, original) {
+		t.Errorf("config bytes changed from %q to %q", original, data)
 	}
 }
 

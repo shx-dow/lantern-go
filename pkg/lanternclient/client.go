@@ -668,6 +668,11 @@ func (c *Client) Devices(probe bool) ([]Device, error) {
 
 // RemoteFiles lists files on a connected peer.
 func (c *Client) RemoteFiles(peerID, dir string) ([]FileEntry, error) {
+	return c.RemoteFilesContext(context.Background(), peerID, dir)
+}
+
+// RemoteFilesContext is RemoteFiles with cancellation for the HTTP request.
+func (c *Client) RemoteFilesContext(ctx context.Context, peerID, dir string) ([]FileEntry, error) {
 	path := "/v1/peers/" + peerID + "/files"
 	if dir != "" {
 		path += "?dir=" + url.QueryEscape(dir)
@@ -675,7 +680,8 @@ func (c *Client) RemoteFiles(peerID, dir string) ([]FileEntry, error) {
 	var out struct {
 		Files []FileEntry `json:"files"`
 	}
-	return out.Files, c.roundTrip(http.MethodGet, path, nil, &out)
+	err := c.roundTripWith(ctx, c.api, http.MethodGet, path, nil, &out)
+	return out.Files, err
 }
 
 // PushResult reports what a receiving device stored. A file push sets Entry;

@@ -57,58 +57,95 @@ func reportSetup(out io.Writer, jsonOut bool, ensure func() (lanternclient.Statu
 	return err
 }
 
-func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanternclient.Status, error) {
-	var st lanternclient.Status
-	configPath, err := filepath.Abs(configPath)
-	if err != nil {
-		return st, err
+// These wrappers keep the setup tests isolated from the real per-user service
+// registration and from any daemon that happens to be listening.
+var (
+	setupServiceInspect   = service.Inspect
+	setupServiceStart     = service.Start
+	setupServiceInstall   = service.Install
+	setupServiceUninstall = service.Uninstall
+	setupStatusProbe      = func(ctx context.Context, base, bearer string) (lanternclient.Status, error) {
+		return lanternclient.New(base, bearer).StatusContext(ctx)
 	}
+)
+
+func lockSetup(ctx context.Context) (func(), error) {
 	// Serialize setup on this account: different config files can still
 	// target the same per-user registration.
 	lockDir := paths.Config()
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		return st, err
+		return nil, err
 	}
 	lock := flock.New(filepath.Join(lockDir, ".setup.lock"))
 	lockCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	locked, err := lock.TryLockContext(lockCtx, 100*time.Millisecond)
 	if err != nil {
-		return st, fmt.Errorf("acquire setup lock: %w", err)
+		_ = lock.Close()
+		return nil, fmt.Errorf("acquire setup lock: %w", err)
 	}
 	if !locked {
-		return st, errors.New("another Lantern setup is in progress")
+		_ = lock.Close()
+		return nil, errors.New("another Lantern setup is in progress")
 	}
-	defer lock.Close()
+	return func() { _ = lock.Close() }, nil
+}
 
+func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanternclient.Status, error) {
+	release, err := lockSetup(ctx)
+	if err != nil {
+		return lanternclient.Status{}, err
+	}
+	defer release()
+	rootsSet := dirs != ""
+	var roots []string
+	if rootsSet {
+		roots = daemon.SplitCSV(dirs)
+	}
+	st, _, err := ensureDaemonLocked(ctx, configPath, name, roots, rootsSet, true)
+	return st, err
+}
+
+// ensureDaemonLocked ensures the daemon is running. When it writes a fresh
+// config, it returns the bytes written so callers can verify the save was
+// theirs rather than another writer's. roots are already-separated paths and
+// are never re-split as CSV.
+func ensureDaemonLocked(ctx context.Context, configPath, name string, roots []string, rootsSet, allowInstall bool) (lanternclient.Status, []byte, error) {
+	var st lanternclient.Status
+	configPath, err := filepath.Abs(configPath)
+	if err != nil {
+		return st, nil, err
+	}
 	_, err = os.Stat(configPath)
 	fresh := errors.Is(err, os.ErrNotExist)
 	if err != nil && !fresh {
-		return st, err
+		return st, nil, err
 	}
 	cfg, err := daemon.LoadConfigFile(configPath)
 	if err != nil {
-		return st, err
+		return st, nil, err
 	}
 	if fresh {
 		cfg.DeviceName = name
 		if name == "" {
 			cfg.DeviceName = defaultDeviceName()
 		}
-		if dirs != "" {
-			cfg.SharedDirs, err = prepareSharedDirs(daemon.SplitCSV(dirs))
+		if rootsSet {
+			cfg.SharedDirs, err = prepareSharedDirs(roots)
 			if err != nil {
-				return st, err
+				return st, nil, err
 			}
 		}
 	} else {
-		roots, err := configuredSetupDirs(dirs)
-		if err != nil {
-			return st, err
+		if rootsSet {
+			roots, err = normalizeSharedDirs(roots)
+			if err != nil {
+				return st, nil, err
+			}
 		}
 		if (name != "" && name != daemon.Resolve(cfg, daemon.Flags{}).DeviceName) ||
-			(dirs != "" && !slices.Equal(roots, cfg.SharedDirs)) {
-			return st, fmt.Errorf("requested settings differ from %s; update the existing configuration explicitly", configPath)
+			(rootsSet && !slices.Equal(roots, cfg.SharedDirs)) {
+			return st, nil, fmt.Errorf("requested settings differ from %s; update the existing configuration explicitly", configPath)
 		}
 	}
 
@@ -118,14 +155,14 @@ func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanterncl
 	_, port, err := net.SplitHostPort(addr)
 	portNumber, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || portNumber == 0 || !lanternclient.IsLoopbackURL(base) {
-		return st, errors.New("setup requires a fixed loopback daemon address")
+		return st, nil, errors.New("setup requires a fixed loopback daemon address")
 	}
 	stateDir := cfg.DataDir
 	if stateDir == "" {
 		stateDir = paths.Data()
 	}
 	if !filepath.IsAbs(stateDir) {
-		return st, errors.New("setup requires an absolute daemon data directory")
+		return st, nil, errors.New("setup requires an absolute daemon data directory")
 	}
 	probe := func(ctx context.Context) (lanternclient.Status, error) {
 		// Read on each attempt because startup can create the token.
@@ -134,7 +171,7 @@ func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanterncl
 			return st, err
 		}
 		bearer := strings.TrimSpace(string(token))
-		got, err := lanternclient.New(base, bearer).StatusContext(ctx)
+		got, err := setupStatusProbe(ctx, base, bearer)
 		if err != nil {
 			return got, err
 		}
@@ -145,7 +182,7 @@ func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanterncl
 			return st, errors.New("running daemon does not use the selected state directory")
 		}
 		if ((fresh || name != "") && got.DeviceName != resolved.DeviceName) ||
-			((fresh || dirs != "") && !slices.Equal(got.SharedDirs, cfg.SharedDirs)) {
+			((fresh || rootsSet) && !slices.Equal(got.SharedDirs, cfg.SharedDirs)) {
 			return st, errors.New("running daemon does not match the requested device name or shared directories")
 		}
 		return got, err
@@ -155,37 +192,52 @@ func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanterncl
 	st, err = probe(probeCtx)
 	cancel()
 	if err == nil {
-		return st, nil
+		return st, nil, nil
 	}
 	// A responding but misconfigured daemon needs operator attention. Only a
 	// refused connection indicates that it is safe to attempt a service start.
 	if !connectionRefused(err) {
-		return st, err
+		return st, nil, err
 	}
 
-	registration, err := service.Inspect(ctx)
+	registration, err := setupServiceInspect(ctx)
 	if err != nil {
-		return st, err
+		return st, nil, err
 	}
 	if fresh && registration.Installed {
-		return st, fmt.Errorf("service already registered at %s; select its existing configuration", registration.UnitPath)
+		return st, nil, fmt.Errorf("service already registered at %s; select its existing configuration", registration.UnitPath)
 	}
+	if !registration.Installed && !allowInstall {
+		return st, nil, errGuidedNotRegistered
+	}
+	var saved []byte
 	if fresh {
+		// A concurrent writer may have created the config while the probe or
+		// service inspection was running. Never overwrite an unrelated file.
+		if _, statErr := os.Stat(configPath); statErr == nil {
+			return st, nil, errGuidedSettingsChanged
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return st, nil, statErr
+		}
 		if err := daemon.WriteConfigFile(configPath, cfg); err != nil {
-			return st, err
+			return st, nil, err
+		}
+		saved, err = os.ReadFile(configPath)
+		if err != nil {
+			return st, nil, err
 		}
 	}
 
 	if registration.Installed {
-		err = service.Start(ctx)
+		err = setupServiceStart(ctx)
 	} else {
-		registration, err = service.Install(ctx, service.Options{DaemonArgs: []string{"--config=" + configPath}})
+		registration, err = setupServiceInstall(ctx, service.Options{DaemonArgs: []string{"--config=" + configPath}})
 		if err == nil && registration.Platform == "windows-startup" {
-			err = service.Start(ctx)
+			err = setupServiceStart(ctx)
 		}
 	}
 	if err != nil {
-		return st, err
+		return st, saved, err
 	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -196,28 +248,14 @@ func ensureDaemon(ctx context.Context, configPath, name, dirs string) (lanterncl
 		st, err = probe(waitCtx)
 		var apiErr *lanternclient.APIError
 		if err == nil || (!connectionRefused(err) && !(errors.As(err, &apiErr) && apiErr.Code == http.StatusUnauthorized)) {
-			return st, err
+			return st, saved, err
 		}
 		select {
 		case <-waitCtx.Done():
-			return st, fmt.Errorf("daemon did not become ready at %s; check lantern service status and lantern doctor: %w", base, err)
+			return st, saved, fmt.Errorf("daemon did not become ready at %s; check lantern service status and lantern doctor: %w", base, err)
 		case <-ticker.C:
 		}
 	}
-}
-
-func configuredSetupDirs(value string) ([]string, error) {
-	var result []string
-	for _, dir := range daemon.SplitCSV(value) {
-		abs, err := filepath.Abs(expandHome(dir))
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(result, abs) {
-			result = append(result, abs)
-		}
-	}
-	return result, nil
 }
 
 func connectionRefused(err error) bool {

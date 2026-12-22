@@ -262,7 +262,8 @@ func TestRenderDoctorProducesEveryMark(t *testing.T) {
 // A malformed one must be named rather than left as an unexplained refusal.
 func TestDoctorChecksTheConfigFileItIsGiven(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
-	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+	original := []byte("{nope")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,10 +276,18 @@ func TestDoctorChecksTheConfigFileItIsGiven(t *testing.T) {
 		t.Fatalf("err = %v, want errSilent after printing the report", err)
 	}
 	out := buf.String()
-	for _, want := range []string{"config", path, "fix:"} {
+	wantFix := "Back up " + path + " privately, repair the JSON in the original file, then rerun the same doctor command."
+	for _, want := range []string{"config", path, "fix: " + wantFix} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report is missing %q:\n%s", want, out)
 		}
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(data, original) {
+		t.Errorf("doctor changed the config bytes from %q to %q", original, data)
 	}
 }
 

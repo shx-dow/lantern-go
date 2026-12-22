@@ -206,6 +206,10 @@ func main() {
 	}
 	if opts.command == "help" {
 		if len(opts.positional) > 0 {
+			if opts.positional[0] == "all" {
+				fmt.Fprintln(os.Stderr, fullHelp)
+				return
+			}
 			if text := usageFor(opts.positional[0]); text != "" {
 				fmt.Fprint(os.Stderr, text)
 				return
@@ -375,7 +379,7 @@ func parseArgs(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.pairCheckPeer, "check-peer", "", "check an existing pairing by peer ID")
 	fs.StringVar(&opts.pairReadPath, "verify-read", "", "verify a read from a paired path")
 	fs.DurationVar(&opts.pairTTL, "ttl", 0, "lifetime of a lantern pair invitation (default 10m)")
-	fs.BoolVar(&opts.overwrite, "overwrite", false, "replace an existing destination on push")
+	fs.BoolVar(&opts.overwrite, "overwrite", false, "replace an existing destination on push or put")
 	var helpRequested bool
 	fs.BoolVar(&helpRequested, "help", false, "show help")
 	fs.BoolVar(&helpRequested, "h", false, "shorthand for --help")
@@ -455,8 +459,8 @@ func parseArgs(args []string) (cliOptions, error) {
 	if helpFirst {
 		opts.command = "help"
 	}
-	if err := applyAliases(&opts); err != nil {
-		return opts, err
+	if opts.command == "devices" && len(opts.positional) > 0 {
+		return opts, fmt.Errorf("usage: lantern devices")
 	}
 	return opts, nil
 }
@@ -503,8 +507,37 @@ func normalizeBaseURL(v string) string {
 	return "http://" + strings.TrimSuffix(v, "/")
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
+const defaultHelp = `usage: lantern [flags] <command> [args]
+
+  devices:
+    setup                        configure and start this device
+    pair [invitation]            create or accept a pairing invitation
+    devices                      show paired devices, connections and local access
+
+  shared files:
+    ls [dir|device:[dir]]        list local or paired device shares
+    get <device>:<path> [dest]   copy a file from a paired device
+    put <local> <device>:<path>  copy a file or directory to a paired device
+
+  share by code:
+    send <path>                  create a share code for a file or directory
+    receive <code> [output-dir]  download a share by code
+
+  tools:
+    mcp                          run the stdio server or see lantern mcp setup
+    doctor                       check this device and suggest fixes
+
+examples:
+  lantern ls desktop:
+  lantern ls desktop:projects
+  lantern get desktop:notes.md
+  lantern put ./main.go desktop:projects/main.go
+  lantern send ./photo.jpg
+
+  lantern help <command>         show usage and options for one command
+  lantern help all               list all commands and common flags`
+
+const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[=URL]] <command> [args]
 
   commands:
     send <path>                  share a file or directory (dirs arrive as <name>.zip)
@@ -513,30 +546,29 @@ func usage() {
     list [transfers|history]     daemon transfers
     peers                        connected peers
     discover                     self + paired devices + connected peers
+    devices                      show paired devices, connections and local access
     trust list                   paired devices
     trust add <peer-id> [alias]  pair a device, at --tier (default read)
     trust tier <peer-id|alias> T change what a paired device may do
     trust roots <peer-id|alias> [dirs...]  confine a device's writes
     trust remove <peer-id>       unpair a device
     pair [invitation]            pair two devices with one paste, both ways
+    ls [dir|device:[dir]]        list local or paired device shares
     files [dir]                  list shared roots, or a directory under one
-    remote-files <peer-id> [dir] list a peer's shared roots or a directory
+    remote-files <device> [dir]  list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
+    put <local> <device>:<path>  copy a file or directory to a paired device
     push <device>:<path> <local> copy a local file or directory to a paired device
     setup                        configure and start this device
     onboard                      set up two devices over SSH and verify a read
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)
-    mcp                          run the MCP stdio server for agents
+    mcp                          run the stdio server or see lantern mcp setup
     doctor                       diagnose a setup and print the fix for each problem
                                 (lantern doctor --probe-peers for real reachability)
     version                      version, commit, build date, toolchain, platform
-    help [command]               show help for a command
-
-  aliases:
-    ls [dir]                     same as "files [dir]"
-    devices                      same as "trust list"
+    help [command]               show command help or use "help all" for this list
 
 flags:
   -h, --help        show help (also <command> --help)
@@ -554,16 +586,29 @@ flags:
   --token-file FILE daemon bearer token file (default: the daemon's token in the
                     per-user data dir, or $LANTERN_DAEMON_TOKEN_FILE). Read
                     automatically only when the daemon URL is loopback.
+  --tier T          access tier for trust add
+  --writable-roots DIRS comma-separated directories a paired device may write
+  --roots DIRS      same as --writable-roots
+  --ttl DURATION    lifetime of a lantern pair invitation (default 10m)
+  --check-peer ID   check an existing pairing by peer ID
+  --verify-read PATH verify a read from a paired path
+  --probe-peers     real reachability checks in doctor
+  --overwrite       replace an existing destination on push or put
 
 examples:
   lantern send ./photo.jpg
   lantern send --json ./photo.jpg
   lantern --daemon send ./photo.jpg
   lantern --daemon receive <code> --out ./inbox
-  lantern pair
+  lantern ls desktop:
+  lantern ls desktop:projects
   lantern get laptop:notes.md
+  lantern put ./main.go desktop:projects/main.go
   lantern push nas:backup/report.txt ./report.txt
-  lantern status`)
+  lantern status`
+
+func usage() {
+	fmt.Fprintln(os.Stderr, defaultHelp)
 }
 
 // daemonRecord aliases the shared client record for compactness.
@@ -612,7 +657,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		var rec daemonRecord
 		rec, err := c.Share(opts.daemonPath(opts.positional[0]), 0)
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opSend, opts, err)
 		}
 		if opts.jsonOut {
 			enc.Encode(map[string]any{"type": "share", "id": rec.ID, "code": rec.Code, "file_name": rec.FileName, "file_size": rec.FileSize})
@@ -635,7 +680,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		var rec daemonRecord
 		rec, err := c.Fetch(code, opts.daemonPath(outputDir))
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opReceive, opts, err)
 		}
 		if opts.jsonOut {
 			enc.Encode(map[string]any{"type": "peer", "id": rec.ID, "peer_id": rec.PeerID, "code": rec.Code})
@@ -646,7 +691,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			os.Exit(1)
 		}
 	case "pair":
-		runPair(c, opts)
+		runPairContext(ctx, c, opts)
 	case "status":
 		st, err := c.Status()
 		if err != nil {
@@ -738,6 +783,28 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		default:
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern list [transfers|history]"))
 		}
+	case "devices":
+		trusted, err := c.TrustList()
+		if err != nil {
+			fatalCommand(opDevices, opts, err)
+		}
+		if opts.jsonOut {
+			encodeTrustList(enc, trusted)
+			return
+		}
+		if !cliStdoutIsTerminal(os.Stdout) {
+			renderTrustList(os.Stdout, trusted)
+			return
+		}
+		if len(trusted) == 0 {
+			renderDevices(os.Stdout, nil, nil)
+			return
+		}
+		snapshot, err := c.Devices(false)
+		if err != nil {
+			snapshot = nil
+		}
+		renderDevices(os.Stdout, trusted, snapshot)
 	case "trust":
 		sub := ""
 		if len(opts.positional) > 0 {
@@ -750,17 +817,9 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 				fatal(opts.jsonOut, err)
 			}
 			if opts.jsonOut {
-				enc.Encode(map[string]any{"trusted": trusted})
-			} else if len(trusted) == 0 {
-				fmt.Println("no paired devices")
+				encodeTrustList(enc, trusted)
 			} else {
-				for _, p := range trusted {
-					name := p.Alias
-					if name == "" {
-						name = "(no alias)"
-					}
-					fmt.Printf("%s  %-24s  %-10s %s\n", p.PeerID, name, p.Tier, rootSummary(p.WritableRoots))
-				}
+				renderTrustList(os.Stdout, trusted)
 			}
 		case "add":
 			if len(opts.positional) < 2 {
@@ -837,24 +896,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		if len(opts.positional) > 0 {
 			dir = opts.positional[0]
 		}
-		files, err := c.Files(dir)
-		if err != nil {
-			fatal(opts.jsonOut, err)
-		}
-		roots := listsRoots(dir)
-		if opts.jsonOut {
-			enc.Encode(map[string]any{"files": files})
-		} else if len(files) == 0 {
-			if roots {
-				fmt.Println("no shared roots (configure --shared-dirs on lanternd)")
-			} else {
-				fmt.Printf("no files in %s\n", dir)
-			}
-		} else if roots {
-			renderRoots(os.Stdout, files)
-		} else {
-			renderListing(os.Stdout, files)
-		}
+		runLocalFiles(c, opts, dir)
 	case "remote-files":
 		if len(opts.positional) < 1 {
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern remote-files <peer-id> [dir]"))
@@ -863,28 +905,15 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		if len(opts.positional) > 1 {
 			dir = opts.positional[1]
 		}
-		files, err := c.RemoteFiles(opts.positional[0], dir)
-		if err != nil {
-			fatal(opts.jsonOut, err)
-		}
-		roots := listsRoots(dir)
-		if opts.jsonOut {
-			enc.Encode(map[string]any{"files": files})
-		} else if len(files) == 0 {
-			if roots {
-				fmt.Println("no shared roots")
-			} else {
-				fmt.Printf("no files in %s\n", dir)
-			}
-		} else if roots {
-			renderRoots(os.Stdout, files)
-		} else {
-			renderListing(os.Stdout, files)
-		}
+		runRemoteFiles(c, opts, opts.positional[0], dir)
+	case "ls":
+		runLs(c, opts)
 	case "get":
 		runGet(ctx, c, opts)
 	case "push":
 		runPush(ctx, c, opts)
+	case "put":
+		runPut(ctx, c, opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", opts.command)
 		usage()
@@ -915,13 +944,14 @@ const maxPollErrors = 60
 // to polling when the stream drops. It mirrors runTransfer output and
 // reports whether the transfer failed.
 func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
+	op := transferOpForVerb(doneVerb)
 	// Fast path: already terminal before SSE connects.
 	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
-			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 		}
 	} else if isMissingRecord(err) {
-		return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil)
 	}
 	// A frame that says the transfer ended IS the ending. The stream reports
 	// the outcome as it reads it, so the only case worth polling is a stream
@@ -932,7 +962,7 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 	// has — it restarted, or history rolled past it — was an endless 404. The
 	// command hung until its context was cancelled, and the caller was told
 	// the transfer had been cancelled, overwriting the reason the daemon gave.
-	if failed, err := streamDaemonEvents(ctx, c, enc, jsonOut, id, doneVerb, doneName); err == nil {
+	if failed, err := streamDaemonEvents(ctx, c, enc, jsonOut, id, doneVerb, doneName, op); err == nil {
 		return failed
 	}
 	// Stream closed without terminal: poll until terminal or ctx done.
@@ -954,26 +984,36 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 				var apiErr *lanternclient.APIError
 				if errors.As(err, &apiErr) {
 					if apiErr.Code == http.StatusNotFound {
-						return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
+						return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil)
 					}
 					// The daemon answered, and the answer will not change by
 					// waiting: a bad token or a broken daemon is not a
 					// transfer that is still moving.
-					return emitDaemonFailure(enc, jsonOut, id, err.Error())
+					return emitDaemonFailure(enc, jsonOut, id, err.Error(), op, err)
 				}
 				unreachable++
 				if unreachable >= maxPollErrors {
-					return emitDaemonFailure(enc, jsonOut, id, "lost contact with the daemon: "+err.Error())
+					return emitDaemonFailure(enc, jsonOut, id, "lost contact with the daemon: "+err.Error(), op, err)
 				}
 				continue
 			}
 			unreachable = 0
 			emitDaemonProgress(enc, jsonOut, rec)
 			if isTerminal(rec.State) {
-				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 			}
 		}
 	}
+}
+
+func transferOpForVerb(doneVerb string) cliOp {
+	switch doneVerb {
+	case "sent":
+		return opSend
+	case "received:":
+		return opReceive
+	}
+	return opOther
 }
 
 // isMissingRecord reports whether err says the daemon has no such transfer.
@@ -983,8 +1023,8 @@ func isMissingRecord(err error) bool {
 }
 
 // emitDaemonFailure reports a failure the CLI knows about without a record.
-func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string) bool {
-	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "")
+func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string, op cliOp, cause error) bool {
+	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "", op, cause)
 }
 
 func isTerminal(state string) bool {
@@ -998,7 +1038,7 @@ func isTerminal(state string) bool {
 // the outcome has already been emitted. That is an answer, not a stream fault,
 // and the caller must not fall back to polling on it. A non-nil error means the
 // stream closed without ever saying, which is the only case polling improves on.
-func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) (failed bool, err error) {
+func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string, op cliOp) (failed bool, err error) {
 	resp, err := c.OpenEventsStream(ctx)
 	if err != nil {
 		return false, err
@@ -1011,10 +1051,10 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 	// anything that ends later is already being queued for this subscriber.
 	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
-			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName), nil
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil), nil
 		}
 	} else if isMissingRecord(err) {
-		return emitDaemonFailure(enc, jsonOut, id, missingTransfer), nil
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil), nil
 	} else {
 		// The reconcile read failed. This stream may already be past the
 		// ending it was meant to observe, and it will never replay one, so
@@ -1060,7 +1100,7 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 			case "cancelled":
 				rec.State = "canceled"
 			}
-			return true, emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+			return true, emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 		default:
 			return false, false
 		}
@@ -1099,7 +1139,7 @@ func emitDaemonProgress(enc *json.Encoder, jsonOut bool, rec daemonRecord) {
 	}
 }
 
-func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVerb, doneName string) bool {
+func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVerb, doneName string, op cliOp, cause error) bool {
 	switch rec.State {
 	case "done":
 		name := doneName
@@ -1116,7 +1156,12 @@ func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVer
 		if jsonOut {
 			enc.Encode(map[string]any{"type": "error", "id": rec.ID, "error": rec.Error})
 		} else {
-			fmt.Fprintf(os.Stderr, "\nerror: %s\n", rec.Error)
+			msg, detail := rec.Error, ""
+			if cliHumanGuidanceEnabled(false) {
+				msg, detail = cliHumanError(op, terminalCLIError(rec.Error, cause))
+			}
+			fmt.Fprintln(os.Stderr)
+			writeCLIError(os.Stderr, msg, detail)
 		}
 		return true
 	default:
@@ -1137,7 +1182,7 @@ func runSend(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 
 	session, peer, err := ln.ShareSession(ctx, path)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opSend, opts, err)
 	}
 	defer session.Close()
 
@@ -1172,7 +1217,7 @@ func runReceive(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 
 	session, peer, err := ln.ReceiveSession(ctx, code, outputDir)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opReceive, opts, err)
 	}
 	defer session.Close()
 
@@ -1204,6 +1249,7 @@ func runReceive(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 // with the actual branches -- drivable from a test, which a session could not
 // be, because sessions are only built inside pkg/lantern.
 func runTransfer(ctx context.Context, events <-chan lantern.Event, enc *json.Encoder, jsonOut bool, doneVerb, doneName string) bool {
+	op := transferOpForVerb(doneVerb)
 	for {
 		select {
 		case e, ok := <-events:
@@ -1260,7 +1306,12 @@ func runTransfer(ctx context.Context, events <-chan lantern.Event, enc *json.Enc
 						"error": e.Err.Error(),
 					})
 				} else {
-					fmt.Fprintf(os.Stderr, "\nerror: %v\n", e.Err)
+					msg, detail := e.Err.Error(), ""
+					if cliHumanGuidanceEnabled(false) {
+						msg, detail = cliHumanError(op, e.Err)
+					}
+					fmt.Fprintln(os.Stderr)
+					writeCLIError(os.Stderr, msg, detail)
 				}
 				return true
 			}

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -37,5 +39,76 @@ func renderListing(w io.Writer, entries []lanternclient.FileEntry) {
 func renderRoots(w io.Writer, entries []lanternclient.FileEntry) {
 	for _, f := range entries {
 		fmt.Fprintln(w, f.Name)
+	}
+}
+
+// parseLsTarget decides whether an ls argument names a paired device. The
+// device and directory split at the first colon, leaving any further colons
+// in the directory. A drive letter or a separator before the colon is a local
+// path, including Windows paths such as C:, C:foo, C:/foo and C:\foo.
+func parseLsTarget(arg string) (device, dir string, remote bool) {
+	device, dir, found := strings.Cut(arg, ":")
+	if !found || device == "" {
+		return "", "", false
+	}
+	if len(device) == 1 && ((device[0] >= 'a' && device[0] <= 'z') || (device[0] >= 'A' && device[0] <= 'Z')) {
+		return "", "", false
+	}
+	if strings.ContainsAny(device, `/\`) {
+		return "", "", false
+	}
+	return device, dir, true
+}
+
+func runLs(c *daemonClient, opts cliOptions) {
+	arg := ""
+	if len(opts.positional) > 0 {
+		arg = opts.positional[0]
+	}
+	if device, dir, remote := parseLsTarget(arg); remote {
+		runRemoteFiles(c, opts, device, dir)
+		return
+	}
+	runLocalFiles(c, opts, arg)
+}
+
+func runLocalFiles(c *daemonClient, opts cliOptions, dir string) {
+	files, err := c.Files(dir)
+	if err != nil {
+		fatalCommand(opLocalFiles, opts, err)
+	}
+	renderFileList(opts, files, dir, true)
+}
+
+func runRemoteFiles(c *daemonClient, opts cliOptions, device, dir string) {
+	files, err := c.RemoteFiles(device, dir)
+	if err != nil {
+		fatalCommand(opRemoteFiles, opts, err)
+	}
+	renderFileList(opts, files, dir, false)
+}
+
+func renderFileList(opts cliOptions, files []lanternclient.FileEntry, dir string, local bool) {
+	roots := listsRoots(dir)
+	if opts.jsonOut {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"files": files})
+	} else if len(files) == 0 {
+		if local {
+			if roots {
+				fmt.Println("no shared roots (configure --shared-dirs on lanternd)")
+			} else {
+				fmt.Printf("no files in %s\n", dir)
+			}
+		} else {
+			if roots {
+				fmt.Println("no shared roots")
+			} else {
+				fmt.Printf("no files in %s\n", dir)
+			}
+		}
+	} else if roots {
+		renderRoots(os.Stdout, files)
+	} else {
+		renderListing(os.Stdout, files)
 	}
 }

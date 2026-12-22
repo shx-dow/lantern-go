@@ -17,11 +17,17 @@ Prints the version, commit, build date, Go toolchain, and platform of this
 binary.
 `
 
+// pushFlags is the Flags block shared by push and put, so both commands
+// document the same options.
+const pushFlags = `Flags:
+  --overwrite      replace an existing destination
+  --json           machine-readable JSONL on stdout
+  --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
+`
+
 type commandSpec struct {
 	usage       string
 	needsDaemon bool
-	aliasFor    string
-	aliasArg    string
 	run         func(context.Context, []string) error
 	ownHelp     bool
 	leadingOnly bool
@@ -43,7 +49,7 @@ var commands = map[string]commandSpec{
 		return runOnboard(ctx, args, os.Stdout)
 	}},
 	"setup": {usage: setupUsage, run: func(ctx context.Context, args []string) error {
-		return runSetupContext(ctx, args, os.Stdin, os.Stdout)
+		return runSetupCommand(ctx, args, os.Stdin, os.Stdout)
 	}},
 	"identity": {usage: identityUsage, run: func(_ context.Context, args []string) error {
 		return runIdentity(args, os.Stdin, os.Stdout, os.Stderr)
@@ -53,8 +59,18 @@ var commands = map[string]commandSpec{
 		return nil
 	}},
 	"service": {usage: serviceUsage},
-	"ls":      {aliasFor: "files"},
-	"devices": {aliasFor: "trust", aliasArg: "list"},
+	"ls": {usage: `lantern ls [dir] [--json]
+lantern ls <device>:[dir] [--json]
+
+Use lantern ls to list local shares or lantern ls desktop: to list shares
+on a paired device. To see a directory, run lantern ls desktop:projects.
+
+Local listings use lantern files. Remote listings use lantern remote-files.
+A single drive letter followed by a colon stays local. For a one-letter
+device alias, use lantern remote-files <alias> [dir].
+For a local path containing a colon, use lantern files <dir>.
+`, needsDaemon: true},
+	"devices": {usage: devicesUsage, needsDaemon: true},
 	"send": {usage: `lantern send <path> [flags]
 
 Shares a file or directory and prints a one-time code for the receiver. A
@@ -119,7 +135,7 @@ Flags:
   --tier T                access tier for trust add
   --writable-roots DIRS   comma-separated directories a paired device may write
 
-"lantern devices" is the same as "lantern trust list".
+Use lantern devices for a summary of connections and access on this device.
 `, needsDaemon: true},
 	"pair": {usage: pairUsage, needsDaemon: true},
 	"files": {usage: `lantern files [dir] [--json]
@@ -129,7 +145,8 @@ Lists the daemon's shared roots, or the files under one.
 With no dir, prints the roots themselves. With a dir, prints that directory:
 a name ending in "/" is a directory, and "lantern get" copies files only.
 
-"lantern ls" is the same command.
+Use lantern ls [dir] for the same local listing.
+Use lantern files <dir> for local paths containing a colon.
 `, needsDaemon: true},
 	"remote-files": {usage: `lantern remote-files <peer-id|alias> [dir] [--json]
 
@@ -138,6 +155,9 @@ Lists a peer's shared roots, or the files under one of them.
 With no dir, prints the roots the peer exposes. With a dir, prints that
 directory: a name ending in "/" is a directory, and "lantern get" copies
 files only.
+
+For a one-letter alias, use lantern remote-files <alias> [dir] because
+lantern ls treats a drive letter followed by a colon as local.
 `, needsDaemon: true},
 	"get": {usage: `lantern get <device>:<path> [dest] [--json]
 
@@ -169,24 +189,30 @@ the tree there. An existing destination is refused unless --overwrite is
 given, and overwriting a directory replaces the whole tree rather than merging
 into it.
 
-Flags:
-  --overwrite      replace an existing destination
-  --json           machine-readable JSONL on stdout
-  --daemon-url URL daemon to talk to (default http://127.0.0.1:43782)
-`, needsDaemon: true},
+` + pushFlags, needsDaemon: true},
+	"put": {usage: `lantern put <local> <device>:<path> [--overwrite] [--json]
+
+Copy a file or directory to a paired device. Give the full destination name.
+The receiver must allow writes and grant this device read-write access.
+
+  lantern put ./main.go desktop:projects/main.go
+
+This uses lantern push with the local source first. By default, an existing
+destination stops the transfer. With --overwrite, a directory replaces the
+entire destination tree.
+
+` + pushFlags, needsDaemon: true},
 	"help": {usage: `lantern help [command]
 
-Shows the top-level help, or the help for one command.
+Run lantern help for common commands or lantern help all for the complete
+list of commands and flags. Use lantern help get for an example
+of command-specific help.
 `},
 }
 
-// usageFor resolves aliases to their canonical help topic.
+// usageFor returns a command's help text.
 func usageFor(name string) string {
-	spec := commands[name]
-	if spec.aliasFor != "" {
-		spec = commands[spec.aliasFor]
-	}
-	return spec.usage
+	return commands[name].usage
 }
 
 func commandNeedsDaemon(name string) bool {
