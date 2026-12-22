@@ -657,7 +657,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		var rec daemonRecord
 		rec, err := c.Share(opts.daemonPath(opts.positional[0]), 0)
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opSend, opts, err)
 		}
 		if opts.jsonOut {
 			enc.Encode(map[string]any{"type": "share", "id": rec.ID, "code": rec.Code, "file_name": rec.FileName, "file_size": rec.FileSize})
@@ -680,7 +680,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		var rec daemonRecord
 		rec, err := c.Fetch(code, opts.daemonPath(outputDir))
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opReceive, opts, err)
 		}
 		if opts.jsonOut {
 			enc.Encode(map[string]any{"type": "peer", "id": rec.ID, "peer_id": rec.PeerID, "code": rec.Code})
@@ -786,7 +786,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 	case "devices":
 		trusted, err := c.TrustList()
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opDevices, opts, err)
 		}
 		if opts.jsonOut {
 			encodeTrustList(enc, trusted)
@@ -948,13 +948,14 @@ const maxPollErrors = 60
 // to polling when the stream drops. It mirrors runTransfer output and
 // reports whether the transfer failed.
 func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
+	op := transferOpForVerb(doneVerb)
 	// Fast path: already terminal before SSE connects.
 	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
-			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 		}
 	} else if isMissingRecord(err) {
-		return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil)
 	}
 	// A frame that says the transfer ended IS the ending. The stream reports
 	// the outcome as it reads it, so the only case worth polling is a stream
@@ -965,7 +966,7 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 	// has — it restarted, or history rolled past it — was an endless 404. The
 	// command hung until its context was cancelled, and the caller was told
 	// the transfer had been cancelled, overwriting the reason the daemon gave.
-	if failed, err := streamDaemonEvents(ctx, c, enc, jsonOut, id, doneVerb, doneName); err == nil {
+	if failed, err := streamDaemonEvents(ctx, c, enc, jsonOut, id, doneVerb, doneName, op); err == nil {
 		return failed
 	}
 	// Stream closed without terminal: poll until terminal or ctx done.
@@ -987,26 +988,36 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 				var apiErr *lanternclient.APIError
 				if errors.As(err, &apiErr) {
 					if apiErr.Code == http.StatusNotFound {
-						return emitDaemonFailure(enc, jsonOut, id, missingTransfer)
+						return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil)
 					}
 					// The daemon answered, and the answer will not change by
 					// waiting: a bad token or a broken daemon is not a
 					// transfer that is still moving.
-					return emitDaemonFailure(enc, jsonOut, id, err.Error())
+					return emitDaemonFailure(enc, jsonOut, id, err.Error(), op, err)
 				}
 				unreachable++
 				if unreachable >= maxPollErrors {
-					return emitDaemonFailure(enc, jsonOut, id, "lost contact with the daemon: "+err.Error())
+					return emitDaemonFailure(enc, jsonOut, id, "lost contact with the daemon: "+err.Error(), op, err)
 				}
 				continue
 			}
 			unreachable = 0
 			emitDaemonProgress(enc, jsonOut, rec)
 			if isTerminal(rec.State) {
-				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 			}
 		}
 	}
+}
+
+func transferOpForVerb(doneVerb string) cliOp {
+	switch doneVerb {
+	case "sent":
+		return opSend
+	case "received:":
+		return opReceive
+	}
+	return opOther
 }
 
 // isMissingRecord reports whether err says the daemon has no such transfer.
@@ -1016,8 +1027,8 @@ func isMissingRecord(err error) bool {
 }
 
 // emitDaemonFailure reports a failure the CLI knows about without a record.
-func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string) bool {
-	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "")
+func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string, op cliOp, cause error) bool {
+	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "", op, cause)
 }
 
 func isTerminal(state string) bool {
@@ -1031,7 +1042,7 @@ func isTerminal(state string) bool {
 // the outcome has already been emitted. That is an answer, not a stream fault,
 // and the caller must not fall back to polling on it. A non-nil error means the
 // stream closed without ever saying, which is the only case polling improves on.
-func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) (failed bool, err error) {
+func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string, op cliOp) (failed bool, err error) {
 	resp, err := c.OpenEventsStream(ctx)
 	if err != nil {
 		return false, err
@@ -1044,10 +1055,10 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 	// anything that ends later is already being queued for this subscriber.
 	if rec, err := c.Get(id); err == nil {
 		if isTerminal(rec.State) {
-			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName), nil
+			return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil), nil
 		}
 	} else if isMissingRecord(err) {
-		return emitDaemonFailure(enc, jsonOut, id, missingTransfer), nil
+		return emitDaemonFailure(enc, jsonOut, id, missingTransfer, op, nil), nil
 	} else {
 		// The reconcile read failed. This stream may already be past the
 		// ending it was meant to observe, and it will never replay one, so
@@ -1093,7 +1104,7 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 			case "cancelled":
 				rec.State = "canceled"
 			}
-			return true, emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName)
+			return true, emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 		default:
 			return false, false
 		}
@@ -1132,7 +1143,7 @@ func emitDaemonProgress(enc *json.Encoder, jsonOut bool, rec daemonRecord) {
 	}
 }
 
-func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVerb, doneName string) bool {
+func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVerb, doneName string, op cliOp, cause error) bool {
 	switch rec.State {
 	case "done":
 		name := doneName
@@ -1149,7 +1160,12 @@ func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVer
 		if jsonOut {
 			enc.Encode(map[string]any{"type": "error", "id": rec.ID, "error": rec.Error})
 		} else {
-			fmt.Fprintf(os.Stderr, "\nerror: %s\n", rec.Error)
+			msg, detail := rec.Error, ""
+			if cliHumanGuidanceEnabled(false) {
+				msg, detail = cliHumanError(op, terminalCLIError(rec.Error, cause))
+			}
+			fmt.Fprintln(os.Stderr)
+			writeCLIError(os.Stderr, msg, detail)
 		}
 		return true
 	default:
@@ -1170,7 +1186,7 @@ func runSend(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 
 	session, peer, err := ln.ShareSession(ctx, path)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opSend, opts, err)
 	}
 	defer session.Close()
 
@@ -1205,7 +1221,7 @@ func runReceive(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 
 	session, peer, err := ln.ReceiveSession(ctx, code, outputDir)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opReceive, opts, err)
 	}
 	defer session.Close()
 
@@ -1237,6 +1253,7 @@ func runReceive(ctx context.Context, ln *lantern.Lantern, opts cliOptions) {
 // with the actual branches -- drivable from a test, which a session could not
 // be, because sessions are only built inside pkg/lantern.
 func runTransfer(ctx context.Context, events <-chan lantern.Event, enc *json.Encoder, jsonOut bool, doneVerb, doneName string) bool {
+	op := transferOpForVerb(doneVerb)
 	for {
 		select {
 		case e, ok := <-events:
@@ -1293,7 +1310,12 @@ func runTransfer(ctx context.Context, events <-chan lantern.Event, enc *json.Enc
 						"error": e.Err.Error(),
 					})
 				} else {
-					fmt.Fprintf(os.Stderr, "\nerror: %v\n", e.Err)
+					msg, detail := e.Err.Error(), ""
+					if cliHumanGuidanceEnabled(false) {
+						msg, detail = cliHumanError(op, e.Err)
+					}
+					fmt.Fprintln(os.Stderr)
+					writeCLIError(os.Stderr, msg, detail)
 				}
 				return true
 			}

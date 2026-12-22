@@ -88,7 +88,7 @@ func runPairWith(ctx context.Context, c *lanternclient.Client, opts cliOptions, 
 		}
 		inv, err := c.PairInvite(ttl)
 		if err != nil {
-			fatal(opts.jsonOut, err)
+			fatalCommand(opPair, opts, err)
 		}
 		if opts.jsonOut {
 			enc.Encode(inv)
@@ -125,10 +125,10 @@ func runPairWith(ctx context.Context, c *lanternclient.Client, opts cliOptions, 
 		}
 	}
 	if err != nil {
-		if interactive {
+		if interactive || cliHumanGuidanceEnabled(opts.jsonOut) {
 			err = redactPairInvitationError(err, invitation)
 		}
-		fatal(opts.jsonOut, err)
+		fatalCommand(opPair, opts, err)
 	}
 	if opts.pairReadPath != "" {
 		err := verifyPairRead(context.Background(), c, res.PeerID, opts.pairReadPath)
@@ -341,14 +341,14 @@ func redactPairInvitationError(err error, invitation string) error {
 	}
 	msg := err.Error()
 	if strings.Contains(msg, invitation) {
-		return errors.New("could not redeem the invitation")
+		return cliDisplayError{display: "could not redeem the invitation", cause: err}
 	}
 	secret := strings.TrimPrefix(invitation, "lantern-pair1.")
 	if before, _, ok := strings.Cut(secret, "."); ok {
 		secret = before
 	}
 	if secret != "" && strings.Contains(msg, secret) {
-		return errors.New("could not redeem the invitation")
+		return cliDisplayError{display: "could not redeem the invitation", cause: err}
 	}
 	return err
 }

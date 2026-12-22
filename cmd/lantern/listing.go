@@ -75,7 +75,7 @@ func runLs(c *daemonClient, opts cliOptions) {
 func runLocalFiles(c *daemonClient, opts cliOptions, dir string) {
 	files, err := c.Files(dir)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opLocalFiles, opts, err)
 	}
 	renderFileList(opts, files, dir, true)
 }
@@ -83,7 +83,7 @@ func runLocalFiles(c *daemonClient, opts cliOptions, dir string) {
 func runRemoteFiles(c *daemonClient, opts cliOptions, device, dir string) {
 	files, err := c.RemoteFiles(device, dir)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opRemoteFiles, opts, err)
 	}
 	renderFileList(opts, files, dir, false)
 }

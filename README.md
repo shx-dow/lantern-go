@@ -421,6 +421,11 @@ Both commands copy a file or a whole directory. Give the full destination
 name. If it already exists, the transfer fails unless you pass `--overwrite`.
 Overwriting a directory replaces its entire tree.
 
+If Lantern cannot confirm a `put` or `push`, the receiving device may
+already have saved the data. **Check the destination before retrying.**
+Compare the file or directory on the receiving device with the source.
+A missing receipt alone is no reason to use `--overwrite`.
+
 To revoke a peer's write access on the receiving device, run
 `lantern trust tier desktop read` (replace `desktop` with the peer's name).
 Unpairing or changing that peer's writable roots also invalidates pending
@@ -522,8 +527,14 @@ They can contain an unencrypted private key.
 
 ## When something is not working
 
-Run `lantern doctor` first. Every check is read-only, and the failures it exists
-for are silent ones that look identical from the outside.
+If Lantern cannot find a device, run `lantern devices` to check its name.
+For a missing file, list the other device's shared folders with
+`lantern ls desktop:`, replacing `desktop` with its name. If the other
+device denies access, run `lantern devices` there to see what it allows
+this device to do.
+
+For daemon or connection problems, start with `lantern doctor`. Its checks
+are read-only.
 
 ```sh
 lantern doctor                   # or: lantern --daemon-url http://127.0.0.1:43792 doctor

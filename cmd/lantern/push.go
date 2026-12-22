@@ -43,7 +43,7 @@ func runPut(ctx context.Context, c *daemonClient, opts cliOptions) {
 func pushLocal(ctx context.Context, c *daemonClient, opts cliOptions, device, remotePath, local string) {
 	res, err := c.PushContext(ctx, device, opts.daemonPath(local), remotePath, opts.overwrite)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opPush, opts, err)
 	}
 	if opts.jsonOut {
 		out := map[string]any{
