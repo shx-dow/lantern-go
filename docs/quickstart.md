@@ -27,8 +27,8 @@ at sign-in, or start a registered service and check its active settings.
 
 Use the names `laptop` and `desktop` below. Share the full path of `Share`
 on the laptop and leave the desktop's folder list empty. If you change
-existing settings, restart the daemon and check `lantern ls` on the laptop.
-See [configuration](configuration.md) for service settings and overrides.
+existing settings, [restart and verify the daemon](configuration.md#apply-name-and-folder-changes).
+Removed folders may remain shared until you restart it.
 
 ## Invite the desktop
 
@@ -76,7 +76,7 @@ The first listing shows the shared folders. The second lists the files
 in `Share`. Open the downloaded `notes.md` in your current directory.
 If it already exists, use `lantern get laptop:notes.md copy.md`.
 
-Run `lantern devices` to confirm the pairing. **Access on this device** shows
+Run `lantern devices` in a terminal. **Access on this device** shows
 what each paired device can do here. To check what you can do on the laptop,
 run the command on the laptop and look for the desktop. Writes also require
 the receiving daemon to allow them at the destination.
@@ -87,8 +87,9 @@ the connection state, Lantern shows `unknown`. Listing devices does not
 contact them.
 
 Use `lantern trust list` for peer IDs and writable roots or `lantern discover`
-for connection details. For scripts, `lantern devices --json` keeps the same
-output as `lantern trust list --json`.
+for connection details. When piped or redirected, `lantern devices` prints
+the same plain text as `lantern trust list` and skips the connection lookup.
+`lantern devices --json` produces the same JSON as `lantern trust list --json`.
 
 ## Pair manually by peer ID
 

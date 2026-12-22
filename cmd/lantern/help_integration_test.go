@@ -135,6 +135,9 @@ A connection is shown only while it is open. A device can be available
 without an open connection. An unknown connection means Lantern could
 not confirm its state. This command does not contact paired devices.
 
+In a terminal, Lantern shows connection status. Piped or redirected output
+uses the same format as lantern trust list.
+
 Use lantern trust list for peer IDs and writable roots. Use lantern
 discover for connection details.
 

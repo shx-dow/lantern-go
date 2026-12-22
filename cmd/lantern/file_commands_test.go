@@ -215,6 +215,8 @@ func TestLsAndPutHelpWorkForBothForms(t *testing.T) {
 				"Use lantern ls to list local shares or lantern ls desktop: to list shares",
 				"Local listings use lantern files. Remote listings use lantern remote-files.",
 				"A single drive letter followed by a colon stays local.",
+				"For a one-letter\ndevice alias, use lantern remote-files <alias> [dir].",
+				"For a local path containing a colon, use lantern files <dir>.",
 			},
 		},
 		{
@@ -263,11 +265,33 @@ func TestFilesHelpPointsAtLsForLocalListing(t *testing.T) {
 			t.Fatalf("lantern %v exited %d\n%s%s", args, code, stdout, stderr)
 		}
 		out := stdout + stderr
-		if !strings.Contains(out, "Use lantern ls [dir] for the same local listing.") {
-			t.Errorf("lantern %v does not point local listing at ls:\n%s", args, out)
+		for _, want := range []string{
+			"Use lantern ls [dir] for the same local listing.",
+			"Use lantern files <dir> for local paths containing a colon.",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lantern %v is missing %q:\n%s", args, want, out)
+			}
 		}
 		if strings.Contains(out, `"lantern ls" is the same command.`) {
 			t.Errorf("lantern %v kept the old ls alias sentence:\n%s", args, out)
+		}
+	}
+}
+
+func TestRemoteFilesHelpExplainsOneLetterAlias(t *testing.T) {
+	want := "For a one-letter alias, use lantern remote-files <alias> [dir] because\nlantern ls treats a drive letter followed by a colon as local."
+	for _, args := range [][]string{
+		{"help", "remote-files"},
+		{"remote-files", "--help"},
+	} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("lantern %v exited %d\n%s%s", args, code, stdout, stderr)
+		}
+		out := stdout + stderr
+		if !strings.Contains(out, want) {
+			t.Errorf("lantern %v is missing %q:\n%s", args, want, out)
 		}
 	}
 }

@@ -67,7 +67,8 @@ on a paired device. To see a directory, run lantern ls desktop:projects.
 
 Local listings use lantern files. Remote listings use lantern remote-files.
 A single drive letter followed by a colon stays local. For a one-letter
-device alias, use lantern remote-files <device> [dir].
+device alias, use lantern remote-files <alias> [dir].
+For a local path containing a colon, use lantern files <dir>.
 `, needsDaemon: true},
 	"devices": {usage: devicesUsage, needsDaemon: true},
 	"send": {usage: `lantern send <path> [flags]
@@ -145,6 +146,7 @@ With no dir, prints the roots themselves. With a dir, prints that directory:
 a name ending in "/" is a directory, and "lantern get" copies files only.
 
 Use lantern ls [dir] for the same local listing.
+Use lantern files <dir> for local paths containing a colon.
 `, needsDaemon: true},
 	"remote-files": {usage: `lantern remote-files <peer-id|alias> [dir] [--json]
 
@@ -153,6 +155,9 @@ Lists a peer's shared roots, or the files under one of them.
 With no dir, prints the roots the peer exposes. With a dir, prints that
 directory: a name ending in "/" is a directory, and "lantern get" copies
 files only.
+
+For a one-letter alias, use lantern remote-files <alias> [dir] because
+lantern ls treats a drive letter followed by a colon as local.
 `, needsDaemon: true},
 	"get": {usage: `lantern get <device>:<path> [dest] [--json]
 

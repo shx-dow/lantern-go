@@ -23,7 +23,7 @@ placeholders with your values. Quote paths containing spaces.
 | --- | --- |
 | `setup` | Choose a name, shared folders and startup settings. |
 | `pair [INVITATION]` | Create or redeem an invitation. Use `pair -` for stdin. |
-| `devices` | Show pairings, connection state and access on this machine. |
+| `devices` | Show local access and connections in a terminal. Piped or redirected text matches `trust list`. |
 | `trust list` | Inspect IDs, tiers and writable roots. |
 | `trust add ID [ALIAS]` | Record one side of a pairing. The default tier is read. |
 | `trust tier DEVICE TIER` | Change a grant to `read` or `read-write`. |
@@ -42,6 +42,9 @@ placeholders with your values. Quote paths containing spaces.
 | `push DEVICE:PATH LOCAL` | Upload with the destination first. |
 | `send PATH` | Create a share code. Directories arrive as ZIP files. |
 | `receive CODE [DIR]` | Download a share to a directory. |
+
+Drive letters stay local. Use `lantern remote-files <alias> [dir]` for a
+one-letter alias and `lantern files <dir>` for a local path containing a colon.
 
 Use the full destination name for uploads. Read [transfer behavior](transfers.md)
 before using `--overwrite`.

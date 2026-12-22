@@ -201,11 +201,28 @@ func (p *guidedPrompter) noChanges() error {
 	return writeLine(p.out, "No changes made.")
 }
 
-func (p *guidedPrompter) savedEdits(path string) error {
+func (p *guidedPrompter) savedEdits(path string, startup guidedStartupState, foldersChanged bool) error {
 	if err := writeLine(p.out, "Saved settings to %s.", path); err != nil {
 		return err
 	}
-	return writeLine(p.out, "Restart the daemon to apply saved settings. Service flags can override them.")
+	if err := writeLine(p.out, "Restart the daemon to apply saved settings. Service flags can override them."); err != nil {
+		return err
+	}
+	if foldersChanged {
+		if err := writeLine(p.out, "Removed folders may still be shared until the daemon restarts."); err != nil {
+			return err
+		}
+	}
+	if err := writeLine(p.out, "%s", startup.restartInstruction()); err != nil {
+		return err
+	}
+	if err := writeLine(p.out, "For a foreground daemon, press Ctrl+C in its terminal and rerun the same command."); err != nil {
+		return err
+	}
+	if err := writeLine(p.out, "For a custom service, restart it with its service manager."); err != nil {
+		return err
+	}
+	return writeLine(p.out, "Run lantern status to check the active name and lantern ls to check shared folders.")
 }
 
 func hasControlChars(s string) bool {
@@ -382,9 +399,9 @@ func runGuidedRepeat(p *guidedPrompter, snap guidedConfigSnapshot) error {
 		case "":
 			return p.noChanges()
 		case "1":
-			return p.changeName(snap, currentName)
+			return p.changeName(snap, currentName, startup)
 		case "2":
-			return p.changeFolders(snap)
+			return p.changeFolders(snap, startup)
 		case "3":
 			return p.changeStartup(snap, startup)
 		case "4":
@@ -397,7 +414,7 @@ func runGuidedRepeat(p *guidedPrompter, snap guidedConfigSnapshot) error {
 	}
 }
 
-func (p *guidedPrompter) changeName(snap guidedConfigSnapshot, current string) error {
+func (p *guidedPrompter) changeName(snap guidedConfigSnapshot, current string, startup guidedStartupState) error {
 	name, err := p.askName(current)
 	if err != nil {
 		return err
@@ -414,10 +431,10 @@ func (p *guidedPrompter) changeName(snap guidedConfigSnapshot, current string) e
 	}); err != nil {
 		return err
 	}
-	return p.savedEdits(snap.path)
+	return p.savedEdits(snap.path, startup, false)
 }
 
-func (p *guidedPrompter) changeFolders(snap guidedConfigSnapshot) error {
+func (p *guidedPrompter) changeFolders(snap guidedConfigSnapshot, startup guidedStartupState) error {
 	raw, err := p.promptFolders("Shared folders (comma-separated, Enter to stop sharing all folders): ")
 	if err != nil {
 		return err
@@ -464,7 +481,7 @@ func (p *guidedPrompter) changeFolders(snap guidedConfigSnapshot) error {
 	}); err != nil {
 		return err
 	}
-	return p.savedEdits(snap.path)
+	return p.savedEdits(snap.path, startup, true)
 }
 
 func (p *guidedPrompter) changeStartup(snap guidedConfigSnapshot, startup guidedStartupState) error {
@@ -577,6 +594,20 @@ func (s guidedStartupState) label() string {
 	default:
 		return "not registered"
 	}
+}
+
+func (s guidedStartupState) restartInstruction() string {
+	if s.err == nil && s.status.Supported && s.status.Installed {
+		switch s.status.Platform {
+		case "systemd":
+			return "For the Linux user service, run systemctl --user restart lanternd.service."
+		case "launchd":
+			return "For the macOS LaunchAgent, save your work, log out and log back in."
+		case "windows-startup":
+			return "For Windows startup, save your work, sign out and sign back in."
+		}
+	}
+	return "Check lantern service status to identify how Lantern starts."
 }
 
 func recheckGuidedStartup(ctx context.Context, wantInstalled bool) error {

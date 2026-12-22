@@ -66,7 +66,60 @@ func TestRenderDevices(t *testing.T) {
 	}
 }
 
-func TestDevicesHumanUsesTrustAndSnapshot(t *testing.T) {
+func TestRenderTrustListShared(t *testing.T) {
+	var empty bytes.Buffer
+	renderTrustList(&empty, nil)
+	if got, want := empty.String(), "no paired devices\n"; got != want {
+		t.Errorf("empty output = %q, want %q", got, want)
+	}
+
+	var buf bytes.Buffer
+	renderTrustList(&buf, []lanternclient.TrustEntry{
+		{PeerID: "12D3one", Alias: "nas", Tier: "read-write", WritableRoots: []string{"/srv/share", "/mnt/notes"}},
+		{PeerID: "12D3two", Tier: "read"},
+	})
+	got := buf.String()
+	for _, want := range []string{
+		"12D3one", "nas", "read-write", "/srv/share,/mnt/notes",
+		"12D3two", "(no alias)", "read", "(this device's writable dirs)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("trust list output is missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestDevicesRedirectedMatchesTrustList(t *testing.T) {
+	withTerminalSeams(t, true, false)
+	body := `{"trusted":[{"peer_id":"12D3kooONE","alias":"nas","tier":"read-write","writable_roots":["/srv/share"]}]}`
+	d := newEmptyDaemon(t, body)
+	stdout, stderr, code := drive(t, d, "devices")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	trustD := newEmptyDaemon(t, body)
+	trustOut, stderr, code := drive(t, trustD, "trust", "list")
+	if code != 0 {
+		t.Fatalf("trust list exit %d: %s", code, stderr)
+	}
+	if stdout != trustOut {
+		t.Errorf("redirected devices differs from trust list:\n%s\n---\n%s", stdout, trustOut)
+	}
+	for _, want := range []string{"12D3kooONE", "nas", "read-write", "/srv/share"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("redirected devices output is missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "Connection") || strings.Contains(stdout, "read and write") {
+		t.Errorf("redirected devices printed the terminal table:\n%s", stdout)
+	}
+	if got, want := d.calledURIs(), []string{"GET /v1/trust"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("redirected devices called %v, want %v (no snapshot)", got, want)
+	}
+}
+
+func TestDevicesTerminalUsesTrustAndSnapshot(t *testing.T) {
+	withTerminalSeams(t, false, true)
 	d := newFakeDaemon(t)
 	stdout, stderr, code := drive(t, d, "devices")
 	if code != 0 {
@@ -84,7 +137,7 @@ func TestDevicesHumanUsesTrustAndSnapshot(t *testing.T) {
 		t.Errorf("devices should show the alias rather than the peer ID:\n%s", stdout)
 	}
 	if got, want := d.calledURIs(), []string{"GET /v1/trust", "GET /v1/devices"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("devices called %v, want %v (without probing)", got, want)
+		t.Errorf("terminal devices called %v, want %v (without probing)", got, want)
 	}
 }
 
@@ -109,6 +162,7 @@ func TestDevicesJSONMatchesTrustListJSON(t *testing.T) {
 }
 
 func TestDevicesDegradesToUnknownWhenSnapshotFails(t *testing.T) {
+	withTerminalSeams(t, false, true)
 	d := newFakeDaemon(t)
 	d.fail("/v1/devices", 503)
 	stdout, stderr, code := drive(t, d, "devices")
@@ -149,11 +203,72 @@ func TestDevicesEmptySkipsSnapshot(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := "No paired devices.\nRun lantern pair here, then accept the invitation on the other device.\n"
-	if stdout != want {
+	if want := "no paired devices\n"; stdout != want {
 		t.Errorf("empty output:\n%q\nwant:\n%q", stdout, want)
 	}
 	if got, want := d.calledURIs(), []string{"GET /v1/trust"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("empty devices called %v, want %v", got, want)
+	}
+}
+
+func TestDevicesTerminalEmptySkipsSnapshot(t *testing.T) {
+	withTerminalSeams(t, false, true)
+	d := newEmptyDaemon(t, `{"trusted":[]}`)
+	stdout, stderr, code := drive(t, d, "devices")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	want := "No paired devices.\nRun lantern pair here, then accept the invitation on the other device.\n"
+	if stdout != want {
+		t.Errorf("empty terminal output:\n%q\nwant:\n%q", stdout, want)
+	}
+	if got, want := d.calledURIs(), []string{"GET /v1/trust"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("empty terminal devices called %v, want %v", got, want)
+	}
+}
+
+func TestDevicesBuiltCLIRedirectedMatchesTrustList(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "paired with roots",
+			body: `{"trusted":[{"peer_id":"12D3kooONE","alias":"nas","tier":"read-write","writable_roots":["/srv/share","/mnt/notes"]},{"peer_id":"12D3kooTWO","tier":"read"}]}`,
+		},
+		{name: "empty", body: `{"trusted":[]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newEmptyDaemon(t, tc.body)
+			devicesOut, stderr, code := d.runAgainst(t, "devices")
+			if code != 0 {
+				t.Fatalf("devices exit %d: %s", code, stderr)
+			}
+			if got, want := d.calledURIs(), []string{"GET /v1/trust"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("built CLI redirected devices called %v, want %v", got, want)
+			}
+
+			trustD := newEmptyDaemon(t, tc.body)
+			trustOut, stderr, code := trustD.runAgainst(t, "trust", "list")
+			if code != 0 {
+				t.Fatalf("trust list exit %d: %s", code, stderr)
+			}
+			if devicesOut != trustOut {
+				t.Errorf("built CLI redirected devices differs from trust list:\n%s\n---\n%s", devicesOut, trustOut)
+			}
+			if tc.name == "paired with roots" {
+				for _, want := range []string{
+					"12D3kooONE", "nas", "read-write", "/srv/share,/mnt/notes",
+					"12D3kooTWO", "(no alias)", "(this device's writable dirs)",
+				} {
+					if !strings.Contains(devicesOut, want) {
+						t.Errorf("built CLI output is missing %q:\n%s", want, devicesOut)
+					}
+				}
+			} else if want := "no paired devices\n"; devicesOut != want {
+				t.Errorf("built CLI empty output = %q, want %q", devicesOut, want)
+			}
+		})
 	}
 }

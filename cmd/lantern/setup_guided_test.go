@@ -637,6 +637,7 @@ func TestGuidedRepeatSummaryAndEnterMakesNoChanges(t *testing.T) {
 				"Press Enter to finish without changes, or enter a number: ",
 				"No changes made.",
 			)
+			requireNotContainsNoEditGuidance(t, out)
 			f.requireConfigBytes(before)
 			f.requireNoServiceCalls()
 			if f.probeCalls != 0 {
@@ -656,8 +657,15 @@ func TestGuidedRepeatChangesNameAndPreservesUnknownConfig(t *testing.T) {
 		"Save this device name? [y/N] ",
 		"Saved settings to "+f.configPath+".",
 		"Restart the daemon to apply saved settings. Service flags can override them.",
+		"Check lantern service status to identify how Lantern starts.",
+		"For a foreground daemon, press Ctrl+C in its terminal and rerun the same command.",
+		"For a custom service, restart it with its service manager.",
+		"Run lantern status to check the active name and lantern ls to check shared folders.",
 	)
-	requireNotContains(t, out, "No changes made.")
+	requireNotContains(t, out, "No changes made.", "Removed folders may still be shared until the daemon restarts.")
+	if f.inspectCalls != 1 || f.probeCalls != 0 {
+		t.Errorf("name edit inspect=%d probe=%d, want 1/0", f.inspectCalls, f.probeCalls)
+	}
 	cfg := loadSetupConfig(t, f.configPath)
 	if cfg.DeviceName != "new name" || cfg.P2PPort != 41001 || !slices.Equal(cfg.SharedDirs, []string{"/one"}) {
 		t.Errorf("config = %+v, want new name, preserved p2p_port and shared_dirs", cfg)
@@ -671,9 +679,6 @@ func TestGuidedRepeatChangesNameAndPreservesUnknownConfig(t *testing.T) {
 	}
 	f.requireNoTempFiles()
 	f.requireNoServiceCalls()
-	if f.probeCalls != 0 {
-		t.Errorf("renaming checked/started the daemon %d times, want 0", f.probeCalls)
-	}
 }
 
 func TestGuidedRepeatNameDeclinesOrKeepsSameName(t *testing.T) {
@@ -687,7 +692,7 @@ func TestGuidedRepeatNameDeclinesOrKeepsSameName(t *testing.T) {
 			before := f.readConfigBytes()
 			out := f.runOK(tc.input)
 			requireContains(t, out, "No changes made.")
-			requireNotContains(t, out, "Saved settings to ", "Restart the daemon to apply")
+			requireNotContainsNoEditGuidance(t, out)
 			f.requireConfigBytes(before)
 			f.requireNoServiceCalls()
 		})
@@ -722,7 +727,15 @@ func TestGuidedRepeatChangesFolders(t *testing.T) {
 		requireContains(t, g.output(),
 			"Saved settings to "+f.configPath+".",
 			"Restart the daemon to apply saved settings. Service flags can override them.",
+			"Removed folders may still be shared until the daemon restarts.",
+			"Check lantern service status to identify how Lantern starts.",
+			"For a foreground daemon, press Ctrl+C in its terminal and rerun the same command.",
+			"For a custom service, restart it with its service manager.",
+			"Run lantern status to check the active name and lantern ls to check shared folders.",
 		)
+		if f.inspectCalls != 1 || f.probeCalls != 0 {
+			t.Errorf("folder edit inspect=%d probe=%d, want 1/0", f.inspectCalls, f.probeCalls)
+		}
 		f.requireNoTempFiles()
 		f.requireNoServiceCalls()
 	})
@@ -735,7 +748,15 @@ func TestGuidedRepeatChangesFolders(t *testing.T) {
 			"Stop sharing all folders? [y/N] ",
 			"Saved settings to "+f.configPath+".",
 			"Restart the daemon to apply saved settings. Service flags can override them.",
+			"Removed folders may still be shared until the daemon restarts.",
+			"Check lantern service status to identify how Lantern starts.",
+			"For a foreground daemon, press Ctrl+C in its terminal and rerun the same command.",
+			"For a custom service, restart it with its service manager.",
+			"Run lantern status to check the active name and lantern ls to check shared folders.",
 		)
+		if f.inspectCalls != 1 || f.probeCalls != 0 {
+			t.Errorf("clear folders inspect=%d probe=%d, want 1/0", f.inspectCalls, f.probeCalls)
+		}
 		doc := decodeConfigDoc(t, f.readConfigBytes())
 		if _, ok := doc["shared_dirs"]; ok {
 			t.Errorf("shared_dirs was not removed:\n%s", f.readConfigBytes())
@@ -761,9 +782,136 @@ func TestGuidedRepeatChangesFolders(t *testing.T) {
 			"Share these folders? [y/N] ",
 			"No changes made.",
 		)
+		requireNotContainsNoEditGuidance(t, out)
 		f.requireConfigBytes(before)
 		f.requireMissing(newDir)
+		f.requireNoServiceCalls()
 	})
+
+	t.Run("same folders makes no changes", func(t *testing.T) {
+		f := newGuidedFixture(t)
+		f.writeConfig(daemon.ConfigFile{DeviceName: "desk", SharedDirs: []string{f.root}})
+		before := f.readConfigBytes()
+		out := f.runOK("2\n" + f.root + "\ny\n")
+		requireContains(t, out, "No changes made.")
+		requireNotContainsNoEditGuidance(t, out)
+		f.requireConfigBytes(before)
+		f.requireNoServiceCalls()
+	})
+
+	t.Run("clear when already empty makes no changes", func(t *testing.T) {
+		f := newGuidedFixture(t)
+		f.writeConfigRaw(`{"device_name":"desk"}` + "\n")
+		before := f.readConfigBytes()
+		out := f.runOK("2\n\ny\n")
+		requireContains(t, out, "Stop sharing all folders? [y/N] ", "No changes made.")
+		requireNotContainsNoEditGuidance(t, out)
+		f.requireConfigBytes(before)
+		f.requireNoServiceCalls()
+	})
+}
+
+func requireNotContainsNoEditGuidance(t *testing.T, out string) {
+	t.Helper()
+	requireNotContains(t, out,
+		"Saved settings to ",
+		"Restart the daemon to apply",
+		"Removed folders may still be shared",
+		"Check lantern service status",
+		"For a foreground daemon",
+		"For a custom service",
+		"Run lantern status to check the active name",
+		"For the Linux user service",
+		"For the macOS LaunchAgent",
+		"For Windows startup",
+	)
+}
+
+func TestGuidedRepeatSavedEditRestartInstructions(t *testing.T) {
+	const (
+		linuxInstruction   = "For the Linux user service, run systemctl --user restart lanternd.service."
+		macInstruction     = "For the macOS LaunchAgent, save your work, log out and log back in."
+		windowsInstruction = "For Windows startup, save your work, sign out and sign back in."
+		checkInstruction   = "Check lantern service status to identify how Lantern starts."
+	)
+	always := []string{
+		"For a foreground daemon, press Ctrl+C in its terminal and rerun the same command.",
+		"For a custom service, restart it with its service manager.",
+		"Run lantern status to check the active name and lantern ls to check shared folders.",
+	}
+	platformInstructions := []string{linuxInstruction, macInstruction, windowsInstruction}
+	cases := []struct {
+		name      string
+		configure func(*guidedFixture)
+		want      string
+	}{
+		{"systemd", func(f *guidedFixture) { f.installed = true; f.platform = "systemd" }, linuxInstruction},
+		{"launchd", func(f *guidedFixture) { f.installed = true; f.platform = "launchd" }, macInstruction},
+		{"windows-startup", func(f *guidedFixture) { f.installed = true; f.platform = "windows-startup" }, windowsInstruction},
+		{"unknown platform", func(f *guidedFixture) { f.installed = true; f.platform = "unknown" }, checkInstruction},
+		{"inspection error", func(f *guidedFixture) { f.inspectErr = errors.New("service manager unavailable") }, checkInstruction},
+		{"manual not installed", func(f *guidedFixture) { f.installed = false; f.platform = "systemd" }, checkInstruction},
+		{"unsupported", func(f *guidedFixture) { f.supported = false; f.installed = false }, checkInstruction},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("name edit", func(t *testing.T) {
+				f := newGuidedFixture(t)
+				tc.configure(f)
+				f.writeConfigRaw(`{"device_name":"desk","shared_dirs":["/one"]}` + "\n")
+				out := f.runOK("1\nnew name\ny\n")
+				requireContains(t, out, append([]string{
+					"Saved settings to " + f.configPath + ".",
+					"Restart the daemon to apply saved settings. Service flags can override them.",
+					tc.want,
+				}, always...)...)
+				requireNotContains(t, out, "Removed folders may still be shared until the daemon restarts.")
+				for _, instruction := range platformInstructions {
+					if instruction != tc.want {
+						requireNotContains(t, out, instruction)
+					}
+				}
+				if f.inspectCalls != 1 || f.probeCalls != 0 {
+					t.Errorf("name edit inspect=%d probe=%d, want 1/0", f.inspectCalls, f.probeCalls)
+				}
+				f.requireNoServiceCalls()
+				f.requireNoTempFiles()
+				cfg := loadSetupConfig(t, f.configPath)
+				if cfg.DeviceName != "new name" || !slices.Equal(cfg.SharedDirs, []string{"/one"}) {
+					t.Errorf("config = %+v, want new name and preserved shared_dirs", cfg)
+				}
+			})
+
+			t.Run("folder edit", func(t *testing.T) {
+				f := newGuidedFixture(t)
+				tc.configure(f)
+				f.writeConfigRaw(`{"device_name":"desk","shared_dirs":["/old"]}` + "\n")
+				newDir := filepath.Join(f.root, "new-share")
+				out := f.runOK("2\n" + newDir + "\ny\n")
+				requireContains(t, out, append([]string{
+					"Saved settings to " + f.configPath + ".",
+					"Restart the daemon to apply saved settings. Service flags can override them.",
+					"Removed folders may still be shared until the daemon restarts.",
+					tc.want,
+				}, always...)...)
+				for _, instruction := range platformInstructions {
+					if instruction != tc.want {
+						requireNotContains(t, out, instruction)
+					}
+				}
+				if f.inspectCalls != 1 || f.probeCalls != 0 {
+					t.Errorf("folder edit inspect=%d probe=%d, want 1/0", f.inspectCalls, f.probeCalls)
+				}
+				f.requireNoServiceCalls()
+				f.requireNoTempFiles()
+				cfg := loadSetupConfig(t, f.configPath)
+				if cfg.DeviceName != "desk" || !slices.Equal(cfg.SharedDirs, []string{newDir}) {
+					t.Errorf("config = %+v, want desk and %s", cfg, newDir)
+				}
+				f.requireDirectory(newDir)
+			})
+		})
+	}
 }
 
 func TestGuidedConfigKeyVariants(t *testing.T) {

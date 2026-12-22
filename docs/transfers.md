@@ -14,7 +14,14 @@ lantern get laptop:notes.md
 Use `lantern ls` to see your own shared roots. To browse a paired device,
 put its alias or peer ID before the colon. For example, `lantern ls desktop:projects`
 lists the same directory as `lantern remote-files desktop projects`.
-For a local name containing a colon, use `lantern files <dir>`.
+
+Two cases need an explicit command.
+
+- A drive letter followed by a colon stays local. For a one-letter device
+  alias, use `lantern remote-files <alias> [dir]`, for example
+  `lantern remote-files x projects`.
+- For a local path containing a colon, use `lantern files <dir>` so Lantern
+  treats the whole path as local.
 
 `lantern get <device>:<path>` takes the alias from pairing or a peer ID. The
 path is resolved by the serving device inside its shared dirs, so a name a
@@ -22,8 +29,7 @@ listing printed works as typed. `[dest]` may name a file or an existing
 directory, and is the current directory when omitted. An existing file is
 never replaced, and the destination directory must already exist.
 
-A single drive letter and colon stay local. For a one-letter device alias,
-use `lantern remote-files x`. A bare shared folder name addresses the folder.
+A bare shared folder name addresses the folder.
 For a file inside it, give the path relative to that folder. If several
 roots contain the same name, use the full path on the serving device.
 Lantern verifies each chunk before placing the file.

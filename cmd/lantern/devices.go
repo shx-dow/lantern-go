@@ -18,6 +18,9 @@ A connection is shown only while it is open. A device can be available
 without an open connection. An unknown connection means Lantern could
 not confirm its state. This command does not contact paired devices.
 
+In a terminal, Lantern shows connection status. Piped or redirected output
+uses the same format as lantern trust list.
+
 Use lantern trust list for peer IDs and writable roots. Use lantern
 discover for connection details.
 
@@ -28,6 +31,22 @@ Flags:
 // encodeTrustList is the JSON form shared by `trust list` and `devices`.
 func encodeTrustList(enc *json.Encoder, trusted []lanternclient.TrustEntry) {
 	enc.Encode(map[string]any{"trusted": trusted})
+}
+
+// renderTrustList is the plain text form shared by `trust list` and redirected
+// `devices` output.
+func renderTrustList(w io.Writer, trusted []lanternclient.TrustEntry) {
+	if len(trusted) == 0 {
+		fmt.Fprintln(w, "no paired devices")
+		return
+	}
+	for _, p := range trusted {
+		name := p.Alias
+		if name == "" {
+			name = "(no alias)"
+		}
+		fmt.Fprintf(w, "%s  %-24s  %-10s %s\n", p.PeerID, name, p.Tier, rootSummary(p.WritableRoots))
+	}
 }
 
 func renderDevices(w io.Writer, paired []lanternclient.TrustEntry, snapshot []lanternclient.Device) {

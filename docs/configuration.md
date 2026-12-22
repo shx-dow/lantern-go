@@ -22,8 +22,6 @@ removes it.
 
 Removing the registration can stop Lantern and removes custom service flags.
 
-Restart the daemon after editing the name or folders. Until then, the
-previous settings can remain active. Service flags override saved settings.
 Setup never enables writes. If you already enabled writes without setting
 `--writable-dirs`, changing shared folders also changes where paired devices
 with write access can write.
@@ -46,11 +44,28 @@ enabled. If `lantern doctor` warns about this, you can enable lingering.
 loginctl enable-linger "$USER"
 ```
 
-Windows applies the startup entry at the next sign-in. Check
-`lantern service status` before starting another process. Use your platform's
-service manager to restart the daemon. For foreground debugging, stop the
-service first and run `lantern daemon`. See [permissions](permissions.md)
-before enabling writes.
+Windows applies the startup entry at the next sign-in. For foreground
+debugging, stop the service first and run `lantern daemon`. See
+[permissions](permissions.md) before enabling writes.
+
+## Apply name and folder changes
+
+Saving edits in `lantern setup` leaves the running daemon unchanged.
+**Removed folders may still be shared until you restart the daemon.**
+Let active transfers finish first. Use `lantern service status` to check
+whether Lantern is registered to start at sign-in.
+
+| How you run Lantern | How to apply your changes |
+| --- | --- |
+| Linux user service | Run `systemctl --user restart lanternd.service`. |
+| macOS LaunchAgent | Save your work, log out and log back in. |
+| Windows startup entry | Save your work, sign out and sign back in. |
+| Foreground daemon | Press Ctrl+C in its terminal and rerun the same command with the same flags. |
+| Custom service | Restart the service with its service manager. |
+
+Run `lantern status` to verify the active device name and `lantern ls` to
+check the shared folders. If anything differs, check that the daemon uses
+the file you edited. Service flags can override saved settings.
 
 ## Settings
 

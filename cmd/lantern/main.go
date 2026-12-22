@@ -792,6 +792,10 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			encodeTrustList(enc, trusted)
 			return
 		}
+		if !cliStdoutIsTerminal(os.Stdout) {
+			renderTrustList(os.Stdout, trusted)
+			return
+		}
 		if len(trusted) == 0 {
 			renderDevices(os.Stdout, nil, nil)
 			return
@@ -814,16 +818,8 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			}
 			if opts.jsonOut {
 				encodeTrustList(enc, trusted)
-			} else if len(trusted) == 0 {
-				fmt.Println("no paired devices")
 			} else {
-				for _, p := range trusted {
-					name := p.Alias
-					if name == "" {
-						name = "(no alias)"
-					}
-					fmt.Printf("%s  %-24s  %-10s %s\n", p.PeerID, name, p.Tier, rootSummary(p.WritableRoots))
-				}
+				renderTrustList(os.Stdout, trusted)
 			}
 		case "add":
 			if len(opts.positional) < 2 {
