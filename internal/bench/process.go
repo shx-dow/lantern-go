@@ -1,0 +1,487 @@
+package bench
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ProcessSpec is everything the harness needs to start one daemon process.
+// The launcher seam exists so unit tests can substitute an in-process fake
+// without ever spawning the real product binary.
+type ProcessSpec struct {
+	Binary string
+	Args   []string
+	Env    []string
+	Dir    string
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// Process is a running child process.
+type Process interface {
+	PID() int
+	Wait() error
+	Kill() error
+}
+
+// Launcher starts a child process.
+type Launcher interface {
+	Start(spec ProcessSpec) (Process, error)
+}
+
+type execLauncher struct{}
+
+func (execLauncher) Start(spec ProcessSpec) (Process, error) {
+	cmd := exec.Command(spec.Binary, spec.Args...)
+	cmd.Dir = spec.Dir
+	cmd.Env = spec.Env
+	cmd.Stdout = spec.Stdout
+	cmd.Stderr = spec.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &execProcess{cmd: cmd}, nil
+}
+
+type execProcess struct {
+	cmd *exec.Cmd
+}
+
+func (p *execProcess) PID() int { return p.cmd.Process.Pid }
+
+func (p *execProcess) Wait() error { return p.cmd.Wait() }
+
+func (p *execProcess) Kill() error {
+	err := p.cmd.Process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
+}
+
+// logSink captures a daemon's stdout and stderr in memory and, when a file is
+// configured, on disk as well. The in-memory copy is what failures report.
+type logSink struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	file *os.File
+}
+
+func newLogSink(path string) (*logSink, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open daemon log %s: %w", path, err)
+	}
+	return &logSink{file: f}, nil
+}
+
+func (s *logSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.buf.Write(p)
+	if s.file != nil {
+		if _, err := s.file.Write(p); err != nil {
+			return len(p), nil
+		}
+	}
+	return len(p), nil
+}
+
+func (s *logSink) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func (s *logSink) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil
+	}
+	err := s.file.Close()
+	s.file = nil
+	return err
+}
+
+type nodeProfile struct {
+	Root         string
+	DataDir      string
+	ConfigPath   string
+	Token        string
+	Home         string
+	AppData      string
+	LocalAppData string
+	XDGConfig    string
+	XDGData      string
+	XDGCache     string
+	Temp         string
+	WorkDir      string
+	LogPath      string
+}
+
+func createProfile(root, name string) (*nodeProfile, error) {
+	root = filepath.Join(root, name)
+	p := &nodeProfile{
+		Root:         root,
+		DataDir:      filepath.Join(root, "data"),
+		ConfigPath:   filepath.Join(root, "config", "lanternd.json"),
+		Home:         filepath.Join(root, "home"),
+		AppData:      filepath.Join(root, "appdata"),
+		LocalAppData: filepath.Join(root, "localappdata"),
+		XDGConfig:    filepath.Join(root, "xdg", "config"),
+		XDGData:      filepath.Join(root, "xdg", "data"),
+		XDGCache:     filepath.Join(root, "xdg", "cache"),
+		Temp:         filepath.Join(root, "tmp"),
+		WorkDir:      filepath.Join(root, "work"),
+		LogPath:      filepath.Join(root, "logs", "daemon.log"),
+	}
+	for _, dir := range []string{
+		p.Root, p.DataDir, filepath.Dir(p.ConfigPath), p.Home, p.AppData,
+		p.LocalAppData, p.XDGConfig, p.XDGData, p.XDGCache, p.Temp,
+		p.WorkDir, filepath.Dir(p.LogPath),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create profile directory %s: %w", dir, err)
+		}
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, fmt.Errorf("generate profile token: %w", err)
+	}
+	p.Token = hex.EncodeToString(raw[:])
+	return p, nil
+}
+
+type nodeSpec struct {
+	Name         string
+	DeviceName   string
+	SharedDirs   []string
+	WritableDirs []string
+	AllowWrites  bool
+	Peers        []string
+}
+
+func buildDaemonArgs(p *nodeProfile, spec nodeSpec) []string {
+	name := spec.DeviceName
+	if name == "" {
+		name = spec.Name
+	}
+	args := []string{
+		"daemon",
+		"--config", p.ConfigPath,
+		"--data-dir", p.DataDir,
+		"--addr", "127.0.0.1:0",
+		"--p2p-port", "0",
+		"--lan=true",
+		"--bootstrap", "none",
+		"--device-name", name,
+		"--token", p.Token,
+	}
+	if len(spec.SharedDirs) > 0 {
+		args = append(args, "--shared-dirs", strings.Join(spec.SharedDirs, ","))
+	}
+	if len(spec.WritableDirs) > 0 {
+		args = append(args, "--writable-dirs", strings.Join(spec.WritableDirs, ","))
+	}
+	if spec.AllowWrites {
+		args = append(args, "--allow-writes")
+	}
+	if len(spec.Peers) > 0 {
+		args = append(args, "--peer", strings.Join(spec.Peers, ","))
+	}
+	return args
+}
+
+// buildDaemonEnv starts from the host environment but strips every Lantern
+// daemon/token variable and redirects every per-user or temporary location
+// into the disposable profile. The child therefore cannot find or mutate the
+// operator's config, identity, token, or data directory.
+func buildDaemonEnv(p *nodeProfile) []string {
+	overrides := []struct{ key, val string }{
+		{"HOME", p.Home},
+		{"USERPROFILE", p.Home},
+		{"APPDATA", p.AppData},
+		{"LOCALAPPDATA", p.LocalAppData},
+		{"XDG_CONFIG_HOME", p.XDGConfig},
+		{"XDG_DATA_HOME", p.XDGData},
+		{"XDG_CACHE_HOME", p.XDGCache},
+		{"TMP", p.Temp},
+		{"TEMP", p.Temp},
+		{"TMPDIR", p.Temp},
+	}
+	overrideByUpper := make(map[string]string, len(overrides))
+	keyByUpper := make(map[string]string, len(overrides))
+	for _, o := range overrides {
+		upper := strings.ToUpper(o.key)
+		overrideByUpper[upper] = o.val
+		keyByUpper[upper] = o.key
+	}
+	out := make([]string, 0, len(os.Environ())+len(overrides))
+	seen := make(map[string]bool, len(overrides))
+	for _, kv := range os.Environ() {
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "LANTERN_") || strings.HasPrefix(upper, "LANTERND_") {
+			continue
+		}
+		if _, replaced := overrideByUpper[upper]; replaced {
+			continue
+		}
+		out = append(out, kv)
+		seen[upper] = true
+	}
+	for upper, val := range overrideByUpper {
+		if seen[upper] {
+			continue
+		}
+		out = append(out, keyByUpper[upper]+"="+val)
+	}
+	return out
+}
+
+type daemonNode struct {
+	name            string
+	spec            nodeSpec
+	profile         *nodeProfile
+	proc            Process
+	sink            *logSink
+	done            chan struct{}
+	waitErr         error
+	api             *apiClient
+	status          Status
+	startedAt       time.Time
+	readyAt         time.Time
+	startupDuration time.Duration
+
+	stopOnce sync.Once
+	stopErr  error
+}
+
+func (n *daemonNode) PID() int {
+	if n.proc == nil {
+		return 0
+	}
+	return n.proc.PID()
+}
+
+func (n *daemonNode) logs() string {
+	if n.sink == nil {
+		return ""
+	}
+	return n.sink.String()
+}
+
+func (n *daemonNode) exited() bool {
+	select {
+	case <-n.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (n *daemonNode) stop() error {
+	n.stopOnce.Do(func() {
+		var errs []error
+		if n.proc != nil && !n.exited() {
+			if err := n.proc.Kill(); err != nil {
+				errs = append(errs, fmt.Errorf("kill daemon %s: %w", n.name, err))
+			}
+			select {
+			case <-n.done:
+			case <-time.After(5 * time.Second):
+				errs = append(errs, fmt.Errorf("daemon %s did not exit after kill", n.name))
+			}
+		}
+		if n.sink != nil {
+			if err := n.sink.Close(); err != nil {
+				errs = append(errs, fmt.Errorf("close daemon %s log: %w", n.name, err))
+			}
+		}
+		n.stopErr = errors.Join(errs...)
+	})
+	return n.stopErr
+}
+
+func (e *scenarioEnv) startNode(ctx context.Context, spec nodeSpec) (*daemonNode, error) {
+	if strings.TrimSpace(spec.Name) == "" {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: "daemon name must not be empty"}
+	}
+	profile, err := createProfile(e.dir, spec.Name)
+	if err != nil {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: err.Error()}
+	}
+	sink, err := newLogSink(profile.LogPath)
+	if err != nil {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: err.Error()}
+	}
+	args := buildDaemonArgs(profile, spec)
+	env := buildDaemonEnv(profile)
+	startedAt := time.Now()
+	proc, err := e.launcher.Start(ProcessSpec{
+		Binary: e.cfg.LanternBinary,
+		Args:   args,
+		Env:    env,
+		Dir:    profile.WorkDir,
+		Stdout: sink,
+		Stderr: sink,
+	})
+	if err != nil {
+		_ = sink.Close()
+		return nil, &scenarioError{
+			Stage:   "startup",
+			Kind:    FailProcess,
+			Message: fmt.Sprintf("start daemon %s: %v", spec.Name, err),
+		}
+	}
+	node := &daemonNode{
+		name:      spec.Name,
+		spec:      spec,
+		profile:   profile,
+		proc:      proc,
+		sink:      sink,
+		done:      make(chan struct{}),
+		startedAt: startedAt,
+	}
+	go func() {
+		node.waitErr = proc.Wait()
+		close(node.done)
+	}()
+	e.mu.Lock()
+	e.nodes = append(e.nodes, node)
+	e.mu.Unlock()
+
+	if err := e.waitReady(ctx, node); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+func (e *scenarioEnv) waitReady(ctx context.Context, node *daemonNode) error {
+	startupCtx, cancel := context.WithTimeout(ctx, e.cfg.StartupTimeout)
+	defer cancel()
+	poll := e.cfg.PollInterval
+	if poll <= 0 || poll > 25*time.Millisecond {
+		poll = 25 * time.Millisecond
+	}
+	for {
+		select {
+		case <-node.done:
+			return &scenarioError{
+				Stage:   "startup",
+				Kind:    FailProcess,
+				Message: fmt.Sprintf("daemon %s exited before becoming ready: %v", node.name, node.waitErr),
+			}
+		default:
+		}
+		if node.api == nil {
+			if addr := parseListeningAddr(node.sink.String()); addr != "" {
+				node.api = newAPI("http://"+addr, node.profile.Token)
+			}
+		}
+		if node.api != nil {
+			attemptCtx, attemptCancel := context.WithTimeout(startupCtx, 500*time.Millisecond)
+			st, err := node.api.Status(attemptCtx)
+			attemptCancel()
+			if err == nil && st.PeerID != "" {
+				node.status = st
+				node.readyAt = time.Now()
+				node.startupDuration = node.readyAt.Sub(node.startedAt)
+				return nil
+			}
+		}
+		select {
+		case <-node.done:
+			return &scenarioError{
+				Stage:   "startup",
+				Kind:    FailProcess,
+				Message: fmt.Sprintf("daemon %s exited before becoming ready: %v", node.name, node.waitErr),
+			}
+		case <-startupCtx.Done():
+			kind := FailTimeout
+			if !errors.Is(startupCtx.Err(), context.DeadlineExceeded) {
+				kind = FailError
+			}
+			return &scenarioError{
+				Stage:   "startup",
+				Kind:    kind,
+				Message: fmt.Sprintf("daemon %s did not become ready within %s", node.name, e.cfg.StartupTimeout),
+			}
+		case <-time.After(poll):
+		}
+	}
+}
+
+func parseListeningAddr(logs string) string {
+	const marker = "lantern daemon listening on http://"
+	idx := strings.Index(logs, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := logs[idx+len(marker):]
+	end := strings.IndexAny(rest, " \t\r\n")
+	if end >= 0 {
+		rest = rest[:end]
+	}
+	if rest == "" {
+		return ""
+	}
+	if _, _, err := net.SplitHostPort(rest); err != nil {
+		return ""
+	}
+	return rest
+}
+
+// staticPeerMultiaddr picks a dialable address for the same-host benchmark,
+// preferring loopback TCP so the static-peer path does not depend on multicast
+// or a routable interface.
+func staticPeerMultiaddr(st Status) (string, error) {
+	if strings.TrimSpace(st.PeerID) == "" {
+		return "", errors.New("daemon status has no peer ID")
+	}
+	var chosen string
+	for _, addr := range st.Addrs {
+		if strings.Contains(addr, "/ip4/127.0.0.1/tcp/") {
+			chosen = addr
+			break
+		}
+	}
+	if chosen == "" {
+		for _, addr := range st.Addrs {
+			if strings.Contains(addr, "/tcp/") && !strings.Contains(addr, "/p2p-circuit") {
+				chosen = addr
+				break
+			}
+		}
+	}
+	if chosen == "" && len(st.Addrs) > 0 {
+		chosen = st.Addrs[0]
+	}
+	if chosen == "" {
+		return "", errors.New("daemon status has no listen addresses")
+	}
+	return strings.TrimRight(chosen, "/") + "/p2p/" + st.PeerID, nil
+}
+
+func tailString(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	return s[len(s)-max:]
+}
