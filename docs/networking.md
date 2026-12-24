@@ -21,6 +21,13 @@ When a device's advertised addresses change, its daemon republishes the
 rendezvous. A read, list, or push starts only after it connects. A failed
 transfer is never replayed automatically.
 
+Before reusing an idle connection for a paired operation, Lantern checks
+whether the peer still responds. It reuses a successful check for up to
+ten seconds while addresses and connections stay the same. After a
+restart or network change, each stale connection can add up to three
+seconds of probe time before Lantern tries another route. If an operation
+has already started and fails, check the destination before retrying.
+
 Connection recovery requires a usable route between the devices. If a
 firewall or network address translation blocks every route, the devices can
 remain paired while reads and pushes are unavailable. Use

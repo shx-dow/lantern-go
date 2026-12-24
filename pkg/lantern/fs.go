@@ -45,11 +45,27 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 	if err != nil {
 		return peer.AddrInfo{}, fmt.Errorf("invalid peer ID: %w", err)
 	}
-	host := l.node.Host
-	known := host.Peerstore().PeerInfo(id)
-	if host.Network().Connectedness(id) == network.Connected {
-		return known, nil
+	if err := ctx.Err(); err != nil {
+		return peer.AddrInfo{}, err
 	}
+	host := l.node.Host
+	if host.Network().Connectedness(id) == network.Connected {
+		snapshot := l.connectionSnapshot(id)
+		if l.validatedRecently(id, snapshot) {
+			return host.Peerstore().PeerInfo(id), nil
+		}
+		connected, validated, err := l.recoverStaleConnections(ctx, id)
+		if err != nil {
+			return peer.AddrInfo{}, err
+		}
+		if connected {
+			if validated {
+				l.recordValidation(id, snapshot)
+			}
+			return host.Peerstore().PeerInfo(id), nil
+		}
+	}
+	known := host.Peerstore().PeerInfo(id)
 	if l.knownAddrs != nil {
 		for _, address := range l.knownAddrs(id.String()) {
 			if addr, err := multiaddr.NewMultiaddr(address); err == nil {
@@ -64,13 +80,18 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 		if l.pairedLookup == nil {
 			dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			return known, host.Connect(dialCtx, known)
+			if err := host.Connect(dialCtx, known); err != nil {
+				return known, err
+			}
+			l.recordValidation(id, l.connectionSnapshot(id))
+			return known, nil
 		}
 		fastCtx, cancel := context.WithTimeout(ctx, knownDialTimeout)
 		dialErr = host.Connect(fastCtx, known)
 		fastDialTimedOut = errors.Is(fastCtx.Err(), context.DeadlineExceeded)
 		cancel()
 		if dialErr == nil {
+			l.recordValidation(id, l.connectionSnapshot(id))
 			return host.Peerstore().PeerInfo(id), nil
 		}
 	}
@@ -104,6 +125,7 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 	if err := host.Connect(retryCtx, fresh); err != nil {
 		return peer.AddrInfo{}, fmt.Errorf("could not connect to %s after address lookup: %w", id, errors.Join(lookupErr, err))
 	}
+	l.recordValidation(id, l.connectionSnapshot(id))
 	return host.Peerstore().PeerInfo(id), nil
 }
 

@@ -1,5 +1,12 @@
 # Phase 2.3 LAN discovery reliability
 
+## Current result
+
+The [24 December fix and retest](#changed-port-retest) recovered all five
+immediate post-restart reads in the isolated Linux lab. Before the fix
+all five timed out. The following measurements describe the original
+behavior unless labeled as a retest.
+
 ## What the measurements support
 
 On 23 December 2026 the fresh Windows observer found its intended peer
@@ -161,15 +168,11 @@ test "$(b status --json | id)" = "$bid"
 
 ### Decision and priorities
 
-1. Treat first-read recovery as **failing** in the controlled failover
-   case. Keep it separate from the passive discovery target. Extend the
-   lab with transport diagnostics before choosing a fix. In particular,
-   [peer resolution](../pkg/lantern/fs.go) accepts an already connected
-   peer and libp2p selects the stream connection. Choosing when to retire
-   a live connection affects other streams. Replaying a sent request
-   would change the [existing recovery contract](networking.md). Agree
-   on the connection lifecycle and handling of in-flight operations
-   first. No runtime policy was changed.
+1. The controlled failure justified checking the connection before
+   sending the next request. [Peer resolution](../pkg/lantern/fs.go)
+   now checks for stale connections before reuse. The
+   [no-replay rule](networking.md#how-paired-devices-reconnect) still
+   applies once a request has gone out.
 2. Repeat direct observations on physical hosts with identified peers,
    one link at a time and then both links. Collect fresh, late-join,
    changed-port and post-outage samples separately. Report successful
@@ -332,3 +335,57 @@ idle control passed with a 22 ms verified download after the wait.
 Neither a changed IP nor a failed offline request was needed to expose
 this changed-port failure. The test forcibly stops the old process,
 unlike the graceful Ubuntu departure in the Windows–WSL trial.
+
+### Changed-port retest
+
+On 24 December 2026 I repeated the same five-trial isolated namespace
+procedure against the revised Linux amd64 binary (Go 1.27.0, CGO off,
+SHA-256 `02d17d826cf2c8a51c3df0905dbf4d0f024dc232bd39d7ba6d49db6ca669288c`).
+All five paired, retained the correct ID and aliases, and completed
+both verified downloads. No requests needed manual retries.
+
+| Stage | Success | Median | Observed range |
+| --- | ---: | ---: | ---: |
+| Initial address observation | 5/5 | 0 ms | 0–0 ms rounded |
+| Invitation issuance and redemption | 5/5 | 520 ms | 517–527 ms |
+| First download | 5/5 | 8 ms | 8–10 ms |
+| Stop and restart | 5/5 | 28 ms | 27–29 ms |
+| Address count increase after readiness | 5/5 | 0 ms | 0–1 ms rounded |
+| Immediate verified download | 5/5 | 3.045 s | 3.016–6.051 s |
+
+The five post-restart downloads took 3.029, 3.016, 6.023, 6.051 and
+3.045 seconds. Only three finished within five seconds. This clock
+includes connection checks, dialing and download. The discovery clock
+had already stopped. Each connection has a separate three-second
+probe budget, so checking multiple connections can take longer. A
+previous, discarded version with extra per-peer locking also passed
+5/5 (3.019–6.031 s). Its timings are excluded from the table.
+
+[Connection validation](../pkg/lantern/connection_validation.go) uses
+a libp2p ping on the specific connection before sending filesystem data.
+An address or connection change invalidates the cached check. Otherwise
+the result can be reused for ten seconds. A failure within that window
+can still surface to the caller. A slow peer can exceed the probe budget
+even when it is alive. The code checks for active Lantern streams before
+probing and again before closing a stale connection. A new stream can
+start between the final check and close. A background DHT stream on
+the same connection may also close. Cancellation and inconclusive local
+errors do not trigger a forced disconnect.
+
+### Link-change retest
+
+Three fresh repetitions of the [two-namespace lab](lan-discovery-lab.md)
+passed without retries in both directions after the IP move (6/6 reads)
+and after interface failover (6/6 reads). The forward reads took 462,
+266 and 267 ms after the IP move and 265, 262 and 263 ms after failover.
+One additional unchanged-IP control passed both ways on the first try
+(13 ms forward). All four offline reads returned network unreachable
+and left no final file. Every online comparison and identity check passed.
+These are controlled virtual links with the same settling intervals as
+before. Physical coverage and the population success rate remain open.
+
+The revised tree passed the full Windows tests and vet commands above.
+The Linux race run used Go in Ubuntu on a copy of the revised source
+with `go test -race -count=1 -timeout 5m ./pkg/lantern ./internal/p2p ./internal/bench`.
+The opt-in live trials ran separately without race instrumentation.
+The temporary profiles and both build roots were removed.
