@@ -116,6 +116,49 @@ The expected offline read failed. All six online pulls passed, including
 both directions after the IP change and after interface failover.
 This single comparison does not establish a minimum safe wait.
 
+### Isolating the first-read failure
+
+On 24 December 2026, 12 additional isolated trials used the same Linux
+binary digest, six-second outage and 12-second settling interval. Each
+started in new namespaces with new identities. The offline operation
+was an attempted file read by A from B. All six attempts failed with
+network unreachable and left no destination. Pairing passed 12/12
+(median 583 ms, range 560–628 ms). All 24 initial pulls verified.
+
+| B address | A read while offline | First reader after restore | A first read passed | B first read passed |
+| --- | --- | --- | ---: | ---: |
+| Unchanged | Yes | A | 3/3 | 0/3 |
+| Changed | Yes | B | 3/3 | 0/3 |
+| Unchanged | No | A | 3/3 | 3/3 |
+| Changed | No | A | 3/3 | 3/3 |
+
+Every failed first read reported a stateless reset while reading response
+metadata. Each succeeded on the first explicit retry after one second.
+Both identities and all delivered bytes matched. No attempt timed out.
+The unchanged-address comparisons reproduce the reset without an IP move.
+The changed-address trials show it can also occur when B reads first.
+For the next regression check, retain the failed offline operation.
+A link toggle alone missed this failure in all six trials without it.
+These observations do not establish which connection libp2p selected or
+explain the separate alternate-interface timeouts.
+
+To repeat, use the [namespace procedure](lan-discovery-lab.md) three
+times per row. Stop after the restored reads, before adding the second
+link. For unchanged addresses omit both `peer ip addr` changes after
+the outage. For no offline read omit the `if a get` line but retain
+the six-second wait. To let B read first, replace `check restored`
+with the following commands inside the namespace block. Keep the
+initial check in its original order.
+
+```bash
+retry b node-1:role-a.txt b/restored
+cmp a/tree/role-a.txt b/restored
+retry a node-10:role-b.txt a/restored
+cmp b/tree/role-b.txt a/restored
+test "$(a status --json | id)" = "$aid"
+test "$(b status --json | id)" = "$bid"
+```
+
 ### Decision and priorities
 
 1. Treat first-read recovery as **failing** in the controlled failover
