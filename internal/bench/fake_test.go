@@ -31,6 +31,7 @@ import (
 type fakeWorld struct {
 	mu                   sync.Mutex
 	nextID               int
+	peerIDs              map[string]string
 	nodes                map[string]*fakeNode
 	invitations          map[string]*fakeInvitation
 	shares               map[string]*fakeShare
@@ -46,6 +47,7 @@ type fakeInvitation struct {
 
 func newFakeLauncher() *fakeLauncher {
 	return &fakeLauncher{world: &fakeWorld{
+		peerIDs:              make(map[string]string),
 		nodes:                make(map[string]*fakeNode),
 		invitations:          make(map[string]*fakeInvitation),
 		shares:               make(map[string]*fakeShare),
@@ -58,6 +60,18 @@ func (w *fakeWorld) allocID() int {
 	defer w.mu.Unlock()
 	w.nextID++
 	return w.nextID
+}
+
+func (w *fakeWorld) peerIDFor(dataDir, token string, candidate int) string {
+	key := dataDir + "\x00" + token
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if id, ok := w.peerIDs[key]; ok {
+		return id
+	}
+	id := fmt.Sprintf("12D3KooWBenchFake%03d", candidate)
+	w.peerIDs[key] = id
+	return id
 }
 
 func (w *fakeWorld) register(n *fakeNode) {
@@ -194,10 +208,22 @@ func (l *fakeLauncher) Start(spec ProcessSpec) (Process, error) {
 		return nil, err
 	}
 	id := l.world.allocID()
+	p2pPort := 0
+	if parsed.p2pPort != "" {
+		parsedPort, err := strconv.Atoi(parsed.p2pPort)
+		if err != nil || parsedPort < 0 {
+			return nil, fmt.Errorf("fake daemon invalid --p2p-port %q", parsed.p2pPort)
+		}
+		p2pPort = parsedPort
+	}
+	listenPort := p2pPort
+	if listenPort == 0 {
+		listenPort = 41000 + id
+	}
 	node := &fakeNode{
 		world:         l.world,
 		id:            id,
-		peerID:        fmt.Sprintf("12D3KooWBenchFake%03d", id),
+		peerID:        l.world.peerIDFor(parsed.dataDir, parsed.token, id),
 		deviceName:    parsed.deviceName,
 		token:         parsed.token,
 		configPath:    parsed.configPath,
@@ -206,7 +232,8 @@ func (l *fakeLauncher) Start(spec ProcessSpec) (Process, error) {
 		writableDirs:  append([]string(nil), parsed.writableDirs...),
 		allowWrites:   parsed.allowWrites,
 		staticPeerIDs: parseStaticPeerIDs(parsed.peers),
-		p2pAddr:       fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", 41000+id),
+		p2pPort:       p2pPort,
+		p2pAddr:       fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", listenPort),
 		trust:         make(map[string]fakeTrustEntry),
 		shares:        make(map[string]*fakeShare),
 		transfers:     make(map[string]transferRecord),
@@ -431,6 +458,7 @@ type fakeNode struct {
 	writableDirs  []string
 	allowWrites   bool
 	staticPeerIDs map[string]bool
+	p2pPort       int
 	p2pAddr       string
 	httpAddr      string
 	server        *httptest.Server
@@ -528,7 +556,7 @@ func (n *fakeNode) handleStatus(w http.ResponseWriter) {
 		DeviceName: n.deviceName,
 		Addrs:      []string{n.p2pAddr},
 		LANOnly:    true,
-		P2PPort:    0,
+		P2PPort:    n.p2pPort,
 		HTTPAddr:   n.httpAddr,
 		StateDir:   n.dataDir,
 		SharedDirs: append([]string(nil), n.sharedDirs...),

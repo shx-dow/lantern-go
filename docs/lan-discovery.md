@@ -249,3 +249,86 @@ The first three checks passed on Windows. The focused race run passed
 in Ubuntu on a clean export of `32157f3` with Go 1.26.12 and GCC.
 Windows CGO was disabled. All test daemons exited and both disposable
 trial roots were removed.
+
+## Opt-in changed-port regression
+
+The [real-daemon test](../internal/bench/lan_regression_test.go) starts
+`node-10` first, then `node-1`. The client registers the server ID with
+no address and waits for a positive address count before redeeming an
+invitation without addresses. This exercises a late join with one-sided
+trust already present. It checks the pairing result, both aliases, read
+permissions and a 256 KiB SHA-256 verified download. It kills the server,
+reuses its profile on a different TCP and UDP port, checks the identity,
+waits for address count growth and repeats the read. An optional idle
+period comes **after** the count increase. The HTTP APIs bind to loopback.
+P2P uses available LAN interfaces.
+
+A count increase is a proxy. It cannot establish which addresses were
+retained, their origin, or which connection a read used. Conversely,
+address replacement without count growth could time out in this test.
+[Separate loopback tests](../internal/p2p/address_change_test.go) inject
+mDNS records, check the exact peerstore contents, and verify a new dial
+uses the changed port when there is no pre-existing connection.
+
+### Reproduce inside WSL 2
+
+On Windows, build from the repository root in a disposable PowerShell
+session. Copy both binaries to a new private directory on Ubuntu ext4
+and make them executable. Use a local scratch directory for build outputs.
+
+```powershell
+$env:GOOS = 'linux'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+go build -buildvcs=false -o "$d/lantern" ./cmd/lantern
+go test -c -o "$d/bench.test" ./internal/bench
+```
+
+Here `$d` is the fresh output directory from the Windows measurements.
+Run the entire block in Bash from the private Linux directory with the
+two executables. The dummy interface exists only inside a new user and
+network namespace. Skip when unprivileged namespaces are unavailable.
+No external LAN or unrelated peers are needed. The default Go suite
+skips this test unless `LANTERN_BENCH_BINARY` is set. Keep that variable
+local to the isolated environment. Include any idle wait in the outer
+test timeout.
+
+```bash
+unshare -Urn bash -eu <<'END'
+ip link set lo up
+ip link add lan0 type dummy
+ip addr add 192.0.2.1/24 dev lan0
+ip link set lan0 multicast on up
+export LANTERN_BENCH_BINARY="$PWD/lantern"
+./bench.test -test.run '^TestLANRegressionRealDaemon$' -test.v -test.count=5 -test.timeout=4m
+END
+```
+
+For the separate idle control, insert `export LANTERN_BENCH_IDLE=75s`
+before the test invocation and use `-test.count=1`. Remove only the two
+disposable build directories after checking that the test daemons exited.
+
+### Before the runtime fix
+
+On 24 December the Ubuntu WSL 2 namespace ran the unchanged Linux
+product identified above. An initial harness pilot stopped after its
+first verified read because the OS assigned different random TCP and
+UDP ports. The test now chooses a common free port for both transports
+before launch and a different one on restart. The pilot is excluded.
+
+| Five consecutive trials | Passed | Median ms | Range ms |
+| --- | ---: | ---: | ---: |
+| Address observation after ID-only trust | 5/5 | 1 | 0–3 |
+| Invitation issuance and redemption | 5/5 | 528 | 521–570 |
+| Initial verified download | 5/5 | 13 | 12–25 |
+| Stop and restart on a changed port | 5/5 | 57 | 40–68 |
+| Address count increase after readiness | 5/5 | 1 | 0–1 |
+| Immediate download after restart | 0/5 | — | All failed near 30 s |
+
+Stage logs round to milliseconds. A zero indicates less than 0.5 ms.
+Four reads exceeded the client deadline. One reported a transport
+inactivity timeout while reading response metadata. A separate 75 s
+idle control passed with a 22 ms verified download after the wait.
+Neither a changed IP nor a failed offline request was needed to expose
+this changed-port failure. The test forcibly stops the old process,
+unlike the graceful Ubuntu departure in the Windows–WSL trial.

@@ -298,6 +298,15 @@ func runStartupScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome,
 }
 
 func waitForKnownAddresses(ctx context.Context, node *daemonNode, peerID string, timeout, poll time.Duration, stage string) (Device, int, error) {
+	return waitForKnownAddressesAbove(ctx, node, peerID, 0, timeout, poll, stage)
+}
+
+// waitForKnownAddressesAbove waits until the daemon reports more cached
+// addresses for peerID than baseline. A changed restart reuses the same peer
+// ID, so a count increase above the pre-restart baseline is only a proxy for
+// learning addresses; it does not prove that stale addresses were retained or
+// that the added addresses came from the restarted server.
+func waitForKnownAddressesAbove(ctx context.Context, node *daemonNode, peerID string, baseline int, timeout, poll time.Duration, stage string) (Device, int, error) {
 	if poll <= 0 {
 		poll = 10 * time.Millisecond
 	}
@@ -311,7 +320,7 @@ func waitForKnownAddresses(ctx context.Context, node *daemonNode, peerID string,
 		devices, err := node.api.Devices(waitCtx)
 		if err != nil {
 			if waitCtx.Err() != nil {
-				return Device{}, attempts, timeoutFailure(ctx, waitCtx, stage, "daemon %s did not report known addresses for %s within %s (polls=%d, listed=%t, known_addresses=%d): %v", node.name, peerID, timeout, attempts, listed, lastCount, err)
+				return Device{}, attempts, timeoutFailure(ctx, waitCtx, stage, "daemon %s did not report known addresses for %s within %s (polls=%d, listed=%t, known_addresses=%d, baseline=%d): %v", node.name, peerID, timeout, attempts, listed, lastCount, baseline, err)
 			}
 			return Device{}, attempts, wrapStage(ctx, stage, FailError, fmt.Errorf("list devices on %s: %w", node.name, err))
 		}
@@ -321,7 +330,7 @@ func waitForKnownAddresses(ctx context.Context, node *daemonNode, peerID string,
 			}
 			listed = true
 			lastCount = device.KnownAddressCount()
-			if lastCount > 0 {
+			if lastCount > baseline {
 				return device, attempts, nil
 			}
 		}
@@ -331,7 +340,7 @@ func waitForKnownAddresses(ctx context.Context, node *daemonNode, peerID string,
 			if errors.Is(ctx.Err(), context.Canceled) && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				kind = FailError
 			}
-			return Device{}, attempts, fail(stage, kind, "daemon %s did not report known addresses for %s within %s (polls=%d, listed=%t, known_addresses=%d)", node.name, peerID, timeout, attempts, listed, lastCount)
+			return Device{}, attempts, fail(stage, kind, "daemon %s did not report known addresses for %s within %s (polls=%d, listed=%t, known_addresses=%d, baseline=%d)", node.name, peerID, timeout, attempts, listed, lastCount, baseline)
 		case <-time.After(poll):
 		}
 	}

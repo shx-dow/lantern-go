@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,6 +173,9 @@ type nodeSpec struct {
 	WritableDirs []string
 	AllowWrites  bool
 	Peers        []string
+	// P2PPort is passed to --p2p-port. Zero keeps the harness default of a
+	// fresh random listen port on every start.
+	P2PPort int
 }
 
 func buildDaemonArgs(p *nodeProfile, spec nodeSpec) []string {
@@ -184,7 +188,7 @@ func buildDaemonArgs(p *nodeProfile, spec nodeSpec) []string {
 		"--config", p.ConfigPath,
 		"--data-dir", p.DataDir,
 		"--addr", "127.0.0.1:0",
-		"--p2p-port", "0",
+		"--p2p-port", strconv.Itoa(spec.P2PPort),
 		"--lan=true",
 		"--bootstrap", "none",
 		"--device-name", name,
@@ -326,6 +330,39 @@ func (e *scenarioEnv) startNode(ctx context.Context, spec nodeSpec) (*daemonNode
 	profile, err := createProfile(e.dir, spec.Name)
 	if err != nil {
 		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: err.Error()}
+	}
+	return e.startNodeOnProfile(ctx, spec, profile)
+}
+
+// restartNode stops a daemon and starts it again from the same isolated
+// profile, preserving the identity, token, config, and data directory. spec
+// controls runtime flags such as a changed P2P port; its Name must match the
+// existing node.
+func (e *scenarioEnv) restartNode(ctx context.Context, old *daemonNode, spec nodeSpec) (*daemonNode, error) {
+	if old == nil || old.profile == nil {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: "cannot restart a node without a profile"}
+	}
+	if strings.TrimSpace(spec.Name) == "" {
+		spec.Name = old.name
+	}
+	if spec.Name != old.name {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: fmt.Sprintf("restart name %q does not match existing node %q", spec.Name, old.name)}
+	}
+	if strings.TrimSpace(spec.DeviceName) == "" {
+		spec.DeviceName = old.spec.DeviceName
+	}
+	if !pathWithinRoot(old.profile.Root, e.dir) {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: fmt.Sprintf("daemon profile %s is outside scenario directory %s", old.profile.Root, e.dir)}
+	}
+	if err := old.stop(); err != nil {
+		return nil, &scenarioError{Stage: "restart", Kind: FailProcess, Message: err.Error()}
+	}
+	return e.startNodeOnProfile(ctx, spec, old.profile)
+}
+
+func (e *scenarioEnv) startNodeOnProfile(ctx context.Context, spec nodeSpec, profile *nodeProfile) (*daemonNode, error) {
+	if spec.P2PPort < 0 {
+		return nil, &scenarioError{Stage: "setup", Kind: FailSetup, Message: fmt.Sprintf("p2p port must not be negative: %d", spec.P2PPort)}
 	}
 	sink, err := newLogSink(profile.LogPath)
 	if err != nil {
