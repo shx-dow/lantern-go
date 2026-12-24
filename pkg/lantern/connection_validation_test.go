@@ -22,6 +22,7 @@ import (
 	"github.com/multiformats/go-multiaddr"
 	"github.com/multiformats/go-multistream"
 	"github.com/shx-dow/lantern-go/internal/p2p"
+	"github.com/shx-dow/lantern-go/internal/testutil"
 )
 
 func newProbeMockPair(t *testing.T) (*Lantern, host.Host, peer.ID) {
@@ -221,7 +222,7 @@ func TestResolvePeerReplacesStaleConnectionBeforeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverDir := t.TempDir()
-	oldPort := freeLoopbackPort(t, 0)
+	oldPort := testutil.FreeLoopbackPort(t, 0)
 	oldServer, err := New(Config{
 		Port:         oldPort,
 		LoopbackOnly: true,
@@ -282,7 +283,7 @@ func TestResolvePeerReplacesStaleConnectionBeforeRead(t *testing.T) {
 	if err := oldServer.Close(); err != nil {
 		t.Fatalf("close old server: %v", err)
 	}
-	newPort := freeLoopbackPort(t, oldPort, proxy.port())
+	newPort := testutil.FreeLoopbackPort(t, oldPort, proxy.port())
 	newServer, err := New(Config{
 		Port:         newPort,
 		LoopbackOnly: true,
@@ -461,35 +462,6 @@ func TestResolvePeerDoesNotStoreValidationForUnresolvedPeer(t *testing.T) {
 	if _, err := ln.node.Host.Peerstore().Get(unknown, connectionValidationKey); err == nil {
 		t.Fatal("failed resolution stored per-peer validation state")
 	}
-}
-
-func freeLoopbackPort(t *testing.T, avoid ...int) int {
-	t.Helper()
-	skip := make(map[int]bool, len(avoid))
-	for _, port := range avoid {
-		skip[port] = true
-	}
-	for attempt := 0; attempt < 32; attempt++ {
-		tcpListener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := tcpListener.Addr().(*net.TCPAddr).Port
-		if skip[port] {
-			_ = tcpListener.Close()
-			continue
-		}
-		udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if err != nil {
-			_ = tcpListener.Close()
-			continue
-		}
-		_ = tcpListener.Close()
-		_ = udpConn.Close()
-		return port
-	}
-	t.Fatal("could not find a free loopback port for TCP and UDP")
-	return 0
 }
 
 func remotePort(t *testing.T, addr multiaddr.Multiaddr) int {

@@ -23,7 +23,7 @@ Build the same two commands into a fresh directory without filename
 extensions, then use `install -m700` to copy them into the ext4 lab.
 
 Run the **entire** next block from that lab directory. Never extract
-the commands inside the here-document to run on the host. Set `mode`
+the commands inside the here-document to run on the host. Set the exported variable `LAB_MODE`
 to one of `none`, `dht`, `discover`, `static`, `nat` or `v6` and repeat in
 new trial directories. The two address families run separately.
 Only the router process namespace permits forwarding. The bootstrap
@@ -35,7 +35,9 @@ set -eu
 trial=$(mktemp -d "$PWD/trial.XXXXXXXX")
 cd "$trial"
 unshare -Urn bash -e <<'END'
-mode=dht
+mode=${LAB_MODE:-dht}
+transport=${LAB_TRANSPORT:-tcp}
+old=${LAB_OLD:-none}
 set -euo pipefail
 export HOME=$PWD
 mkdir a b r
@@ -72,13 +74,22 @@ if [ "$mode" = nat ]; then
   iptables -t nat -A POSTROUTING -s 10.23.2.0/24 -o ra -j MASQUERADE
   iptables -I FORWARD -i ra -o rb -m conntrack --ctstate NEW -j DROP
 fi
+if [ "${LAB_RESTART:-0}" = 1 ]; then
+  fw=iptables
+  if [ "$mode" = v6 ]; then fw=ip6tables; fi
+  "$fw" -I FORWARD -p "$transport" --dport 48271 -j ACCEPT
+  other=udp
+  if [ "$transport" = udp ]; then other=tcp; fi
+  "$fw" -I FORWARD -p "$other" -j DROP
+fi
+binary() { if [ "$1" = "$old" ]; then echo ../old; else echo ../lantern; fi; }
 now() { date +%s%3N; }
 cli() {
   local p=$1
   shift
   local -a ns=()
   if [ "$p" != r ]; then ns=( "$p" ); fi
-  "${ns[@]}" env LANTERND_URL=http://127.0.0.1:48171 LANTERN_DAEMON_TOKEN_FILE="$PWD/$p/data/.lanternd-token" timeout -k 2 12 ../lantern "$@"
+  "${ns[@]}" env LANTERND_URL=http://127.0.0.1:48171 LANTERN_DAEMON_TOKEN_FILE="$PWD/$p/data/.lanternd-token" timeout -k 2 12 "$(binary "$p")" "$@"
 }
 start() {
   local p=$1
@@ -86,7 +97,8 @@ start() {
   local -a ns=()
   if [ "$p" != r ]; then ns=(nsenter -t "$A" -n); fi
   if [ "$p" = b ]; then ns=(nsenter -t "$B" -n); fi
-  "${ns[@]}" ../lantern daemon --config "$PWD/$p/config" --data-dir "$PWD/$p/data" --device-name "node-$p" --addr 127.0.0.1:48171 --p2p-port 48271 "$@" >"$p/log" 2>&1 &
+  "${ns[@]}" "$(binary "$p")" daemon --config "$PWD/$p/config" --data-dir "$PWD/$p/data" --device-name "node-$p" --addr 127.0.0.1:48171 --p2p-port 48271 "$@" >"$p/log" 2>&1 &
+  echo $! >"$p/pid"
   for i in {1..50}; do
     if cli "$p" status --json >"$p/status" 2>/dev/null; then return; fi
     sleep .1
@@ -104,12 +116,14 @@ if [ "$mode" = dht ] || [ "$mode" = discover ]; then
 fi
 start a "${optsA[@]}" --shared-dirs "$PWD/a/tree"
 aid=$(id <a/status)
+path=tcp/48271
+if [ "$transport" = udp ]; then path=udp/48271/quic-v1; fi
 if [ "$mode" = static ] || [ "$mode" = nat ]; then
-  optsB+=(--peer "/ip4/10.23.1.2/tcp/48271/p2p/$aid")
+  optsB+=(--peer "/ip4/10.23.1.2/$path/p2p/$aid")
 fi
 if [ "$mode" = v6 ]; then
   b ping -6 -c2 -W3 2001:db8:1::2 >/dev/null
-  optsB+=(--peer "/ip6/2001:db8:1::2/tcp/48271/p2p/$aid")
+  optsB+=(--peer "/ip6/2001:db8:1::2/$path/p2p/$aid")
   a ss -lntu6
 fi
 start b "${optsB[@]}" --shared-dirs "$PWD/b/tree"
@@ -130,7 +144,9 @@ else
     test "$(id <b/result)" = "$aid"
     echo pair_ms $(($(now)-t))
   else
-    echo pair_failed $? $(($(now)-t))
+    rc=$?
+    echo pair_failed "$rc" $(($(now)-t))
+    if [ "${LAB_RESTART:-0}" = 1 ]; then exit 3; fi
     cli a trust add "$bid" node-b >/dev/null
     cli b trust add "$aid" node-a >/dev/null
   fi
@@ -143,10 +159,29 @@ pull() {
   else
     echo "$1/$3" failed $? $(($(now)-t))
     test ! -e "$1/$3"
+    if [ "${LAB_RESTART:-0}" = 1 ]; then exit 4; fi
   fi
 }
 pull b a first
 pull a b first
+if [ "${LAB_RESTART:-0}" = 1 ]; then
+  "$fw" -nvxL FORWARD | grep 48271
+  for p in b a; do
+    pid=$(cat "$p/pid")
+    kill "$pid"
+    wait "$pid" || true
+  done
+  "$fw" -Z FORWARD
+  start a "${optsA[@]}" --shared-dirs "$PWD/a/tree"
+  start b "${optsB[@]}" --shared-dirs "$PWD/b/tree"
+  test "$(id <a/status)" = "$aid"
+  test "$(id <b/status)" = "$bid"
+  sleep 2
+  pull b a restarted
+  pull a b restarted
+  "$fw" -nvxL FORWARD | grep 48271
+  exit 0
+fi
 iptables -nvxL FORWARD | grep 48271 || true
 if [ "$mode" = nat ]; then iptables -t nat -nvxL POSTROUTING | grep MASQUERADE; fi
 if [ "$mode" = static ]; then
@@ -162,6 +197,31 @@ fi
 END
 )
 ```
+
+### Repeat with both daemons restarted
+
+Save the preceding Bash block as `trial.sh` inside the lab. For mixed
+versions, build `old` from commit `7b7f447` using the same build flags
+as `lantern` in a separate source directory. Install it beside `lantern`.
+The IPv6 runs also require ip6tables. Run from the lab root.
+
+```bash
+set -e
+export LAB_RESTART=1
+for spec in "v6 tcp none" "v6 udp none" "static tcp none" "static udp none" "static tcp a" "static udp b"; do
+  read -r LAB_MODE LAB_TRANSPORT LAB_OLD <<<"$spec"
+  export LAB_MODE LAB_TRANSPORT LAB_OLD
+  echo "$spec"
+  bash trial.sh
+done
+```
+
+Here `udp` selects a QUIC v1 multiaddr. The router drops the other
+transport. Check for nonzero packets to the selected port before and
+after restart. This variant stops on failed pairing or reads. Both
+daemons restart with their original profiles and static configuration.
+The script checks both IDs and repeats the byte comparisons without
+redeeming another invitation. Use a fresh shell for the original matrix.
 
 ### Interpret the output
 

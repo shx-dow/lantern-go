@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/multiformats/go-multiaddr"
+	"github.com/shx-dow/lantern-go/internal/testutil"
 )
 
 func logLanStage(t *testing.T, stage string, d time.Duration) {
@@ -47,37 +47,6 @@ func statusP2PPort(t *testing.T, node *daemonNode) int {
 	for port := range ports {
 		return port
 	}
-	return 0
-}
-
-func freeP2PPort(t *testing.T, avoid ...int) int {
-	t.Helper()
-	skip := make(map[int]bool, len(avoid))
-	for _, port := range avoid {
-		skip[port] = true
-	}
-	for attempt := 0; attempt < 32; attempt++ {
-		tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("probe free loopback TCP port: %v", err)
-		}
-		port := tcpListener.Addr().(*net.TCPAddr).Port
-		if skip[port] {
-			_ = tcpListener.Close()
-			continue
-		}
-		udpConn, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			_ = tcpListener.Close()
-			continue
-		}
-		_ = tcpListener.Close()
-		_ = udpConn.Close()
-		if !skip[port] {
-			return port
-		}
-	}
-	t.Fatal("could not find a free loopback port for both TCP and UDP")
 	return 0
 }
 
@@ -164,7 +133,7 @@ func TestLANRegressionRealDaemon(t *testing.T) {
 		Name:       "server",
 		DeviceName: "node-10",
 		SharedDirs: []string{shared},
-		P2PPort:    freeP2PPort(t),
+		P2PPort:    testutil.FreeLoopbackPort(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +222,7 @@ func TestLANRegressionRealDaemon(t *testing.T) {
 	}
 	oldPort := statusP2PPort(t, server)
 	oldProfile := server.profile
-	newPort := freeP2PPort(t, oldPort)
+	newPort := testutil.FreeLoopbackPort(t, oldPort)
 	if newPort == oldPort {
 		t.Fatalf("selected P2P port %d equals the old port", newPort)
 	}
@@ -384,7 +353,7 @@ func TestRestartNodeReusesProfile(t *testing.T) {
 		t.Fatalf("launcher nodes = %d, want 1", len(oldNodes))
 	}
 	oldFake := oldNodes[0]
-	newPort := freeP2PPort(t, oldPort)
+	newPort := testutil.FreeLoopbackPort(t, oldPort)
 
 	restarted, err := env.restartNode(ctx, old, nodeSpec{
 		Name:       "server",

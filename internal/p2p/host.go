@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
@@ -144,13 +146,6 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		return nil, fmt.Errorf("recovery journal: %w", err)
 	}
 
-	ip := "0.0.0.0"
-	if o.loopback {
-		ip = "127.0.0.1"
-	}
-	tcpAddr := fmt.Sprintf("/ip4/%s/tcp/%d", ip, port)
-	quicAddr := fmt.Sprintf("/ip4/%s/udp/%d/quic-v1", ip, port)
-
 	priv := key
 	if priv == nil {
 		var err error
@@ -163,7 +158,7 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 
 	hostOpts := []libp2p.Option{
 		libp2p.Identity(priv),
-		libp2p.ListenAddrStrings(tcpAddr, quicAddr),
+		libp2p.NoListenAddrs,
 	}
 	if o.loopback {
 		hostOpts = append(hostOpts, libp2p.DisableRelay())
@@ -184,6 +179,15 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("create host: %w", err)
+	}
+	sw, ok := h.Network().(*swarm.Swarm)
+	if !ok {
+		cancel()
+		return nil, errors.Join(fmt.Errorf("host network is %T, want *swarm.Swarm", h.Network()), h.Close())
+	}
+	if err := listenDualStack(o.loopback, port, sw.AddListenAddr); err != nil {
+		cancel()
+		return nil, errors.Join(fmt.Errorf("listen: %w", err), h.Close())
 	}
 
 	var dhtOpts []dht.Option
@@ -242,6 +246,67 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		node.startMDNS()
 	}
 	return node, nil
+}
+
+// listenDualStack binds IPv4 and IPv6 TCP and QUIC listeners where the host
+// supports them. The swarm's own Listen succeeds when any address works, which
+// would hide a conflict on one family; binding each address explicitly lets
+// unavailable families be skipped while real bind failures still fail the node.
+func listenDualStack(loopback bool, port int, addListenAddr func(multiaddr.Multiaddr) error) error {
+	ip4, ip6 := "0.0.0.0", "::"
+	if loopback {
+		ip4, ip6 = "127.0.0.1", "::1"
+	}
+	addrs := []string{
+		fmt.Sprintf("/ip4/%s/tcp/%d", ip4, port),
+		fmt.Sprintf("/ip4/%s/udp/%d/quic-v1", ip4, port),
+		fmt.Sprintf("/ip6/%s/tcp/%d", ip6, port),
+		fmt.Sprintf("/ip6/%s/udp/%d/quic-v1", ip6, port),
+	}
+	bound := 0
+	var unavailable []error
+	for _, addr := range addrs {
+		ma, err := multiaddr.NewMultiaddr(addr)
+		if err != nil {
+			return err
+		}
+		if err := addListenAddr(ma); err != nil {
+			if unavailableAddressFamily(err) {
+				unavailable = append(unavailable, fmt.Errorf("%s: %w", addr, err))
+				continue
+			}
+			return fmt.Errorf("listen %s: %w", addr, err)
+		}
+		bound++
+	}
+	if bound == 0 {
+		return fmt.Errorf("no listeners succeeded: %w", errors.Join(unavailable...))
+	}
+	return nil
+}
+
+// unavailableAddressFamily reports whether a bind error means this host lacks
+// the address family rather than that a listener could not be opened. Windows
+// sockets return raw Winsock codes, which do not compare equal to the
+// invented syscall.E* values in Go's syscall package.
+func unavailableAddressFamily(err error) bool {
+	if errors.Is(err, syscall.EAFNOSUPPORT) ||
+		errors.Is(err, syscall.EPROTONOSUPPORT) ||
+		errors.Is(err, syscall.EADDRNOTAVAIL) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			switch uintptr(errno) {
+			case 10047, // WSAEAFNOSUPPORT
+				10043, // WSAEPROTONOSUPPORT
+				10049: // WSAEADDRNOTAVAIL
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Tests substitute a service to exercise startup and shutdown without multicast.

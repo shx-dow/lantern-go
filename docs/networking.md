@@ -2,8 +2,14 @@
 
 Lantern uses LAN discovery by default. Both devices need to be online.
 An invitation carries a secret and an expiry. The device accepting it
-must find the sender through multicast DNS (mDNS) on a LAN or the
-distributed hash table (DHT) across networks.
+needs a route to the sender and an address from multicast DNS (mDNS),
+the distributed hash table (DHT) or a configured static peer.
+
+Lantern listens for peer connections over TCP and QUIC on IPv4 and
+IPv6 where available. A fixed P2P port applies to all listeners. With
+port zero, the OS can assign each listener a different port. A port
+conflict stops startup even if another listener succeeded. The daemon
+HTTP address is configured separately.
 
 Use `lantern daemon --no-lan` to enable public DHT bootstrap peers.
 The default `--lan` still starts the DHT. See the
@@ -12,11 +18,12 @@ For custom bootstrap addresses and static relays, see
 [daemon settings](configuration.md#settings) and `lantern help daemon`.
 
 See the [cross-network trials](cross-network.md) for routed IPv4,
-outbound NAT, IPv6 listener limitations and a two-device checklist.
+outbound NAT and a two-device checklist. See the [dual-stack results](dual-stack.md)
+for routed IPv6 and mixed-version trials.
 
 A static `--relay` address tells Lantern to connect to that relay.
 It does not reserve a circuit or guarantee that files can cross it.
-For a device with a reachable IPv4 listener, use a verified
+For a device with a reachable IPv4 or IPv6 listener, use a verified
 [static peer](#static-peers) when discovery alone is insufficient.
 
 ## How paired devices reconnect
@@ -51,6 +58,13 @@ daemon before starting a foreground one.
 
 ```sh
 lantern daemon --peer /ip4/192.168.1.20/tcp/41002/p2p/PEER_ID
+```
+
+For IPv6, use the address without brackets. Choose one reachable transport.
+
+```sh
+lantern daemon --peer /ip6/2001:db8:1::2/tcp/41002/p2p/PEER_ID
+lantern daemon --peer /ip6/2001:db8:1::2/udp/41002/quic-v1/p2p/PEER_ID
 ```
 
 Each value is a full multiaddr ending in `/p2p/<peer-id>`. At startup, the

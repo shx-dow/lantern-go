@@ -12,6 +12,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
+	"github.com/shx-dow/lantern-go/internal/testutil"
 )
 
 func mustMultiaddr(t *testing.T, raw string) multiaddr.Multiaddr {
@@ -65,6 +66,9 @@ func assertNotConnected(t *testing.T, n *Node, id peer.ID) {
 func nodeListenPorts(t *testing.T, addrs []multiaddr.Multiaddr) (tcp, udp int) {
 	t.Helper()
 	for _, addr := range addrs {
+		if _, err := addr.ValueForProtocol(multiaddr.P_IP4); err != nil {
+			continue
+		}
 		if value, err := addr.ValueForProtocol(multiaddr.P_TCP); err == nil {
 			port, err := strconv.Atoi(value)
 			if err != nil || port <= 0 {
@@ -90,37 +94,6 @@ func nodeListenPorts(t *testing.T, addrs []multiaddr.Multiaddr) (tcp, udp int) {
 		t.Fatalf("listen addresses %v do not include both TCP and UDP ports", addrs)
 	}
 	return tcp, udp
-}
-
-func freeLoopbackPort(t *testing.T, avoid ...int) int {
-	t.Helper()
-	skip := make(map[int]bool, len(avoid))
-	for _, port := range avoid {
-		skip[port] = true
-	}
-	for attempt := 0; attempt < 32; attempt++ {
-		tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("probe free loopback TCP port: %v", err)
-		}
-		port := tcpListener.Addr().(*net.TCPAddr).Port
-		if skip[port] {
-			_ = tcpListener.Close()
-			continue
-		}
-		udpConn, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			_ = tcpListener.Close()
-			continue
-		}
-		_ = tcpListener.Close()
-		_ = udpConn.Close()
-		if !skip[port] {
-			return port
-		}
-	}
-	t.Fatal("could not find a free loopback port for both TCP and UDP")
-	return 0
 }
 
 func connRemotePort(t *testing.T, addr multiaddr.Multiaddr) int {
@@ -223,7 +196,7 @@ func TestSameIDChangedPortSeparatesStaleCacheFromFreshAddress(t *testing.T) {
 		t.Fatalf("old TCP port %d still accepts connections after departure", oldTCP)
 	}
 
-	newPort := freeLoopbackPort(t, oldTCP, oldUDP)
+	newPort := testutil.FreeLoopbackPort(t, oldTCP, oldUDP)
 	if newPort == oldTCP || newPort == oldUDP {
 		t.Fatalf("selected port %d collides with old ports TCP=%d UDP=%d", newPort, oldTCP, oldUDP)
 	}
