@@ -90,7 +90,7 @@ All fields are optional. Command-line flags take precedence.
 | `device_name` | `--device-name` | name other devices see |
 | `shared_dirs` | `--shared-dirs` | directories paired devices may read |
 | `bootstrap_peers` | `--bootstrap` | bootstrap multiaddrs; `["none"]` disables them |
-| `relay_addrs` | `--relay` | static relays for NAT traversal |
+| `relay_addrs` | `--relay` | relay addresses to dial, without automatic circuit reservation |
 | `peer_addrs` | `--peer` | full multiaddrs for devices discovery cannot introduce |
 | `lan_only` | `--lan` / `--no-lan` | `false` uses the public DHT instead of the LAN |
 | `default_ttl_seconds` | `--default-ttl` | share lifetime; `0` never expires |

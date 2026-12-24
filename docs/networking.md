@@ -11,6 +11,14 @@ The default `--lan` still starts the DHT. See the
 For custom bootstrap addresses and static relays, see
 [daemon settings](configuration.md#settings) and `lantern help daemon`.
 
+See the [cross-network trials](cross-network.md) for routed IPv4,
+outbound NAT, IPv6 listener limitations and a two-device checklist.
+
+A static `--relay` address tells Lantern to connect to that relay.
+It does not reserve a circuit or guarantee that files can cross it.
+For a device with a reachable IPv4 listener, use a verified
+[static peer](#static-peers) when discovery alone is insufficient.
+
 ## How paired devices reconnect
 
 For paired operations, Lantern reuses an open connection or tries addresses
