@@ -34,7 +34,7 @@ type connectionValidation struct {
 }
 
 // connectionSnapshot is the peerstore addresses, cached trust addresses
-// (kept raw so healthy reuse does not reparse them), and live connection IDs.
+// (kept raw so healthy reuse does not reparse them), and live direct connection IDs.
 func (l *Lantern) connectionSnapshot(id peer.ID) string {
 	host := l.node.Host
 	addrs := make([]string, 0)
@@ -45,7 +45,7 @@ func (l *Lantern) connectionSnapshot(id peer.ID) string {
 		addrs = append(addrs, l.knownAddrs(id.String())...)
 	}
 	var connIDs []string
-	for _, conn := range l.liveConnections(id) {
+	for _, conn := range l.directConnections(id) {
 		connIDs = append(connIDs, conn.ID())
 	}
 	sort.Strings(addrs)
@@ -67,10 +67,10 @@ func (l *Lantern) recordValidation(id peer.ID, snapshot string) {
 		connectionValidation{snapshot: snapshot, at: time.Now()})
 }
 
-func (l *Lantern) liveConnections(id peer.ID) []network.Conn {
+func (l *Lantern) directConnections(id peer.ID) []network.Conn {
 	var live []network.Conn
 	for _, conn := range l.node.Host.Network().ConnsToPeer(id) {
-		if !conn.IsClosed() {
+		if !conn.IsClosed() && !conn.Stat().Limited && !isCircuit(conn.RemoteMultiaddr()) {
 			live = append(live, conn)
 		}
 	}
@@ -86,12 +86,12 @@ const (
 	probeCanceled
 )
 
-// recoverStaleConnections validates every idle connection to id and drops only
+// recoverStaleConnections validates every idle direct connection to id and drops only
 // those proven stale. Connections carrying an active Lantern stream are left
 // alone. It reports whether any connection remains and whether all remaining
 // connections were proven healthy.
 func (l *Lantern) recoverStaleConnections(ctx context.Context, id peer.ID) (connected, validated bool, err error) {
-	conns := l.liveConnections(id)
+	conns := l.directConnections(id)
 	if len(conns) == 0 {
 		return false, false, nil
 	}
@@ -132,7 +132,7 @@ func (l *Lantern) recoverStaleConnections(ctx context.Context, id peer.ID) (conn
 			_ = conn.Close()
 		}
 	}
-	remaining := l.liveConnections(id)
+	remaining := l.directConnections(id)
 	if len(remaining) == 0 {
 		return false, false, nil
 	}
