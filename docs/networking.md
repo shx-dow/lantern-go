@@ -137,3 +137,5 @@ guarantee invitation or share-code discovery. See [manual pairing](quickstart.md
 if the devices cannot redeem an invitation.
 
 [Back to Lantern](../README.md)
+
+See the [connectivity validation report](connectivity-validation.md) for NAT and relay trials.

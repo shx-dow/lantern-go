@@ -72,7 +72,7 @@ func TestRelayAssistanceLifecycle(t *testing.T) {
 	}
 	defer service.Close()
 	clock := assistanceClock{test.NewMockClock()}
-	clock.AdvanceBy(time.Now().Sub(clock.Now()))
+	clock.AdvanceBy(time.Since(clock.Now()))
 	info := peer.AddrInfo{ID: server.ID(), Addrs: server.Network().ListenAddresses()}
 	gate, err := conngater.NewBasicConnectionGater(nil)
 	if err != nil {
