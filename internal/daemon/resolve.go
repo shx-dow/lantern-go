@@ -74,8 +74,12 @@ func Resolve(file ConfigFile, f Flags) Resolved {
 	if !r.LANOnly {
 		r.BootstrapPeers = nil // nil keeps the default public bootstraps
 	}
-	if strings.TrimSpace(f.Bootstrap) != "" {
+	if f.Bootstrap != "" {
 		r.BootstrapPeers = SplitCSV(f.Bootstrap)
+		if len(r.BootstrapPeers) == 0 {
+			// NewNode treats an empty list as a request for public defaults.
+			r.BootstrapPeers = []string{"none"}
+		}
 	} else if len(file.BootstrapPeers) > 0 {
 		r.BootstrapPeers = file.BootstrapPeers
 	}

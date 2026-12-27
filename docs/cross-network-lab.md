@@ -33,6 +33,7 @@ daemon, when used, shares that router namespace.
 (
 set -eu
 trial=$(mktemp -d "$PWD/trial.XXXXXXXX")
+echo "$trial"
 cd "$trial"
 unshare -Urn bash -e <<'END'
 mode=${LAB_MODE:-dht}
@@ -56,7 +57,7 @@ for p in a b; do
   ip link set "r$p" up
   "$p" ip link set lo up
   "$p" ip link set eth0 up
-  if [ "$mode" = v6 ]; then
+  if [ "$mode" = v6 ] || [ "$mode" = dht6 ]; then
     ip -6 addr add "2001:db8:$n::1/64" dev "r$p" nodad
     "$p" ip -6 addr add "2001:db8:$n::2/64" dev eth0 nodad
     "$p" ip -6 route add default via "2001:db8:$n::1"
@@ -89,7 +90,7 @@ cli() {
   shift
   local -a ns=()
   if [ "$p" != r ]; then ns=( "$p" ); fi
-  "${ns[@]}" env LANTERND_URL=http://127.0.0.1:48171 LANTERN_DAEMON_TOKEN_FILE="$PWD/$p/data/.lanternd-token" timeout -k 2 12 "$(binary "$p")" "$@"
+  "${ns[@]}" env LANTERND_URL=http://127.0.0.1:48171 LANTERN_DAEMON_TOKEN_FILE="$PWD/$p/data/.lanternd-token" timeout -k 2 "${LAB_TIMEOUT:-12}" "$(binary "$p")" "$@"
 }
 start() {
   local p=$1
@@ -108,17 +109,41 @@ start() {
 id() { python3 -c 'import sys,json; print(json.load(sys.stdin)["peer_id"])'; }
 optsA=(--bootstrap none)
 optsB=(--bootstrap none)
-if [ "$mode" = dht ] || [ "$mode" = discover ]; then
+case "$mode" in
+dht|dht6|discover|down|late|mixed|blocked)
+  if [ "${LAB_ISOLATE:-0}" = 1 ]; then
+    for fw in iptables ip6tables; do
+      "$fw" -I OUTPUT -p udp --dport 5353 -j DROP
+      a "$fw" -I OUTPUT -p udp --dport 5353 -j DROP
+      b "$fw" -I OUTPUT -p udp --dport 5353 -j DROP
+    done
+  fi
   start r --bootstrap none
   rid=$(id <r/status)
   optsA=(--bootstrap "/ip4/10.23.1.1/tcp/48271/p2p/$rid")
   optsB=(--bootstrap "/ip4/10.23.2.1/tcp/48271/p2p/$rid")
-fi
+  if [ "$mode" = dht6 ]; then
+    optsA=(--bootstrap "/ip6/2001:db8:1::1/tcp/48271/p2p/$rid")
+    optsB=(--bootstrap "/ip6/2001:db8:2::1/tcp/48271/p2p/$rid")
+  fi
+  if [ "$mode" = mixed ]; then
+    for n in 1 2; do
+      list="/ip4/10.23.$n.1/tcp/48272/p2p/$rid,/ip4/10.23.$n.1/tcp/48271/p2p/$rid"
+      if [ "$n" = 1 ]; then optsA=(--bootstrap "$list"); else optsB=(--bootstrap "$list"); fi
+    done
+  fi
+  if [ "$mode" = down ] || [ "$mode" = late ]; then
+    iptables -I INPUT -p tcp --dport 48271 -j REJECT
+    iptables -I INPUT -p udp --dport 48271 -j REJECT
+  fi
+  if [ "$mode" = blocked ]; then iptables -I FORWARD -j REJECT; fi
+  ;;
+esac
 start a "${optsA[@]}" --shared-dirs "$PWD/a/tree"
 aid=$(id <a/status)
 path=tcp/48271
 if [ "$transport" = udp ]; then path=udp/48271/quic-v1; fi
-if [ "$mode" = static ] || [ "$mode" = nat ]; then
+if [ "$mode" = static ] || [ "$mode" = nat ] || [ "$mode" = cached ]; then
   optsB+=(--peer "/ip4/10.23.1.2/$path/p2p/$aid")
 fi
 if [ "$mode" = v6 ]; then
@@ -128,6 +153,12 @@ if [ "$mode" = v6 ]; then
 fi
 start b "${optsB[@]}" --shared-dirs "$PWD/b/tree"
 bid=$(id <b/status)
+if [ "$mode" = late ]; then
+  (sleep 5
+   iptables -D INPUT -p udp --dport 48271 -j REJECT
+   iptables -D INPUT -p tcp --dport 48271 -j REJECT
+   echo seed_unblocked) &
+fi
 sleep 2
 if [ "$mode" = discover ]; then
   t=$(now)
@@ -164,6 +195,12 @@ pull() {
 }
 pull b a first
 pull a b first
+if [ "$mode" = cached ]; then
+  python3 -c 'import json,sys; p,=json.load(open("b/data/trusted_peers.json")); assert p["peer_id"]==sys.argv[1] and p["addrs"]' "$aid"
+  optsB=(--bootstrap none)
+  LAB_RESTART=1
+  fw=iptables
+fi
 if [ "${LAB_RESTART:-0}" = 1 ]; then
   "$fw" -nvxL FORWARD | grep 48271
   for p in b a; do
@@ -223,13 +260,37 @@ daemons restart with their original profiles and static configuration.
 The script checks both IDs and repeats the byte comparisons without
 redeeming another invitation. Use a fresh shell for the original matrix.
 
+### Repeat the discovery trials
+
+Save the lab block as `trial.sh` as above. From a fresh lab shell run
+the following commands. The 40-second CLI limit allows Lantern to return
+its own lookup error. Each mode creates independent namespaces and profiles.
+
+```bash
+set -e
+for run in 1 2 3; do
+  pids=()
+  for mode in dht dht6 mixed late down none blocked cached discover; do
+    LAB_MODE=$mode LAB_ISOLATE=1 LAB_TIMEOUT=40 bash trial.sh >"$run.$mode" &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do wait "$pid"; done
+done
+```
+
+Inspect each output and the private trial directory on its first line.
+Check `b/result` for the pairing error category and the two `first.err`
+files for read failures. Keep identities and invitations private.
+See the [mode definitions and results](discovery-trials.md).
+The IPv4 forwarding counters do not measure IPv6 traffic.
+
 ### Interpret the output
 
 - Only an invitation that returns A's ID counts as paired. The failure
   branch adds manual trust so both peers can try reads independently.
   The discovery-only mode uses ID trust from the start. Look for
   `learned_ms` to distinguish success from poll exhaustion.
-- Each CLI call gets 12 seconds and two seconds to stop. Status 124
+- By default each CLI call gets 12 seconds and two seconds to stop. Status 124
   means timeout and 137 can result from forced termination after grace.
   The trial is bounded by the namespace holders and CLI deadlines.
   Validate every result line, including failed operations. Successful

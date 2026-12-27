@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,6 +54,10 @@ type Node struct {
 	mdnsDone    chan struct{}
 	closeOnce   sync.Once
 	closeErr    error
+
+	customSeeds   bool
+	bootstrapMu   sync.Mutex
+	nextBootstrap time.Time
 
 	mu          sync.Mutex
 	shares      map[string]*shareState
@@ -203,6 +208,7 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		bootstrapPeers = DefaultBootstrapPeers
 	}
 
+	customSeeds := false
 	var peers []peer.AddrInfo
 	for _, bp := range bootstrapPeers {
 		ma, err := multiaddr.NewMultiaddr(bp)
@@ -214,6 +220,7 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 			continue
 		}
 		peers = append(peers, *ai)
+		customSeeds = customSeeds || !slices.Contains(DefaultBootstrapPeers, bp)
 	}
 
 	// Each BootstrapPeers option replaces the entire list.
@@ -236,6 +243,7 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	node := &Node{
 		Host:            h,
 		DHT:             d,
+		customSeeds:     customSeeds,
 		ctx:             ctx,
 		cancel:          cancel,
 		localDir:        localDir,

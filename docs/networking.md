@@ -26,6 +26,31 @@ It does not reserve a circuit or guarantee that files can cross it.
 For a device with a reachable IPv4 or IPv6 listener, use a verified
 [static peer](#static-peers) when discovery alone is insufficient.
 
+## When pairing cannot find a device
+
+A bootstrap peer introduces devices to the DHT. It does not forward
+file traffic. Across subnets without multicast, configure a reachable
+shared bootstrap on both devices or supply a verified static peer.
+An IP route alone does not tell Lantern where to send the invitation.
+
+- **No DHT route** means the routing table was empty at lookup timeout.
+  Check the configured bootstrap addresses, peer IDs and listening ports.
+  An empty table alone cannot tell you whether a seed is offline.
+- **No invitation provider** means the lookup did not find the inviter.
+  Check that the invitation is still valid and that the devices have a
+  common discovery path. A static address can help if the peer is reachable.
+- **Dial failed** means Lantern tried an address. Check the destination
+  daemon, P2P port, routing and firewall. A working seed cannot fix a
+  blocked connection between the devices.
+
+`--bootstrap` accepts comma-separated full peer multiaddrs. A custom
+list replaces the public defaults even under `--no-lan`. Invalid entries
+are skipped. A nonempty flag containing only spaces or commas disables
+bootstrap dialing. Use `--bootstrap none` to do that explicitly.
+
+See the [discovery trials](discovery-trials.md) for delayed seeds and
+reconnection with saved addresses.
+
 ## How paired devices reconnect
 
 For paired operations, Lantern reuses an open connection or tries addresses
