@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
@@ -53,7 +55,11 @@ func TestNATLab(t *testing.T) {
 	}
 	const quic = "/ip4/11.0.0.1/udp/48271/quic-v1"
 	if role == "relay" {
-		h, err := libp2p.New(libp2p.DisableRelay(), libp2p.ListenAddrStrings(quic, "/ip4/11.0.0.1/tcp/48271"))
+		opts := []libp2p.Option{libp2p.DisableRelay(), libp2p.ListenAddrStrings(quic, "/ip4/11.0.0.1/tcp/48271")}
+		if os.Getenv("OBSERVER") == "1" {
+			opts = append(opts, libp2p.EnableNATService(), libp2p.ForceReachabilityPublic())
+		}
+		h, err := libp2p.New(opts...)
 		check(err)
 		defer h.Close()
 		r, err := relay.New(h)
@@ -69,16 +75,73 @@ func TestNATLab(t *testing.T) {
 		t.Fatal("LANTERN_NAT_LAB must be relay, a or b")
 	}
 	defer publish(role+".done", "")
-	n, err := NewNode(48271, []string{"none"}, nil, t.TempDir(), WithoutMDNS())
+	start := time.Now()
+	log := func(format string, args ...any) {
+		t.Helper()
+		t.Logf("%s +%s "+format, append([]any{role, time.Since(start).Round(time.Millisecond)}, args...)...)
+	}
+	via := quic + "/p2p/" + wait("relay.id")
+	auto := os.Getenv("AUTO") == "1"
+	restore := os.Getenv("RESTORE") == "1"
+	opts := []NodeOption{WithoutMDNS()}
+	if auto {
+		opts = append(opts, WithRelayAssistance([]string{via}))
+	}
+	n, err := NewNode(48271, []string{"none"}, nil, t.TempDir(), opts...)
 	check(err)
 	defer n.Close()
 	h := n.Host
-	via := quic + "/p2p/" + wait("relay.id")
 	router, err := peer.AddrInfoFromString(via)
 	check(err)
-	_, err = client.Reserve(ctx, h, *router)
-	check(err)
-	t.Logf("%s reserved relay", role)
+	route := via + "/p2p-circuit"
+	if auto {
+		sub, err := h.EventBus().Subscribe(new(event.EvtLocalReachabilityChanged))
+		check(err)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case e, ok := <-sub.Out():
+					if !ok {
+						return
+					}
+					log("local reachability changed to %s", e.(event.EvtLocalReachabilityChanged).Reachability)
+				}
+			}
+		}()
+		defer func() {
+			sub.Close()
+			<-done
+		}()
+		dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+		n.ConnectStaticRelays(dialCtx, []string{via})
+		stop()
+		suffix := "/p2p/" + router.ID.String() + "/p2p-circuit"
+		for {
+			addrs := h.Addrs()
+			i := slices.IndexFunc(addrs, func(addr ma.Multiaddr) bool {
+				return strings.HasSuffix(addr.String(), suffix)
+			})
+			if i >= 0 {
+				route = addrs[i].String()
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("no AutoRelay circuit published after %s: %v", time.Since(start), addrs)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		log("AutoRelay reservation observed via published address %s", route)
+	} else {
+		_, err = client.Reserve(ctx, h, *router)
+		check(err)
+		log("manual relay reservation")
+	}
+	publish(role+".circuit", route+"/p2p/"+h.ID().String())
 	publish(role+".id", h.ID().String())
 	id, err := peer.Decode(wait(other + ".id"))
 	check(err)
@@ -128,26 +191,41 @@ func TestNATLab(t *testing.T) {
 	publish(role+".ready", root)
 	remoteRoot := wait(other + ".ready")
 	if role == "a" {
-		dst, err := peer.AddrInfoFromString(via + "/p2p-circuit/p2p/" + id.String())
+		dst, err := peer.AddrInfoFromString(wait(other + ".circuit"))
 		check(err)
 		check(h.Connect(ctx, *dst))
 	}
 	select {
 	case <-circuit:
-		t.Logf("%s observed limited circuit", role)
+		log("observed limited circuit")
 	case <-ctx.Done():
 		t.Fatal("no limited circuit observed")
 	}
 
 	upgrade, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
+	var fallback <-chan time.Time
+	if restore && role == "a" {
+		fallback = time.After(12 * time.Second)
+	}
 	for !slices.ContainsFunc(h.Network().ConnsToPeer(id), direct) {
 		select {
+		case <-fallback:
+			fallback = nil
+			if slices.ContainsFunc(h.Network().ConnsToPeer(id), direct) {
+				break
+			}
+			const forwarded = "/ip4/11.0.2.2/tcp/48271"
+			log("RESTORE control: no upgrade after 12s, forcing known route %s (not hole punching)", forwarded)
+			dst, err := peer.AddrInfoFromString(forwarded + "/p2p/" + id.String())
+			check(err)
+			check(h.Connect(network.WithForceDirectDial(upgrade, "NAT lab RESTORE control"), *dst))
 		case <-upgrade.Done():
-			t.Fatal("limited circuit observed but no automatic direct upgrade before timeout")
+			t.Fatalf("no direct connection before timeout (RESTORE=%t)", restore)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	log("direct connection observed (RESTORE control=%t)", restore)
 	publish(role+".direct", "")
 	wait(other + ".direct")
 	_, _, data, eof, err := n.ReadFS(network.WithNoDial(ctx, "existing direct connection only"), peer.AddrInfo{ID: id}, FSRequest{Op: OpRead, Path: filepath.Join(remoteRoot, "probe")})
@@ -159,7 +237,7 @@ func TestNATLab(t *testing.T) {
 	wait(other + ".read")
 	select {
 	case addr := <-inbound:
-		t.Logf("%s verified %d bytes and served direct FS stream from %s", role, len(data), addr)
+		log("verified %d bytes and served direct FS stream from %s", len(data), addr)
 	default:
 		t.Fatal("missing direct inbound FS stream")
 	}

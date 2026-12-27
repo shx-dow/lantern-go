@@ -34,6 +34,8 @@ type Config struct {
 	// Relay holds static relay/circuit multiaddrs dialed after boot for
 	// NAT traversal. Empty means no static relays.
 	Relay []string
+	// RelayAssist enables automatic circuit reservations via direct Relay addresses.
+	RelayAssist bool
 	// StaticPeers holds full peer multiaddrs (each ending in /p2p/<peer-id>)
 	// recorded in the peerstore with a permanent TTL. They are dialed on
 	// demand by resolvePeer, so devices that discovery cannot introduce —
@@ -232,6 +234,9 @@ func New(cfg Config) (*Lantern, error) {
 		return nil, fmt.Errorf("init identity: %w", err)
 	}
 	opts := []p2p.NodeOption{p2p.WithDialTimeout(cfg.DialTimeout)}
+	if cfg.RelayAssist {
+		opts = append(opts, p2p.WithRelayAssistance(cfg.Relay))
+	}
 	if cfg.NoMDNS || cfg.LoopbackOnly {
 		opts = append(opts, p2p.WithoutMDNS())
 	}

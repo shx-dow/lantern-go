@@ -87,6 +87,8 @@ type Node struct {
 type NodeOption func(*nodeOptions)
 
 type nodeOptions struct {
+	relays      []peer.AddrInfo
+	relayErr    error
 	dialTimeout time.Duration
 	noMDNS      bool
 	loopback    bool
@@ -136,6 +138,12 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 	for _, fn := range opts {
 		fn(&o)
 	}
+	if o.relayErr != nil {
+		return nil, o.relayErr
+	}
+	if o.loopback && len(o.relays) > 0 {
+		return nil, errors.New("relay assistance is unavailable in loopback-only mode")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	localDir := dataDir
 	if localDir == "" {
@@ -169,6 +177,9 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		hostOpts = append(hostOpts, libp2p.DisableRelay())
 	} else {
 		hostOpts = append(hostOpts, libp2p.EnableRelay(), libp2p.EnableHolePunching(), libp2p.NATPortMap())
+	}
+	if len(o.relays) > 0 {
+		hostOpts = append(hostOpts, libp2p.EnableAutoRelayWithStaticRelays(o.relays))
 	}
 	if o.dialTimeout > 0 {
 		// Both, not just the general timeout: the swarm picks the shorter of

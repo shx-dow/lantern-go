@@ -43,6 +43,11 @@ for n in 1 2; do
   for i in lo wan lan; do g ip link set "$i" up; done
   g ip route add default via "11.0.$n.1"
   g sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward'
+  if [ "${SILENT:-1}" = 1 ]; then g iptables -A INPUT -i wan -j DROP; fi
+  if [ "${RESTORE:-0}" = 1 ] && [ "$n" = 2 ]; then
+    g iptables -t nat -A PREROUTING -i wan -p tcp --dport 48271 -j DNAT --to-destination 10.23.2.2
+    g iptables -A FORWARD -i wan -p tcp --dport 48271 -j ACCEPT
+  fi
   g iptables -t nat -A POSTROUTING -o wan -j MASQUERADE
   g iptables -A FORWARD -i wan -m conntrack --ctstate NEW -j DROP
   h ip link set lo up
@@ -54,6 +59,7 @@ for n in 1 2; do
 done
 # No route between the private networks, even via the relay router.
 iptables -A FORWARD -d 10.0.0.0/8 -j DROP
+if [ "${RESTORE:-0}" = 1 ]; then iptables -A FORWARD -p udp -j DROP; fi
 if [ "${BLOCK:-0}" = 1 ]; then iptables -A FORWARD -j DROP; fi
 iptables -A FORWARD -p tcp -j ACCEPT
 iptables -A FORWARD -p udp -j ACCEPT
@@ -81,3 +87,37 @@ cat relay.log a.log b.log
 exit "$rc"
 END
 ```
+
+## Controls and interpretation
+
+```bash
+bash nat.sh
+SILENT=0 bash nat.sh
+BLOCK=1 bash nat.sh
+AUTO=1 bash nat.sh
+AUTO=1 OBSERVER=1 bash nat.sh
+AUTO=1 OBSERVER=1 BLOCK=1 bash nat.sh
+AUTO=1 OBSERVER=1 RESTORE=1 bash nat.sh
+```
+
+Each run has fresh keys and files. The peers share only lab coordination
+files, including peer IDs, circuit addresses and the paths of synthetic
+files. The file contents must arrive through the Lantern FS handler.
+It rejects circuit streams, checks the authenticated peer and records
+the actual remote address. Both roles must report verified bytes and
+a direct stream. A failed control can exit nonzero by design.
+
+- Default mode explicitly reserves a circuit in test code. For the old
+  product, copy the helper at commit `a8c2326` into the `0a45ac8`
+  source tree before building. Use the current shell block.
+- `SILENT=0` leaves unmatched gateway input to the kernel. The default
+  drops unsolicited input to the gateways. Both drop new inbound
+  forwarding unless the explicit TCP control allows it.
+- `AUTO=1` uses the product option. `OBSERVER=1` enables AutoNAT
+  dial-back on the synthetic relay and marks only that relay public.
+  The peers must detect their own reachability. Check for the private
+  event, advertised circuit, limited connection and direct stream in order.
+- `BLOCK=1` drops all inter-gateway forwarding while leaving the relay
+  reachable. `RESTORE=1` instead blocks forwarded UDP and forwards
+  B's TCP port. After 12 seconds A explicitly dials that known route.
+  This is a separate control for outbound reuse.
