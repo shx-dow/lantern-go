@@ -109,6 +109,7 @@ type Lantern struct {
 	node           *p2p.Node
 	events         chan Event
 	mu             sync.Mutex
+	validating     map[peer.ID]chan struct{}
 	subscribers    map[uint64]subscription
 	nextSubscriber uint64
 	closeOnce      sync.Once

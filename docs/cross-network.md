@@ -1,5 +1,9 @@
 # Phase 2.4 cross-network connectivity
 
+These historical results predate [dual-stack support](dual-stack.md) and
+[opt-in relay assistance](connectivity-validation.md). Current file handlers
+reject limited circuits even when the requester explicitly allows them.
+
 **Routed IPv4 worked when the peers had a way to find one another.**
 A controlled bootstrap peer and a verified static address each enabled
 pairing and bidirectional reads. Manual trust alone did not. A one-sided
@@ -65,7 +69,7 @@ used the established route. This does not demonstrate hole punching.
   The daemon API was reachable. An ID identifies a device but cannot
   supply its current network route.
 - The IPv6 control required a successful routed ICMPv6 probe. Only
-  mDNS sockets appeared on IPv6. The [P2P host](../internal/p2p/host.go)
+  mDNS sockets appeared on IPv6. The P2P host (`internal/p2p/host.go`)
   configures IPv4 TCP and QUIC listeners. All three invitation commands
   hit the same external limit. B's explicit IPv6 TCP dials were refused
   and neither direction could read after manual trust. This does not
@@ -103,9 +107,9 @@ use no DHT or mDNS. Each check passed three times on Windows and three
 times in Ubuntu with race instrumentation. Passing a negative test
 means the expected refusal occurred.
 
-- [Static relay dialing](../internal/p2p/relay_test.go) established
+- Static relay dialing (`internal/p2p/relay_test.go`) established
   TCP to a local circuit-v2 relay. Dialing the target through it failed
-  with `NO_RESERVATION`. The [product helper](../internal/p2p/host.go)
+  with `NO_RESERVATION`. The product helper (`internal/p2p/host.go`)
   calls Connect. It does not request or renew a reservation.
 - A test-only reservation and an explicit circuit address yielded
   `p2p-circuit` in the remote address on both ends, the expected relay
@@ -123,7 +127,7 @@ means the expected refusal occurred.
   This is a controlled route replacement, not automatic failover.
   The entire Windows read test took 560–580 ms, including the negative
   check. No isolated relay throughput measurement was made.
-- [IPv6 loopback](../internal/p2p/ipv6_test.go) with explicitly configured
+- IPv6 loopback (`internal/p2p/ipv6_test.go`) with explicitly configured
   libp2p hosts established TCP on `::1`. Those hosts do not use the
   product listener configuration. This separates platform capability
   from the IPv6-only daemon failure.

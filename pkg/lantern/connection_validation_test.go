@@ -18,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	mocknet "github.com/libp2p/go-libp2p/p2p/net/mock"
+	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
 	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
 	"github.com/multiformats/go-multiaddr"
 	"github.com/multiformats/go-multistream"
@@ -37,11 +38,37 @@ func newProbeMockPair(t *testing.T) (*Lantern, host.Host, peer.ID) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Stop background Identify pushes before dialing. Mocknet still runs
+	// the initial Identify exchange in both directions on connect.
+	for _, h := range []host.Host{caller, server} {
+		if err := h.(interface{ IDService() identify.IDService }).IDService().Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := net.LinkAll(); err != nil {
 		t.Fatal(err)
 	}
 	caller.Peerstore().AddAddrs(server.ID(), server.Addrs(), time.Minute)
 	return &Lantern{node: &p2p.Node{Host: caller}}, server, server.ID()
+}
+
+func resolveProbePair(t *testing.T, ctx context.Context, ln *Lantern, server host.Host) {
+	t.Helper()
+	if _, err := ln.resolvePeer(ctx, server.ID().String()); err != nil {
+		t.Fatal(err)
+	}
+	// Connect waits for local Identify only. The reverse stream can still
+	// look like a transfer while its protocol is being negotiated.
+	conns := server.Network().ConnsToPeer(ln.node.Host.ID())
+	if len(conns) != 1 {
+		t.Fatalf("server connections = %d, want 1", len(conns))
+	}
+	ids := server.(interface{ IDService() identify.IDService }).IDService()
+	select {
+	case <-ids.IdentifyWait(conns[0]):
+	case <-ctx.Done():
+		t.Fatalf("waiting for server identify: %v", ctx.Err())
+	}
 }
 
 func countingPingHandler(count *atomic.Int64) network.StreamHandler {
@@ -67,9 +94,7 @@ func TestResolvePeerCachesHealthyConnectionAcrossAddressChanges(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := ln.resolvePeer(ctx, id.String()); err != nil {
-		t.Fatal(err)
-	}
+	resolveProbePair(t, ctx, ln, server)
 	conns := ln.node.Host.Network().ConnsToPeer(id)
 	if len(conns) != 1 {
 		t.Fatalf("connections = %d, want 1", len(conns))
@@ -123,9 +148,7 @@ func TestResolvePeerLeavesActiveStreamConnectionAlone(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := ln.resolvePeer(ctx, id.String()); err != nil {
-		t.Fatal(err)
-	}
+	resolveProbePair(t, ctx, ln, server)
 	conns := ln.node.Host.Network().ConnsToPeer(id)
 	if len(conns) != 1 {
 		t.Fatalf("connections = %d, want 1", len(conns))
@@ -174,9 +197,7 @@ func TestResolvePeerHonorsCanceledProbeWithoutClosingConnection(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := ln.resolvePeer(ctx, id.String()); err != nil {
-		t.Fatal(err)
-	}
+	resolveProbePair(t, ctx, ln, server)
 	conns := ln.node.Host.Network().ConnsToPeer(id)
 	if len(conns) != 1 {
 		t.Fatalf("connections = %d, want 1", len(conns))
@@ -211,6 +232,52 @@ func TestResolvePeerHonorsCanceledProbeWithoutClosingConnection(t *testing.T) {
 	}
 	if got := ln.node.Host.Network().Connectedness(id); got != network.Connected {
 		t.Fatalf("connectedness after canceled probe = %s, want connected", got)
+	}
+}
+
+func TestResolvePeerWaitsForProbeAndKeepsResetConnection(t *testing.T) {
+	ln, server, id := newProbeMockPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resolveProbePair(t, ctx, ln, server)
+	conn := ln.directConnections(id)[0]
+	ln.knownAddrs = func(string) []string { return []string{"/ip4/127.0.0.1/tcp/4001"} }
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	server.SetStreamHandler(pingProtocol, func(s network.Stream) {
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		_ = s.Reset()
+	})
+	result := make(chan error, 1)
+	go func() {
+		_, err := ln.resolvePeer(ctx, id.String())
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waiter, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer stop()
+	if _, err := ln.resolvePeer(waiter, id.String()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiter returned %v, want deadline exceeded", err)
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	var pings atomic.Int64
+	server.SetStreamHandler(pingProtocol, countingPingHandler(&pings))
+	if _, err := ln.resolvePeer(ctx, id.String()); err != nil {
+		t.Fatal(err)
+	}
+	if conn.IsClosed() || pings.Load() != 1 {
+		t.Fatalf("after reset: original closed=%v, follow-up pings=%d", conn.IsClosed(), pings.Load())
 	}
 }
 
@@ -407,7 +474,9 @@ func TestClassifyProbeErrorIsConservative(t *testing.T) {
 		{"resource scope closed", parent, network.ErrResourceScopeClosed, probeInconclusive},
 		{"timeout", parent, context.DeadlineExceeded, probeStale},
 		{"deadline", parent, os.ErrDeadlineExceeded, probeStale},
-		{"eof", parent, io.EOF, probeStale},
+		{"eof", parent, io.EOF, probeInconclusive},
+		{"short reply", parent, io.ErrUnexpectedEOF, probeInconclusive},
+		{"reset", parent, network.ErrReset, probeInconclusive},
 		{"protocol rejected", parent, multistream.ErrNotSupported[protocol.ID]{Protos: []protocol.ID{"x"}}, probeHealthy},
 		{"unrecognized response", parent, multistream.ErrUnrecognizedResponse[protocol.ID]{Actual: "x", Expected: "y"}, probeHealthy},
 		{"parent canceled", canceled, context.DeadlineExceeded, probeCanceled},
@@ -426,12 +495,10 @@ func TestClassifyProbeErrorIsConservative(t *testing.T) {
 }
 
 func TestResolvePeerTreatsUnsupportedPingAsHealthyConnection(t *testing.T) {
-	ln, _, id := newProbeMockPair(t)
+	ln, server, id := newProbeMockPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := ln.resolvePeer(ctx, id.String()); err != nil {
-		t.Fatal(err)
-	}
+	resolveProbePair(t, ctx, ln, server)
 	conns := ln.node.Host.Network().ConnsToPeer(id)
 	if len(conns) != 1 {
 		t.Fatalf("connections = %d, want 1", len(conns))

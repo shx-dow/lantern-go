@@ -284,3 +284,48 @@ func TestStartNodeSetupValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLogSinkFlood(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.log")
+	s, err := newLogSink(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flood := strings.Repeat("0123456789", 5000)
+	stream := flood + "\n" + listeningMarker + "127.0.0.1:43782 (lan_only=true)\n" + flood
+	for _, chunk := range []string{stream, "last message\n"} {
+		if n, err := s.Write([]byte(chunk)); err != nil || n != len(chunk) {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := stream + "last message\n"
+	if got := s.String(); got != tailString(want, 16<<10) {
+		t.Fatalf("incorrect log tail (%d bytes)", len(got))
+	}
+	if got := s.listeningAddr(); got != "127.0.0.1:43782" {
+		t.Fatalf("listener = %q", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != want {
+		t.Fatalf("disk log = %d bytes, %v", len(data), err)
+	}
+}
+
+func TestLogSinkSplitListener(t *testing.T) {
+	line := listeningMarker + "127.0.0.1:43782\n"
+	flood := strings.Repeat("x", 32<<10)
+	for i := 1; i < len(line); i++ {
+		var s logSink
+		s.Write([]byte(flood + line[:i]))
+		if got := s.listeningAddr(); got != "" {
+			t.Fatalf("split %d captured incomplete listener %q", i, got)
+		}
+		s.Write([]byte(line[i:] + flood))
+		if got := s.listeningAddr(); got != "127.0.0.1:43782" {
+			t.Fatalf("split %d listener = %q", i, got)
+		}
+	}
+}

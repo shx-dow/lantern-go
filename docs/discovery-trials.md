@@ -13,19 +13,19 @@ then A reading B. A dash means no successful read.
 
 | Mode | Pairing or address lookup | Time (range) | Reads B / A |
 | --- | --- | ---: | ---: |
-| `dht` reachable IPv4 seed | 3/3 | 96 (56–120) | 20 / 18 |
-| `dht6` reachable IPv6 seed | 3/3 | 97 (76–119) | 14 / 18 |
-| `mixed` closed and open ports for one seed ID | 3/3 | 99 (59–117) | 16 / 17 |
-| `late` seed unblocked about 3 s into pairing | 3/3 | 5,574 (5,563–5,583) | 10 / 12 |
-| `down` seed port rejected throughout | 0/3, no DHT route | 31,123 (31,090–31,125) | — |
-| `none` no seed or static peer | 0/3, provider lookup expired | 31,097 (31,082–31,107) | — |
-| `blocked` seed reachable, peer forwarding rejected | 0/3, dial failed | 5,394 (5,381–5,399) | — |
-| `cached` static IPv4 address supplied to B | 3/3 | 45 (43–62) | 11 / 12 |
-| `discover` mutual manual trust by ID | 3/3 address lookups | 75 (62–95) | 27 / 21 |
+| `dht` reachable IPv4 seed | 3/3 | 96 (56â€“120) | 20 / 18 |
+| `dht6` reachable IPv6 seed | 3/3 | 97 (76â€“119) | 14 / 18 |
+| `mixed` closed and open ports for one seed ID | 3/3 | 99 (59â€“117) | 16 / 17 |
+| `late` seed unblocked about 3 s into pairing | 3/3 | 5,574 (5,563â€“5,583) | 10 / 12 |
+| `down` seed port rejected throughout | 0/3, no DHT route | 31,123 (31,090â€“31,125) | â€” |
+| `none` no seed or static peer | 0/3, provider lookup expired | 31,097 (31,082â€“31,107) | â€” |
+| `blocked` seed reachable, peer forwarding rejected | 0/3, dial failed | 5,394 (5,381â€“5,399) | â€” |
+| `cached` static IPv4 address supplied to B | 3/3 | 45 (43â€“62) | 11 / 12 |
+| `discover` mutual manual trust by ID | 3/3 address lookups | 75 (62â€“95) | 27 / 21 |
 
 The cached control reused the original profiles with no static address
-or seed after restart. The first B read then took 13 ms (13–17) and the
-reverse read 9 ms (8–13). This verifies the saved route at the same
+or seed after restart. The first B read then took 13 ms (13â€“17) and the
+reverse read 9 ms (8â€“13). This verifies the saved route at the same
 address. The second read can reuse the connection. In `discover`, the
 clock includes adding trust on both devices and checking B for A's ID
 and a known address. No invitation was used. All nine negative trials

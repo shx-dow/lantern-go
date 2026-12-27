@@ -266,6 +266,9 @@ func (n *Node) RegisterFSHandler() {
 }
 
 func (n *Node) serveFS(raw network.Stream) {
+	if rejectLimitedPayload(raw) {
+		return
+	}
 	defer raw.Close()
 	remote := raw.Conn().RemotePeer().String()
 
@@ -416,7 +419,7 @@ func (n *Node) ResolveShare(ctx context.Context, pi peer.AddrInfo, code string) 
 	if err := n.Host.Connect(ctx, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	s, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	s, err := n.openPayloadStream(ctx, pi.ID, FSProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}
@@ -1555,7 +1558,7 @@ func (n *Node) openFSStream(ctx context.Context, pi peer.AddrInfo) (network.Stre
 	if err := n.Host.Connect(setup, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	stream, err := n.Host.NewStream(setup, pi.ID, FSProtocolID)
+	stream, err := n.openPayloadStream(setup, pi.ID, FSProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}

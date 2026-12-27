@@ -40,17 +40,6 @@ func nodesByDevice(l *fakeLauncher, deviceName string) []*fakeNode {
 	return out
 }
 
-func parsedSpecs(l *fakeLauncher) []parsedFakeArgs {
-	var out []parsedFakeArgs
-	for _, spec := range l.Specs() {
-		parsed, err := parseFakeArgs(spec.Args)
-		if err == nil {
-			out = append(out, parsed)
-		}
-	}
-	return out
-}
-
 func argValue(args []string, flag string) string {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == flag {

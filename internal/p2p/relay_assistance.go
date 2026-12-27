@@ -50,11 +50,6 @@ func directRelayTransport(addr ma.Multiaddr) bool {
 	if len(addr) < 2 || addr[1].Value() == "0" {
 		return false
 	}
-	for _, part := range addr {
-		switch part.Protocol().Code {
-		case ma.P_CIRCUIT, ma.P_P2P:
-			return false
-		}
-	}
-	return addr[1].Protocol().Code == ma.P_TCP || (addr[1].Protocol().Code == ma.P_UDP && len(addr) > 2 && addr[2].Protocol().Code == ma.P_QUIC_V1)
+	return (len(addr) == 2 && addr[1].Protocol().Code == ma.P_TCP) ||
+		(len(addr) == 3 && addr[1].Protocol().Code == ma.P_UDP && addr[2].Protocol().Code == ma.P_QUIC_V1)
 }

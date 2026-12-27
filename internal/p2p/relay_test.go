@@ -18,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	circuitclient "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	circuitrelay "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
@@ -273,11 +274,6 @@ func TestExplicitReservationCircuitDialObservesTransportAndLimit(t *testing.T) {
 	}
 }
 
-// Verified Lantern filesystem reads over a real circuit first require the
-// test-only limited-connection allowance: unmodified production ReadFS waits
-// for a direct connection and fails while only a relay connection exists.
-// Direct loopback recovery after the relay disappears reads and verifies the
-// whole file without any test-only stream allowance.
 func TestVerifiedFSReadOverCircuitAndDirectRecovery(t *testing.T) {
 	rc := circuitrelay.DefaultResources()
 	rc.Limit = &circuitrelay.RelayLimit{Duration: 30 * time.Second, Data: 32 * 1024}
@@ -297,7 +293,18 @@ func TestVerifiedFSReadOverCircuitAndDirectRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider.SetReadAccess(allowRootsFor([]string{root}, requester.Host.ID().String()))
-	provider.RegisterFSHandler()
+	// Keep the remote side passive so its reset cannot race local refusal.
+	protocols := []protocol.ID{FSProtocolID, ListProtocolID, ProtocolID}
+	for _, proto := range protocols {
+		provider.Host.SetStreamHandler(proto, func(s network.Stream) {
+			defer s.Close()
+			_ = s.SetDeadline(time.Now().Add(2 * time.Second))
+			var b [1]byte
+			if n, _ := s.Read(b[:]); n != 0 {
+				t.Errorf("received request on limited %s stream", proto)
+			}
+		})
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -327,37 +334,43 @@ func TestVerifiedFSReadOverCircuitAndDirectRecovery(t *testing.T) {
 		t.Fatalf("unmodified ReadFS error = %v, want waiting for direct/limited refusal", blockedErr)
 	}
 
-	// Test-only allowance: prove the existing FS protocol and digest verify a
-	// read over the circuit without changing product code.
-	allowedCtx, allowedCancel := context.WithTimeout(
-		network.WithAllowLimitedConn(context.Background(), "test-only: allow Lantern FS over relay circuit"),
-		5*time.Second,
-	)
-	res, err := requester.ReadFSResult(allowedCtx, pi, FSRequest{Op: OpRead, Path: smallPath})
-	allowedCancel()
-	if err != nil {
-		t.Fatalf("test-only allowed circuit read failed: %v", err)
-	}
-	if !bytes.Equal(res.Data, small) {
-		t.Fatalf("circuit read returned %d bytes, want %d", len(res.Data), len(small))
-	}
-	if res.SHA256 != sha256Hex(small) {
-		t.Fatalf("circuit read digest = %q, want %q", res.SHA256, sha256Hex(small))
-	}
-	if !res.EOF || res.Entry == nil || res.Entry.Size != int64(len(small)) {
-		t.Fatalf("circuit read metadata EOF=%v entry=%+v", res.EOF, res.Entry)
+	allowedCtx := network.WithAllowLimitedConn(ctx, "exercise limited payload guards")
+	_, err := requester.ReadFSResult(allowedCtx, pi, FSRequest{Op: OpRead, Path: smallPath})
+	if !errors.Is(err, errLimitedPayload) {
+		t.Fatalf("explicitly allowed circuit read: %v, want local refusal", err)
 	}
 
-	// The relay's data cap cuts a read larger than the limit; it must fail
-	// rather than return unverified or truncated content.
-	largeCtx, largeCancel := context.WithTimeout(
-		network.WithAllowLimitedConn(context.Background(), "test-only: exceed relay data limit"),
-		5*time.Second,
-	)
-	_, _, _, _, largeErr := requester.ReadFS(largeCtx, pi, FSRequest{Op: OpRead, Path: largePath})
-	largeCancel()
-	if largeErr == nil {
-		t.Fatal("read larger than relay data limit unexpectedly succeeded")
+	if _, _, err := requester.WriteFS(allowedCtx, pi, filepath.Join(root, "push.bin"), small, false); !errors.Is(err, errLimitedPayload) {
+		t.Fatalf("push: %v, want local refusal", err)
+	}
+	if _, err := requester.ListRemote(allowedCtx, pi, root); !errors.Is(err, errLimitedPayload) {
+		t.Fatalf("list: %v, want local refusal", err)
+	}
+	if _, err := requester.ResolveShare(allowedCtx, pi, "test-code"); !errors.Is(err, errLimitedPayload) {
+		t.Fatalf("resolve share: %v, want local refusal", err)
+	}
+	if err := requester.receiveFile(allowedCtx, pi, "test-code", t.TempDir(), nil); !errors.Is(err, errLimitedPayload) {
+		t.Fatalf("download: %v, want local refusal", err)
+	}
+
+	// Bypass the outbound guard. Each handler must reset before receiving a request.
+	provider.RegisterFSHandler()
+	provider.RegisterListHandler()
+	provider.Host.SetStreamHandler(ProtocolID, provider.serveShare)
+	for _, proto := range protocols {
+		s, err := requester.Host.NewStream(allowedCtx, pi.ID, proto)
+		if err != nil {
+			t.Fatalf("open raw %s: %v", proto, err)
+		}
+		if err := s.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var b [1]byte
+		_, err = s.Read(b[:])
+		_ = s.Close()
+		if !errors.Is(err, network.ErrReset) {
+			t.Fatalf("%s before request: %v, want reset", proto, err)
+		}
 	}
 
 	// Remove the relay and its circuit connection, then recover with a direct
@@ -384,7 +397,7 @@ func TestVerifiedFSReadOverCircuitAndDirectRecovery(t *testing.T) {
 
 	directCtx, directCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer directCancel()
-	res, err = requester.ReadFSResult(directCtx, added[0], FSRequest{Op: OpRead, Path: largePath})
+	res, err := requester.ReadFSResult(directCtx, added[0], FSRequest{Op: OpRead, Path: largePath})
 	if err != nil {
 		t.Fatalf("direct recovery read failed: %v", err)
 	}

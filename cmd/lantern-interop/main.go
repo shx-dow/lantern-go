@@ -100,9 +100,19 @@ func verify(dir, role string, long bool) error {
 		if !ok || !e.Type().IsRegular() {
 			return fmt.Errorf("unexpected or non-regular file: %s", rel)
 		}
-		if got, err := os.ReadFile(p); err != nil {
+		f, err := os.Open(p)
+		if err != nil {
 			return err
-		} else if sha256.Sum256(got) != sha256.Sum256(want) {
+		}
+		defer f.Close()
+		got, err := io.ReadAll(io.LimitReader(f, int64(len(want))+1))
+		if err != nil {
+			return err
+		}
+		if len(got) > len(want) {
+			return fmt.Errorf("oversized file: %s", rel)
+		}
+		if sha256.Sum256(got) != sha256.Sum256(want) {
 			return fmt.Errorf("sha256 mismatch: %s", rel)
 		}
 		found++

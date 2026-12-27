@@ -53,6 +53,11 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 	ctx, cancel := context.WithTimeout(ctx, resolutionTimeout)
 	defer cancel()
 	if len(l.directConnections(id)) != 0 {
+		release, err := l.beginValidation(ctx, id)
+		if err != nil {
+			return peer.AddrInfo{}, err
+		}
+		defer release()
 		snapshot := l.connectionSnapshot(id)
 		if l.validatedRecently(id, snapshot) {
 			return host.Peerstore().PeerInfo(id), nil

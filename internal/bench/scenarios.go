@@ -253,7 +253,7 @@ func runStartupScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome,
 	if st.DeviceName != "bench-startup" {
 		return out, fail("startup", FailVerification, "daemon device name = %q, want %q", st.DeviceName, "bench-startup")
 	}
-	logAddr := parseListeningAddr(node.logs())
+	logAddr := node.sink.listeningAddr()
 	if logAddr == "" {
 		return out, fail("startup", FailVerification, "daemon log did not include a listening HTTP address")
 	}

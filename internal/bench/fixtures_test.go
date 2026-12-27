@@ -197,13 +197,14 @@ func TestResidualDetectionAndPaths(t *testing.T) {
 		t.Fatal("lanternResiduals missing dir should error")
 	}
 
-	if deriveSeed(1, "a", "b") != deriveSeed(1, "a", "b") {
+	seed := deriveSeed(1, "a", "b")
+	if deriveSeed(1, "a", "b") != seed {
 		t.Fatal("deriveSeed is not deterministic")
 	}
-	if deriveSeed(1, "a", "b") == deriveSeed(2, "a", "b") {
+	if seed == deriveSeed(2, "a", "b") {
 		t.Fatal("deriveSeed ignored base seed")
 	}
-	if deriveSeed(1, "a", "b") == deriveSeed(1, "ab") {
+	if seed == deriveSeed(1, "ab") {
 		t.Fatal("deriveSeed did not separate arguments")
 	}
 

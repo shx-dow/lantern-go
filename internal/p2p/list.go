@@ -184,6 +184,9 @@ func (n *Node) RegisterListHandler() {
 }
 
 func (n *Node) serveList(s network.Stream) {
+	if rejectLimitedPayload(s) {
+		return
+	}
 	defer s.Close()
 	remote := s.Conn().RemotePeer().String()
 
@@ -225,7 +228,7 @@ func (n *Node) ListRemote(ctx context.Context, pi peer.AddrInfo, dir string) ([]
 	if err := n.Host.Connect(ctx, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	s, err := n.Host.NewStream(ctx, pi.ID, ListProtocolID)
+	s, err := n.openPayloadStream(ctx, pi.ID, ListProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}

@@ -195,21 +195,45 @@ not exhaust case collisions, Unicode normalization or reserved names.
 
 ### Rehearse an upgrade independently
 
-Use new disposable roots. Build the fixture tool from the current
-checkout. Export the older source into an empty build directory, then
-build the older executable there. Run these commands from the repository root and
-keep the two executables distinct.
+Follow [host preparation](#prepare-both-hosts) with new disposable
+roots. Return to the repository root in the same shell, keeping `root`
+set to the new profile directory. Stop on any failure. Keep the source
+archive and older binary inside a fresh subdirectory of that profile.
+
+Linux or macOS
 
 ```sh
-git archive -o beta.tar v0.1.0-beta.1
-mkdir OLD_BUILD
-tar -xf beta.tar -C OLD_BUILD
-cd OLD_BUILD
-go build -buildvcs=false -o ../lantern-old ./cmd/lantern
+(
+  set -eu
+  build=$(mktemp -d "${root:?}/upgrade.XXXXXXXX")
+  git archive -o "$build/beta.tar" v0.1.0-beta.1
+  mkdir "$build/src"
+  tar -xf "$build/beta.tar" -C "$build/src"
+  cd "$build/src"
+  go build -buildvcs=false -o "$build/lantern-old" ./cmd/lantern
+  ln "$build/lantern-old" "$root/lantern-old"
+)
+if [ "$?" -ne 0 ]; then exit 1; fi
+cd "$root" || exit 1
 ```
 
-On Windows append `.exe` to the output name. Remove the temporary archive and OLD_BUILD after copying the binary. Copy the older binary into the
-profile root alongside the current one. Repeat setup, launch, pairing
+Windows PowerShell 7
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$build = (New-Item -ItemType Directory -Path (Join-Path $root ([guid]::NewGuid()))).FullName
+git archive -o "$build/beta.tar" v0.1.0-beta.1
+if ($LASTEXITCODE) { throw 'Archive failed' }
+New-Item -ItemType Directory -Path "$build/src"
+tar -xf "$build/beta.tar" -C "$build/src"
+if ($LASTEXITCODE) { throw 'Extraction failed' }
+go -C "$build/src" build -buildvcs=false -o "$build/lantern-old.exe" ./cmd/lantern
+if ($LASTEXITCODE) { throw 'Build failed' }
+[IO.File]::Copy("$build/lantern-old.exe", "$root/lantern-old.exe", $false)
+Set-Location -LiteralPath $root
+```
+
+Repeat setup, launch, pairing
 and the A-side grant using `./lantern-old`. Leave the grant on B at read. Record IDs privately
 for equality checks. Stop both foreground daemons with Ctrl+C, wait
 for exit, then run only the daemon command with the current build and

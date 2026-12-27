@@ -305,12 +305,11 @@ func (d *Daemon) PeerAddrs(peerID string) []string {
 	if d.Trust == nil {
 		return nil
 	}
-	for _, e := range d.Trust.List() {
-		if e.PeerID == peerID {
-			return e.Addrs
-		}
+	e, ok := d.Trust.Get(peerID)
+	if !ok {
+		return nil
 	}
-	return nil
+	return append([]string(nil), e.Addrs...)
 }
 
 // FindPairedPeer resolves a paired device through the rendezvous name the

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 )
@@ -395,8 +396,19 @@ func run(ctx context.Context, cfg Config, opts runOptions) (*Report, error) {
 			return nil, fmt.Errorf("create benchmark work root: %w", err)
 		}
 		createdWorkRoot = true
-	} else if err := os.MkdirAll(workRoot, 0o700); err != nil {
-		return nil, fmt.Errorf("create benchmark work root %s: %w", workRoot, err)
+	}
+	// The daemon splits shared and writable paths on commas.
+	if strings.Contains(workRoot, ",") {
+		err := fmt.Errorf("benchmark work root cannot contain a comma: %q", workRoot)
+		if createdWorkRoot {
+			return nil, errors.Join(err, removeAllRetry(workRoot))
+		}
+		return nil, err
+	}
+	if !createdWorkRoot {
+		if err := os.MkdirAll(workRoot, 0o700); err != nil {
+			return nil, fmt.Errorf("create benchmark work root %s: %w", workRoot, err)
+		}
 	}
 
 	report := &Report{

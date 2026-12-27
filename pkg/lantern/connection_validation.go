@@ -28,6 +28,38 @@ const (
 
 var pingProtocol = protocol.ID(ping.ID)
 
+// A raw ping stream looks like a negotiating transfer. Wait for the previous
+// resolver to finish recovery before inspecting streams or cached validation.
+func (l *Lantern) beginValidation(ctx context.Context, id peer.ID) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		l.mu.Lock()
+		if done := l.validating[id]; done != nil {
+			l.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if l.validating == nil {
+			l.validating = make(map[peer.ID]chan struct{})
+		}
+		done := make(chan struct{})
+		l.validating[id] = done
+		l.mu.Unlock()
+		return func() {
+			l.mu.Lock()
+			delete(l.validating, id)
+			close(done)
+			l.mu.Unlock()
+		}, nil
+	}
+}
+
 type connectionValidation struct {
 	snapshot string
 	at       time.Time
@@ -224,9 +256,7 @@ func classifyProbeError(parent, probeCtx context.Context, err error) probeVerdic
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return probeStale
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, network.ErrReset) || errors.Is(err, net.ErrClosed) {
-		return probeStale
-	}
+	// EOF or a reset can affect only the ping stream. directConnections
+	// independently filters transports that actually closed.
 	return probeInconclusive
 }

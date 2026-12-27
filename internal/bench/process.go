@@ -72,11 +72,15 @@ func (p *execProcess) Kill() error {
 	return err
 }
 
-// logSink captures a daemon's stdout and stderr in memory and, when a file is
-// configured, on disk as well. The in-memory copy is what failures report.
+const logTailSize = 16 << 10
+const listeningMarker = "lantern daemon listening on http://"
+
+// logSink keeps the failure tail in memory and writes the full stream to disk.
 type logSink struct {
 	mu   sync.Mutex
-	buf  bytes.Buffer
+	buf  [logTailSize]byte
+	size int
+	addr string
 	file *os.File
 }
 
@@ -91,7 +95,35 @@ func newLogSink(path string) (*logSink, error) {
 func (s *logSink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.buf.Write(p)
+	// Scan before eviction, even when a single write exceeds the entire tail.
+	for remaining := p; len(remaining) > 0; {
+		n := min(len(remaining), logTailSize/2)
+		keep := min(s.size, logTailSize-n)
+		copy(s.buf[:keep], s.buf[s.size-keep:s.size])
+		copy(s.buf[keep:], remaining[:n])
+		s.size = keep + n
+		remaining = remaining[n:]
+		if s.addr == "" {
+			// Include enough overlap for a split marker and loopback host:port.
+			window := s.buf[max(0, keep-128):s.size]
+			for {
+				i := bytes.Index(window, []byte(listeningMarker))
+				if i < 0 {
+					break
+				}
+				rest := window[i+len(listeningMarker):]
+				end := bytes.IndexAny(rest, " \t\r\n")
+				if end < 0 {
+					break
+				}
+				if addr := parseListeningAddr(string(window[i : i+len(listeningMarker)+end])); addr != "" {
+					s.addr = addr
+					break
+				}
+				window = rest[end:]
+			}
+		}
+	}
 	if s.file != nil {
 		if _, err := s.file.Write(p); err != nil {
 			return len(p), nil
@@ -103,7 +135,13 @@ func (s *logSink) Write(p []byte) (int, error) {
 func (s *logSink) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.buf.String()
+	return string(s.buf[:s.size])
+}
+
+func (s *logSink) listeningAddr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addr
 }
 
 func (s *logSink) Close() error {
@@ -428,7 +466,7 @@ func (e *scenarioEnv) waitReady(ctx context.Context, node *daemonNode) error {
 		default:
 		}
 		if node.api == nil {
-			if addr := parseListeningAddr(node.sink.String()); addr != "" {
+			if addr := node.sink.listeningAddr(); addr != "" {
 				node.api = newAPI("http://"+addr, node.profile.Token)
 			}
 		}
@@ -466,12 +504,11 @@ func (e *scenarioEnv) waitReady(ctx context.Context, node *daemonNode) error {
 }
 
 func parseListeningAddr(logs string) string {
-	const marker = "lantern daemon listening on http://"
-	idx := strings.Index(logs, marker)
+	idx := strings.Index(logs, listeningMarker)
 	if idx < 0 {
 		return ""
 	}
-	rest := logs[idx+len(marker):]
+	rest := logs[idx+len(listeningMarker):]
 	end := strings.IndexAny(rest, " \t\r\n")
 	if end >= 0 {
 		rest = rest[:end]
