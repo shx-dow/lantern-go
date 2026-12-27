@@ -633,6 +633,8 @@ type PeerInfo struct {
 	ID        string   `json:"id"`
 	Addrs     []string `json:"addrs"`
 	Connected bool     `json:"connected"`
+	// ObservedPaths lists live connections by kind, independent of stream selection.
+	ObservedPaths []string `json:"observed_paths,omitempty"`
 }
 
 // Peers lists currently connected peers (excluding self) with their known
@@ -649,7 +651,7 @@ func (d *Daemon) Peers() []PeerInfo {
 		for _, a := range host.Peerstore().Addrs(id) {
 			addrs = append(addrs, a.String())
 		}
-		out = append(out, PeerInfo{ID: id.String(), Addrs: addrs, Connected: true})
+		out = append(out, PeerInfo{ID: id.String(), Addrs: addrs, Connected: true, ObservedPaths: observedPaths(host.Network().ConnsToPeer(id))})
 	}
 	return out
 }

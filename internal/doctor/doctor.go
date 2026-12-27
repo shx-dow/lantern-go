@@ -652,37 +652,50 @@ func checkDevices(ctx context.Context, client *lanternclient.Client, probe bool)
 		}
 	}
 
-	bad := 0
-	var details []string
+	var missing, failed, limited bool
+	var details, fixes []string
 	for _, d := range devices {
 		name := orDash(d.Alias)
+		var detail string
 		switch {
-		// Probed: the dial is the answer, and it is authoritative.
 		case d.Reachable != nil && !*d.Reachable:
-			bad++
-			details = append(details, fmt.Sprintf("%s unreachable (%s)", name, orDash(d.Error)))
+			failed = true
+			detail = fmt.Sprintf("%s unreachable (probe failed: %s)", name, orDash(d.Error))
+			if !d.Online && len(d.ObservedPaths) == 0 && d.KnownAddresses == 0 {
+				missing = true
+				detail += ", no known address"
+			}
 		case d.Reachable != nil:
-			details = append(details, fmt.Sprintf("%s reachable", name))
-		// Not probed: no address at all is the failure mode that matters. An
-		// address with no live connection is not one, because connections
-		// happen on demand and an idle device is the expected state.
-		case d.KnownAddresses == 0:
-			bad++
-			details = append(details, fmt.Sprintf("%s has no known address yet", name))
-		case d.Online:
-			details = append(details, fmt.Sprintf("%s online", name))
+			detail = name + " probe succeeded"
+		case d.Online || len(d.ObservedPaths) > 0:
+			detail = name + " online"
+		case d.KnownAddresses > 0:
+			detail = fmt.Sprintf("%s idle (%d addresses, dials on demand)", name, d.KnownAddresses)
 		default:
-			details = append(details, fmt.Sprintf("%s idle (%d addresses, dials on demand)", name, d.KnownAddresses))
+			missing = true
+			detail = name + " has no known address yet"
 		}
+		if len(d.ObservedPaths) > 0 {
+			detail += " (connections: " + strings.Join(d.ObservedPaths, ", ") + ")"
+			if len(d.ObservedPaths) == 1 && d.ObservedPaths[0] == "limited-circuit" {
+				limited = true
+				detail += " coordination only"
+			}
+		}
+		details = append(details, detail)
 	}
-	c := Check{
-		Name:   "paired-devices",
-		Status: Pass,
-		Detail: strings.Join(details, "; "),
+	if failed {
+		fixes = append(fixes, "Confirm the remote daemon is running and check its current port and firewall rules.")
 	}
-	if bad > 0 {
+	if limited {
+		fixes = append(fixes, "For transfers, establish a direct connection on a shared network or allow the peer's TCP or QUIC (UDP) port.")
+	}
+	if missing {
+		fixes = append(fixes, "Check LAN discovery or supply the peer's current address with lantern daemon --peer /ip4/<other-device-ip>/tcp/<port>/p2p/<peer-id>")
+	}
+	c := Check{Name: "paired-devices", Status: Pass, Detail: strings.Join(details, "; "), Fix: strings.Join(fixes, " ")}
+	if len(fixes) > 0 {
 		c.Status = Warn
-		c.Fix = "lantern daemon --peer /ip4/<other-device-ip>/tcp/<port>/p2p/<peer-id>   # and confirm the other device's daemon is running"
 	}
 	return c
 }

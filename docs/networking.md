@@ -26,6 +26,36 @@ It does not reserve a circuit or guarantee that files can cross it.
 For a device with a reachable IPv4 or IPv6 listener, use a verified
 [static peer](#static-peers) when discovery alone is insufficient.
 
+## Optional relay assistance
+
+Use a relay you trust that supports libp2p circuit v2. Replace the
+example address and ID with the operator's verified values.
+
+```sh
+lantern daemon --relay /ip4/192.0.2.1/tcp/4001/p2p/RELAY_ID --relay-assist
+```
+
+The flag opts this daemon into automatic reservations using the configured
+relays. It needs at least one direct relay address. The relay must accept
+reservations and its advertised address must be usable by the other peer.
+Automatic reservations depend on reachability detection. Without an
+AutoNAT observer, the daemon may never publish a circuit address.
+The operator can observe connection metadata and traffic volume. A relay
+can refuse a reservation or place limits on a circuit. Lantern does not
+supply a public relay. This option does not change public DHT settings.
+
+A circuit can help peers coordinate a direct connection. Paired file
+operations wait for a direct connection and can fail if neither peer can
+establish one. Keep a discovery path or a verified peer address available.
+The daemon does not retry a file operation just because a new route opens.
+
+Use `lantern discover --json` or `lantern doctor --probe-peers` to inspect
+connections. The optional `observed_paths` array lists open connections
+at sampling time. `direct-tcp` and `direct-quic` describe direct transports.
+`circuit` and `limited-circuit` indicate relay connections. More than one
+can be open. This snapshot cannot identify the stream used by a past
+transfer. A saved address alone does not produce an observation.
+
 ## When pairing cannot find a device
 
 A bootstrap peer introduces devices to the DHT. It does not forward
