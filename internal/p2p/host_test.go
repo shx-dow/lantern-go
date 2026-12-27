@@ -23,8 +23,13 @@ func TestListenOnLoopbackBindsTCPAndQUICLocally(t *testing.T) {
 
 	var tcp, quic bool
 	for _, addr := range n.Host.Network().ListenAddresses() {
-		ip, err := addr.ValueForProtocol(multiaddr.P_IP4)
-		if err != nil || ip != "127.0.0.1" {
+		ip4, err4 := addr.ValueForProtocol(multiaddr.P_IP4)
+		ip6, err6 := addr.ValueForProtocol(multiaddr.P_IP6)
+		if err4 != nil && err6 != nil {
+			t.Errorf("expected an IP listener, got %s", addr)
+		} else if err4 == nil && ip4 != "127.0.0.1" {
+			t.Errorf("expected a localhost listener, got %s", addr)
+		} else if err6 == nil && ip6 != "::1" {
 			t.Errorf("expected a localhost listener, got %s", addr)
 		}
 		if _, err := addr.ValueForProtocol(multiaddr.P_TCP); err == nil {

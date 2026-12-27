@@ -91,6 +91,7 @@ func (n *Node) ClearLocal(code string) {
 
 // Discovery timing policy for DHT advertisement and lookup.
 const (
+	customSeedRetryInterval   = 5 * time.Second
 	advertiseInterval         = time.Hour
 	advertiseRetryInterval    = 30 * time.Second
 	maxAdvertiseRetryInterval = 10 * time.Minute
@@ -127,6 +128,25 @@ func (n *Node) seedLAN(ctx context.Context, tried map[peer.ID]bool) {
 	}
 }
 
+func (n *Node) missingCustomRoute() bool {
+	return n.customSeeds && n.DHT != nil && n.DHT.RoutingTable().Size() == 0
+}
+
+// Share the cooldown across concurrent lookups and advertisements.
+// Bootstrap schedules asynchronous work and does not confirm a route.
+func (n *Node) retryBootstrap(ctx context.Context) {
+	if ctx.Err() != nil || !n.missingCustomRoute() {
+		return
+	}
+	n.bootstrapMu.Lock()
+	defer n.bootstrapMu.Unlock()
+	if time.Now().Before(n.nextBootstrap) || ctx.Err() != nil {
+		return
+	}
+	n.nextBootstrap = time.Now().Add(customSeedRetryInterval)
+	_ = n.DHT.Bootstrap(ctx)
+}
+
 // Advertise re-provides code on the DHT until ctx ends, refreshing on
 // advertiseInterval. Provide failures are best-effort: the share stays up
 // for mDNS and local discovery (late joiners), retrying with backoff
@@ -137,12 +157,17 @@ func (n *Node) Advertise(ctx context.Context, code string) error {
 	ticker := time.NewTicker(advertiseInterval)
 	defer ticker.Stop()
 
-	backoff := advertiseRetryInterval
+	initial := advertiseRetryInterval
+	if n.customSeeds {
+		initial = customSeedRetryInterval
+	}
+	backoff := initial
 	for {
 		if err := n.DHT.Provide(ctx, c, true); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			n.retryBootstrap(ctx)
 			fmt.Fprintf(os.Stderr, "lantern: DHT provide failed (retrying): %v\n", err)
 			select {
 			case <-time.After(backoff):
@@ -155,7 +180,7 @@ func (n *Node) Advertise(ctx context.Context, code string) error {
 			}
 			continue
 		}
-		backoff = advertiseRetryInterval
+		backoff = initial
 
 		select {
 		case <-ticker.C:
@@ -203,6 +228,7 @@ func (n *Node) discover(ctx context.Context, code string, keepLocal bool) (peer.
 		var peers []peer.AddrInfo
 		if n.DHT != nil {
 			if ctx.Err() == nil {
+				n.retryBootstrap(ctx)
 				n.seedLAN(ctx, tried)
 			}
 			dhtCtx, dhtCancel := context.WithTimeout(ctx, dhtLookupTimeout)

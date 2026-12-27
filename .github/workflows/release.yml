@@ -235,6 +235,14 @@ jobs:
             docs/configuration.md \
             docs/troubleshooting.md \
             docs/networking.md \
+            docs/cross-network.md \
+            docs/dual-stack.md \
+            docs/discovery-trials.md \
+            docs/connectivity-validation.md \
+            docs/cross-network-lab.md \
+            docs/two-nat-lab.md \
+            docs/interoperability.md \
+            docs/reliability-baseline.md \
             docs/cli.md \
             "$stage/docs/"
           cp api/openapi.yaml "$stage/api/"
@@ -328,8 +336,7 @@ jobs:
             find "$tmp" -mindepth 1 -maxdepth 1
             exit 1
           fi
-          # The README links to these by relative path. A download that cannot
-          # follow them is not the documentation the repository publishes.
+          # Include the README's direct and transitive documentation links.
           for f in \
             README.md LICENSE SECURITY.md api/openapi.yaml \
             docs/daemon-api.md \
@@ -341,12 +348,33 @@ jobs:
             docs/configuration.md \
             docs/troubleshooting.md \
             docs/networking.md \
+            docs/cross-network.md \
+            docs/dual-stack.md \
+            docs/discovery-trials.md \
+            docs/connectivity-validation.md \
+            docs/cross-network-lab.md \
+            docs/two-nat-lab.md \
+            docs/interoperability.md \
+            docs/reliability-baseline.md \
             docs/cli.md; do
             if [ ! -f "$top/$f" ]; then
               echo "::error::archive is missing $f"
               exit 1
             fi
           done
+          # Check inline Markdown links against the extracted archive.
+          python3 - "$top" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1]).resolve()
+          for doc in root.rglob("*.md"):
+              content = doc.read_text(encoding="utf-8", errors="replace")
+              for link in re.findall(r"\]\(([^:#?\s)]+\.md)(?=[#?)])", content):
+                  target = (doc.parent / link).resolve()
+                  if not target.is_relative_to(root) or not target.is_file():
+                      sys.exit(f"::error::{doc.relative_to(root)} links to missing archive file {link}")
+          PY
           bin="$(find "$tmp" -type f -name lantern -print -quit)"
           if [ -z "$bin" ]; then
             echo "::error::linux-amd64 archive contains no lantern binary"

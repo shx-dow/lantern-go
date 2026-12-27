@@ -792,3 +792,25 @@ func TestRunReportsRemoteAuthFailure(t *testing.T) {
 		t.Fatalf("remote auth failure should point to the daemon host's token file: %+v", c)
 	}
 }
+
+func TestDeviceObservations(t *testing.T) {
+	for _, tc := range []struct {
+		device      lanternclient.Device
+		warn        bool
+		detail, fix string
+	}{
+		{lanternclient.Device{KnownAddresses: 1}, false, "idle", ""},
+		{lanternclient.Device{}, true, "no known address", "--peer"},
+		{lanternclient.Device{KnownAddresses: 1, Reachable: boolp(false), Error: "dial timeout"}, true, "probe failed: dial timeout", "firewall"},
+		{lanternclient.Device{Online: true, ObservedPaths: []string{"limited-circuit"}, Reachable: boolp(true)}, true, "coordination only", "direct connection"},
+		{lanternclient.Device{Online: true, ObservedPaths: []string{"direct-quic", "limited-circuit"}}, false, "direct-quic", ""},
+	} {
+		s := &stubDaemon{devices: []lanternclient.Device{tc.device}}
+		srv := s.start(t)
+		got := checkDevices(t.Context(), lanternclient.New(srv.URL, "tok"), tc.device.Reachable != nil)
+		srv.Close()
+		if (got.Status == Warn) != tc.warn || !contains(got.Detail, tc.detail) || (tc.warn && !contains(got.Fix, tc.fix)) {
+			t.Errorf("%+v: %+v", tc.device, got)
+		}
+	}
+}

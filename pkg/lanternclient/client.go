@@ -70,6 +70,8 @@ type PeerInfo struct {
 	ID        string   `json:"id"`
 	Addrs     []string `json:"addrs"`
 	Connected bool     `json:"connected"`
+	// ObservedPaths lists live connections by kind, independent of stream selection.
+	ObservedPaths []string `json:"observed_paths,omitempty"`
 }
 
 // TrustEntry is one paired device and what it is allowed to do. Tier is the
@@ -98,8 +100,10 @@ type Device struct {
 	AddedAt        string   `json:"added_at"`
 	Online         bool     `json:"online"`
 	KnownAddresses int      `json:"known_addresses"`
-	Reachable      *bool    `json:"reachable,omitempty"`
-	Error          string   `json:"error,omitempty"`
+	// ObservedPaths lists live connections by kind, independent of stream selection.
+	ObservedPaths []string `json:"observed_paths,omitempty"`
+	Reachable     *bool    `json:"reachable,omitempty"`
+	Error         string   `json:"error,omitempty"`
 }
 
 // APIError is a non-2xx response from the daemon. It carries the status code

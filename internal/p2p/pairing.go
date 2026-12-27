@@ -312,6 +312,13 @@ func (n *Node) openInvitationStream(ctx context.Context, lookupKey string, expec
 
 	pi, err := n.discover(ctx, lookupKey, true)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			hint := "Check that both devices share a discovery path or use --peer with a verified device address."
+			if n.missingCustomRoute() {
+				hint = "No DHT route was found. Check the configured bootstrap addresses or use --peer with a verified device address."
+			}
+			err = fmt.Errorf("%w. %s", err, hint)
+		}
 		return nil, peer.AddrInfo{}, errors.Join(directErr,
 			fmt.Errorf("find the device that minted this invitation (are both devices online?): %w", err))
 	}
@@ -329,7 +336,7 @@ func (n *Node) dialPairStream(ctx context.Context, pi peer.AddrInfo) (network.St
 	ctx, cancel := context.WithTimeout(ctx, fsiOTimeout)
 	defer cancel()
 	if err := n.Host.Connect(ctx, pi); err != nil {
-		return nil, fmt.Errorf("reach the other device: %w", err)
+		return nil, fmt.Errorf("reach the other device: %w. Check the device address, P2P port and firewall", err)
 	}
 	stream, err := n.Host.NewStream(ctx, pi.ID, PairProtocolID)
 	if err != nil {

@@ -281,6 +281,9 @@ func (n *Node) RegisterShareHandler(ctx context.Context, code string, path strin
 }
 
 func (n *Node) serveShare(s network.Stream) {
+	if rejectLimitedPayload(s) {
+		return
+	}
 	defer s.Close()
 
 	// The request arrives before any share code is known, so this read is
@@ -690,7 +693,7 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return fmt.Errorf("connect: %w", err)
 	}
 
-	s, err := n.Host.NewStream(ctx, pi.ID, ProtocolID)
+	s, err := n.openPayloadStream(ctx, pi.ID, ProtocolID)
 	if err != nil {
 		return fmt.Errorf("open stream: %w", err)
 	}

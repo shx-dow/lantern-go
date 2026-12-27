@@ -58,6 +58,7 @@ Flags:
   --lan                       LAN-only: no public DHT bootstraps (default true)
   --no-lan                    use the global DHT instead
   --bootstrap string          comma-separated bootstrap multiaddrs
+  --relay-assist              reserve circuits automatically via configured relays
   --relay string              comma-separated static relay multiaddrs
   --peer string               comma-separated full peer multiaddrs (/p2p/<id>)
                               for devices discovery cannot introduce (WSL2,
@@ -118,6 +119,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 		deviceName  = fs.String("device-name", "", "human alias for this device (default config device_name or OS hostname)")
 		sharedDirs  = fs.String("shared-dirs", "", "comma-separated dirs exposed via GET /v1/files (default config shared_dirs)")
 		bootstrapF  = fs.String("bootstrap", "", "comma-separated bootstrap multiaddrs (default config bootstrap_peers; 'none' = LAN-only)")
+		relayAssist = fs.Bool("relay-assist", false, "reserve circuits automatically via configured relays")
 		relayF      = fs.String("relay", "", "comma-separated static relay multiaddrs for NAT traversal (default config relay_addrs)")
 		peerF       = fs.String("peer", "", "comma-separated full peer multiaddrs ending in /p2p/<peer-id> (default config peer_addrs)")
 		allowWrite  = fs.Bool("allow-writes", false, "let paired devices write files into shared-dirs (default: this device is read-only)")
@@ -221,7 +223,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	defer listener.Close()
 	httpAddr := listener.Addr().String()
 
-	ln, err := lantern.New(lantern.Config{LoopbackOnly: localPeers, Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, StaticPeers: r.PeerAddrs})
+	ln, err := lantern.New(lantern.Config{LoopbackOnly: localPeers, Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, RelayAssist: *relayAssist, StaticPeers: r.PeerAddrs})
 	if err != nil {
 		return fmt.Errorf("init p2p: %w", err)
 	}

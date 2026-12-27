@@ -294,6 +294,8 @@ type deviceInfo struct {
 	AddedAt       string   `json:"added_at,omitempty"`
 	Online        bool     `json:"online"`
 	Addresses     int      `json:"known_addresses"`
+	// ObservedPaths lists live connections by kind, independent of stream selection.
+	ObservedPaths []string `json:"observed_paths,omitempty"`
 	Reachable     *bool    `json:"reachable,omitempty"`
 	Error         string   `json:"error,omitempty"`
 }
@@ -348,9 +350,11 @@ func (h *Handler) getDevices(w http.ResponseWriter, r *http.Request) {
 	out := make([]deviceInfo, 0, len(entries))
 	for i, e := range entries {
 		addrs := 0
+		var paths []string
 		if node != nil && node.Host != nil {
 			if id, err := peer.Decode(e.PeerID); err == nil {
 				addrs = len(node.Host.Peerstore().Addrs(id))
+				paths = observedPaths(node.Host.Network().ConnsToPeer(id))
 			}
 		}
 		info := deviceInfo{
@@ -361,6 +365,7 @@ func (h *Handler) getDevices(w http.ResponseWriter, r *http.Request) {
 			AddedAt:       e.AddedAt,
 			Online:        connected[e.PeerID],
 			Addresses:     addrs,
+			ObservedPaths: paths,
 		}
 		if probe {
 			ok := results[i].ok
