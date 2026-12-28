@@ -47,24 +47,31 @@ type pair struct {
 	cleanup func()
 }
 
+func (p pair) setTier(t *testing.T, tier AccessTier) {
+	t.Helper()
+	if _, err := p.daemon.Trust.Patch(p.paired, TrustPatch{Tier: new(string(tier))}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // readFile asks the client to read a path from the serving device.
-func (p pair) readFile(path string) ([]byte, error) {
-	res, err := p.client.ReadRemote(pushCtx(), p.server, path, 0, 0)
+func (p pair) readFile(t *testing.T, path string) ([]byte, error) {
+	res, err := p.client.ReadRemote(pushCtx(t), p.server, path, 0, 0)
 	return res.Data, err
 }
 
 // push asks the client to write content onto the serving device.
-func (p pair) push(remotePath, content string) error {
-	_, err := p.client.PushRemote(pushCtx(), p.server, remotePath, []byte(content), false)
+func (p pair) push(t *testing.T, remotePath, content string) error {
+	_, err := p.client.PushRemote(pushCtx(t), p.server, remotePath, []byte(content), false)
 	return err
 }
 
-func pushCtx() context.Context {
+func pushCtx(t *testing.T) context.Context {
 	// Well past the 5 seconds the swarm would otherwise allow for a private
 	// address, so a slow handshake is not reported as a broken connection.
 	// A stuck call still ends the test rather than hanging it.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	_ = cancel
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
 	return ctx
 }
 
@@ -175,7 +182,7 @@ func TestPairedDeviceDefaultsToReadOnly(t *testing.T) {
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
 
-	got, err := p.readFile(filepath.Join(root, "notes.txt"))
+	got, err := p.readFile(t, filepath.Join(root, "notes.txt"))
 	if err != nil {
 		t.Fatalf("a device paired at the default tier must be able to read: %v", err)
 	}
@@ -183,7 +190,7 @@ func TestPairedDeviceDefaultsToReadOnly(t *testing.T) {
 		t.Fatalf("read returned %q", got)
 	}
 
-	err = p.push("payload.txt", "injected")
+	err = p.push(t, "payload.txt", "injected")
 	if err == nil {
 		t.Fatal("a device paired at the default tier must not be able to write")
 	}
@@ -200,10 +207,8 @@ func TestRaisingTierGrantsWrite(t *testing.T) {
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.push("payload.txt", "now allowed"); err != nil {
+	p.setTier(t, TierReadWrite)
+	if err := p.push(t, "payload.txt", "now allowed"); err != nil {
 		t.Fatalf("a device at read-write must be able to write: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "payload.txt"))
@@ -218,22 +223,18 @@ func TestLoweringTierRevokesWrite(t *testing.T) {
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
+	p.setTier(t, TierReadWrite)
+	if err := p.push(t, "first.txt", "allowed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.push("first.txt", "allowed"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierRead)); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.push("second.txt", "refused"); err == nil {
+	p.setTier(t, TierRead)
+	if err := p.push(t, "second.txt", "refused"); err == nil {
 		t.Fatal("lowering the tier must revoke write access without a restart")
 	}
 	mustNotExist(t, filepath.Join(root, "second.txt"))
 
 	// Overwrite consent cannot substitute for the receiver's write grant.
-	_, err := p.client.PushRemote(pushCtx(), p.server, "first.txt", []byte("replacement"), true)
+	_, err := p.client.PushRemote(pushCtx(t), p.server, "first.txt", []byte("replacement"), true)
 	if err == nil || !strings.Contains(err.Error(), string(TierRead)) {
 		t.Fatalf("expected a tier refusal for overwrite after downgrade, got %v", err)
 	}
@@ -259,13 +260,7 @@ func TestRevokeDuringPush(t *testing.T) {
 			root := t.TempDir()
 			p := tierPair(t, root, []string{root}, true)
 			defer p.cleanup()
-			setTier := func(tier AccessTier) {
-				t.Helper()
-				if _, err := p.daemon.Trust.SetTier(p.paired, string(tier)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			setTier(TierReadWrite)
+			p.setTier(t, TierReadWrite)
 			push := p.client.PushStreamRemote
 			target := filepath.Join(root, "target")
 			data := []byte("replacement")
@@ -287,11 +282,11 @@ func TestRevokeDuringPush(t *testing.T) {
 			}
 			writeAt(t, target, "original")
 			body := io.MultiReader(bytes.NewReader(data[:1]), changeDuringPush(func() {
-				setTier(TierRead)
-				setTier(TierReadWrite)
+				p.setTier(t, TierRead)
+				p.setTier(t, TierReadWrite)
 			}), bytes.NewReader(data[1:]))
 			digest := fmt.Sprintf("%x", sha256.Sum256(data))
-			_, err := push(pushCtx(), p.server, "target", int64(len(data)), digest, body, true)
+			_, err := push(pushCtx(t), p.server, "target", int64(len(data)), digest, body, true)
 			if err == nil || !strings.Contains(err.Error(), "write permission revoked") {
 				t.Fatalf("expected revocation, got %v", err)
 			}
@@ -301,7 +296,7 @@ func TestRevokeDuringPush(t *testing.T) {
 			if tree {
 				mustNotExist(t, filepath.Join(root, "target", "new.txt"))
 			}
-			if _, err := push(pushCtx(), p.server, "target", int64(len(data)), digest, bytes.NewReader(data), true); err != nil {
+			if _, err := push(pushCtx(t), p.server, "target", int64(len(data)), digest, bytes.NewReader(data), true); err != nil {
 				t.Fatalf("fresh transfer after regrant: %v", err)
 			}
 		})
@@ -316,13 +311,11 @@ func TestTierNoneRefusesBothPaths(t *testing.T) {
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierNone)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.readFile(filepath.Join(root, "secret.txt")); err == nil {
+	p.setTier(t, TierNone)
+	if _, err := p.readFile(t, filepath.Join(root, "secret.txt")); err == nil {
 		t.Fatal("a device at tier none must not be able to read")
 	}
-	if err := p.push("payload.txt", "x"); err == nil {
+	if err := p.push(t, "payload.txt", "x"); err == nil {
 		t.Fatal("a device at tier none must not be able to write")
 	}
 	if !p.daemon.Trust.Trusted(p.paired) {
@@ -335,11 +328,9 @@ func TestDeviceWriteGateStillApplies(t *testing.T) {
 	root := t.TempDir()
 	p := tierPair(t, root, []string{root}, false)
 	defer p.cleanup()
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 
-	err := p.push("payload.txt", "x")
+	err := p.push(t, "payload.txt", "x")
 	if err == nil {
 		t.Fatal("a device started without --allow-writes must refuse every write")
 	}
@@ -359,18 +350,16 @@ func TestPerPeerRootsConfineWrites(t *testing.T) {
 	p := tierPair(t, root, []string{inbox, elsewhere}, true)
 	defer p.cleanup()
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.daemon.Trust.SetWritableRoots(p.paired, []string{inbox}, p.daemon.WritableRoots); err != nil {
+	p.setTier(t, TierReadWrite)
+	if _, err := p.daemon.Trust.Patch(p.paired, TrustPatch{WritableRoots: []string{inbox}}, p.daemon.WritableRoots); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := p.push(filepath.Join(inbox, "ok.txt"), "confined"); err != nil {
+	if err := p.push(t, filepath.Join(inbox, "ok.txt"), "confined"); err != nil {
 		t.Fatalf("a write inside the peer's own roots must be allowed: %v", err)
 	}
 
-	err := p.push(filepath.Join(elsewhere, "nope.txt"), "refused")
+	err := p.push(t, filepath.Join(elsewhere, "nope.txt"), "refused")
 	if err == nil {
 		t.Fatal("a write outside the peer's own roots must be refused, even though the device allows it")
 	}
@@ -385,15 +374,13 @@ func TestUnpairedDeviceRefusedWithoutConfigLeak(t *testing.T) {
 
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 
 	stranger := "12D3KooWSomeUnpairedPeerIDThatIsNotPairedAtAll"
-	if _, err := p.client.ReadRemote(pushCtx(), stranger, filepath.Join(root, "secret.txt"), 0, 0); err == nil {
+	if _, err := p.client.ReadRemote(pushCtx(t), stranger, filepath.Join(root, "secret.txt"), 0, 0); err == nil {
 		t.Fatal("an unpaired device must not read")
 	}
-	_, err := p.client.PushRemote(pushCtx(), stranger, "payload.txt", []byte("x"), false)
+	_, err := p.client.PushRemote(pushCtx(t), stranger, "payload.txt", []byte("x"), false)
 	if err == nil {
 		t.Fatal("an unpaired device must not write")
 	}
@@ -410,11 +397,9 @@ func TestNoWritableRootsIsRefusedDistinctly(t *testing.T) {
 	root := t.TempDir()
 	p := tierPair(t, root, nil, true)
 	defer p.cleanup()
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 
-	err := p.push("payload.txt", "x")
+	err := p.push(t, "payload.txt", "x")
 	if err == nil {
 		t.Fatal("a device with no writable roots must refuse")
 	}
@@ -436,9 +421,7 @@ func TestWritePolicyForIsPerPeer(t *testing.T) {
 		t.Fatal("a read-only device must get no write policy")
 	}
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 	pol, err := p.daemon.WritePolicyFor(p.paired)
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +430,7 @@ func TestWritePolicyForIsPerPeer(t *testing.T) {
 		t.Errorf("roots = %v, want the device's", pol.Roots)
 	}
 
-	if _, err := p.daemon.Trust.SetWritableRoots(p.paired, []string{inbox}, p.daemon.WritableRoots); err != nil {
+	if _, err := p.daemon.Trust.Patch(p.paired, TrustPatch{WritableRoots: []string{inbox}}, p.daemon.WritableRoots); err != nil {
 		t.Fatal(err)
 	}
 	pol, err = p.daemon.WritePolicyFor(p.paired)
@@ -474,9 +457,7 @@ func TestTierSurvivesRestartOnTheWire(t *testing.T) {
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
 
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 	// Re-read the store from disk, as a restart would. NewTrustStore takes the
 	// directory, not the file.
 	reopened, err := NewTrustStore(filepath.Dir(p.daemon.Trust.path))
@@ -485,11 +466,11 @@ func TestTierSurvivesRestartOnTheWire(t *testing.T) {
 	}
 	p.daemon.Trust = reopened
 
-	got, err := p.readFile(filepath.Join(root, "notes.txt"))
+	got, err := p.readFile(t, filepath.Join(root, "notes.txt"))
 	if err != nil || string(got) != "still readable" {
 		t.Fatalf("a tier must survive a restart: %q %v", got, err)
 	}
-	if err := p.push("after-restart.txt", "still writable"); err != nil {
+	if err := p.push(t, "after-restart.txt", "still writable"); err != nil {
 		t.Fatalf("write access must survive a restart: %v", err)
 	}
 }

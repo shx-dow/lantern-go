@@ -98,9 +98,7 @@ func TestPushByPeerIDWithoutALocalPairing(t *testing.T) {
 	root := t.TempDir()
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 
 	// The sender's own trust store is empty: it has not paired the receiver.
 	senderTrust, err := NewTrustStore(t.TempDir())
