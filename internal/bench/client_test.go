@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 type capturedRequest struct {
@@ -328,7 +330,7 @@ func TestAPIClientShareFetchTransferPushRoutes(t *testing.T) {
 	if err := api.CancelTransfer(ctx, "code-1"); err != nil {
 		t.Fatalf("CancelTransfer: %v", err)
 	}
-	res, err := api.Push(ctx, "server-peer", "/tmp/source", "/tmp/remote", true)
+	res, err := lanternclient.New(cs.srv.URL, "tok").PushContext(ctx, "server-peer", "/tmp/source", "/tmp/remote", true)
 	if err != nil {
 		t.Fatalf("Push: %v", err)
 	}

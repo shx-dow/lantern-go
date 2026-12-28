@@ -212,7 +212,7 @@ func fail(stage, kind, format string, args ...any) error {
 	return &scenarioError{Stage: stage, Kind: kind, Message: fmt.Sprintf(format, args...)}
 }
 
-func classifyError(ctx context.Context, stage, kind string, err error) error {
+func classifyError(ctx context.Context, stage string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -223,13 +223,7 @@ func classifyError(ctx context.Context, stage, kind string, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return &scenarioError{Stage: stage, Kind: FailTimeout, Message: err.Error()}
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return &scenarioError{Stage: stage, Kind: FailError, Message: err.Error()}
-	}
-	if kind == "" {
-		kind = FailError
-	}
-	return &scenarioError{Stage: stage, Kind: kind, Message: err.Error()}
+	return &scenarioError{Stage: stage, Kind: FailError, Message: err.Error()}
 }
 
 type scenarioOutcome struct {

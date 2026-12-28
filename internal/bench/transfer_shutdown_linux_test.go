@@ -70,7 +70,7 @@ func TestFetchShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair, err := startStaticPair(ctx, env, nodeSpec{SharedDirs: []string{shared}}, nodeSpec{}, "read", "read")
+	pair, err := startStaticPair(ctx, env, nodeSpec{SharedDirs: []string{shared}}, nodeSpec{}, "read")
 	if err != nil {
 		t.Fatal(err)
 	}
