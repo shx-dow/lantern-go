@@ -118,4 +118,71 @@ func TestLoadOrCreateTokenRefusesALink(t *testing.T) {
 	if _, err := LoadOrCreateToken(dir, ""); err == nil {
 		t.Fatal("a token file that is a symlink must be refused")
 	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateToken(dir, ""); err == nil {
+		t.Fatal("a dangling token link must be refused")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("expected absent link target, got %v", err)
+	}
+}
+
+func TestBlankTokenRegeneratedPrivately(t *testing.T) {
+	dir := t.TempDir()
+	path := TokenPath(dir)
+	if err := os.WriteFile(path, []byte(" \n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	token, err := LoadOrCreateToken(dir, "")
+	if err != nil || len(token) != 64 {
+		t.Fatalf("regenerate blank token: %v", err)
+	}
+	if again, err := LoadOrCreateToken(dir, ""); err != nil || again != token {
+		t.Fatalf("regenerated token did not persist: %v", err)
+	}
+}
+
+func TestBlankTokenPrivateOnFirstLoad(t *testing.T) {
+	posixOnly(t)
+	dir := t.TempDir()
+	path := TokenPath(dir)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateToken(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("regenerated token mode = %o", fi.Mode().Perm())
+	}
+}
+
+func TestUnreadableTokenIsPreserved(t *testing.T) {
+	posixOnly(t)
+	dir := t.TempDir()
+	path := TokenPath(dir)
+	if err := os.WriteFile(path, []byte("existing"), 0200); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !os.IsPermission(err) {
+		t.Skip("requires an account subject to file read permissions")
+	}
+	if _, err := LoadOrCreateToken(dir, ""); err == nil {
+		t.Fatal("expected an error reading the token")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "existing" {
+		t.Fatalf("original token not preserved: %v", err)
+	}
 }
