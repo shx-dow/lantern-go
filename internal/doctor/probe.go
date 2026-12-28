@@ -8,14 +8,9 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/shx-dow/lantern-go/internal/version"
-	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
-// osStat reports dir's existence. It is a variable so tests can describe a
-// machine that has never started a daemon.
-var osStat = func(dir string) (exists bool, err error) {
+func osStat(dir string) (bool, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -24,18 +19,6 @@ var osStat = func(dir string) (exists bool, err error) {
 		return false, err
 	}
 	return info.IsDir(), nil
-}
-
-func versionString() string { return version.Get().Version }
-
-func lanternclientTokenPath() string {
-	return lanternclient.TokenPath()
-}
-
-// asAPIError is errors.As specialised to *APIError, kept separate so the
-// intent reads clearly at each call site.
-func asAPIError(err error, target **lanternclient.APIError) bool {
-	return errors.As(err, target)
 }
 
 const (
