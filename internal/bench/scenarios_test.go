@@ -143,6 +143,12 @@ func TestAllScenariosHermetic(t *testing.T) {
 		if result.StartedAt.IsZero() || result.FinishedAt.IsZero() || result.DurationMS < 0 {
 			t.Errorf("scenario %s has incomplete timestamps: %+v", result.Name, result)
 		}
+		if result.Name == scenarioIdleResources {
+			sampled := result.TimingsMS["server_idle"] + result.TimingsMS["client_idle"]
+			if result.DurationMS < sampled || report.DurationMS < result.DurationMS {
+				t.Errorf("inconsistent elapsed times (ms): sampled=%f idle=%f total=%f", sampled, result.DurationMS, report.DurationMS)
+			}
+		}
 	}
 
 	// Machine-readable report shape round-trips through JSON.
