@@ -60,7 +60,7 @@ func parseLsTarget(arg string) (device, dir string, remote bool) {
 	return device, dir, true
 }
 
-func runLs(c *daemonClient, opts cliOptions) {
+func runLs(c *lanternclient.Client, opts cliOptions) {
 	arg := ""
 	if len(opts.positional) > 0 {
 		arg = opts.positional[0]
@@ -72,7 +72,7 @@ func runLs(c *daemonClient, opts cliOptions) {
 	runLocalFiles(c, opts, arg)
 }
 
-func runLocalFiles(c *daemonClient, opts cliOptions, dir string) {
+func runLocalFiles(c *lanternclient.Client, opts cliOptions, dir string) {
 	files, err := c.Files(dir)
 	if err != nil {
 		fatalCommand(opLocalFiles, opts, err)
@@ -80,7 +80,7 @@ func runLocalFiles(c *daemonClient, opts cliOptions, dir string) {
 	renderFileList(opts, files, dir, true)
 }
 
-func runRemoteFiles(c *daemonClient, opts cliOptions, device, dir string) {
+func runRemoteFiles(c *lanternclient.Client, opts cliOptions, device, dir string) {
 	files, err := c.RemoteFiles(device, dir)
 	if err != nil {
 		fatalCommand(opRemoteFiles, opts, err)

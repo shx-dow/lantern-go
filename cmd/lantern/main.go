@@ -24,20 +24,20 @@ import (
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
-type mdnsFilter struct{}
+type mdnsFilter struct{ w io.Writer }
 
-func (mdnsFilter) Write(p []byte) (int, error) {
+func (f mdnsFilter) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte("[WARN] mdns:")) {
 		return len(p), nil
 	}
-	return os.Stderr.Write(p)
+	return f.w.Write(p)
 }
 
 func init() {
-	log.SetOutput(mdnsFilter{})
+	log.SetOutput(mdnsFilter{w: os.Stderr})
 }
 
-const defaultDaemonURL = "http://127.0.0.1:43782"
+const defaultDaemonURL = lanternclient.DefaultURL
 
 // globalFlagsWithValues are the CLI flags that consume the argument after
 // them. The subcommand scan needs this so `--out daemon send x` is read as a
@@ -611,15 +611,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, defaultHelp)
 }
 
-// daemonRecord aliases the shared client record for compactness.
-type daemonRecord = lanternclient.Record
-
-type daemonClient = lanternclient.Client
-
-func newDaemonClient(base, token string) *daemonClient {
-	return lanternclient.New(base, token)
-}
-
 // resolvedToken applies the flag > environment > token-file precedence once,
 // at the point a daemon client is built.
 func (o cliOptions) resolvedToken() (string, error) {
@@ -647,14 +638,14 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 	if err != nil {
 		fatal(opts.jsonOut, err)
 	}
-	c := newDaemonClient(opts.daemonURL, token)
+	c := lanternclient.New(opts.daemonURL, token)
 	enc := json.NewEncoder(os.Stdout)
 	switch opts.command {
 	case "send":
 		if len(opts.positional) < 1 {
 			fatal(opts.jsonOut, fmt.Errorf("usage: lantern send <path>"))
 		}
-		var rec daemonRecord
+		var rec lanternclient.Record
 		rec, err := c.Share(opts.daemonPath(opts.positional[0]), 0)
 		if err != nil {
 			fatalCommand(opSend, opts, err)
@@ -677,7 +668,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		if len(opts.positional) > 1 && opts.positional[1] != "" {
 			outputDir = opts.positional[1]
 		}
-		var rec daemonRecord
+		var rec lanternclient.Record
 		rec, err := c.Fetch(code, opts.daemonPath(outputDir))
 		if err != nil {
 			fatalCommand(opReceive, opts, err)
@@ -746,7 +737,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		}
 		switch what {
 		case "transfers", "shares":
-			var transfers []daemonRecord
+			var transfers []lanternclient.Record
 			var err error
 			// /v1/shares returns {"shares":[...]}; normalize to transfers shape.
 			if what == "shares" {
@@ -758,7 +749,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 				fatal(opts.jsonOut, err)
 			}
 			if opts.jsonOut {
-				enc.Encode(map[string][]daemonRecord{"transfers": transfers})
+				enc.Encode(map[string][]lanternclient.Record{"transfers": transfers})
 			} else if len(transfers) == 0 {
 				fmt.Println("no transfers")
 			} else {
@@ -772,7 +763,7 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 				fatal(opts.jsonOut, err)
 			}
 			if opts.jsonOut {
-				enc.Encode(map[string][]daemonRecord{"history": history})
+				enc.Encode(map[string][]lanternclient.Record{"history": history})
 			} else if len(history) == 0 {
 				fmt.Println("no history")
 			} else {
@@ -943,7 +934,7 @@ const maxPollErrors = 60
 // runDaemonTransfer streams SSE events for id until terminal, falling back
 // to polling when the stream drops. It mirrors runTransfer output and
 // reports whether the transfer failed.
-func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
+func runDaemonTransfer(ctx context.Context, c *lanternclient.Client, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string) bool {
 	op := transferOpForVerb(doneVerb)
 	// Fast path: already terminal before SSE connects.
 	if rec, err := c.Get(id); err == nil {
@@ -998,7 +989,7 @@ func runDaemonTransfer(ctx context.Context, c *daemonClient, enc *json.Encoder, 
 				continue
 			}
 			unreachable = 0
-			emitDaemonProgress(enc, jsonOut, rec)
+			emitDaemonProgress(jsonOut, rec)
 			if isTerminal(rec.State) {
 				return emitDaemonRecord(enc, jsonOut, rec, doneVerb, doneName, op, nil)
 			}
@@ -1024,7 +1015,7 @@ func isMissingRecord(err error) bool {
 
 // emitDaemonFailure reports a failure the CLI knows about without a record.
 func emitDaemonFailure(enc *json.Encoder, jsonOut bool, id, msg string, op cliOp, cause error) bool {
-	return emitDaemonRecord(enc, jsonOut, daemonRecord{ID: id, State: "failed", Error: msg}, "", "", op, cause)
+	return emitDaemonRecord(enc, jsonOut, lanternclient.Record{ID: id, State: "failed", Error: msg}, "", "", op, cause)
 }
 
 func isTerminal(state string) bool {
@@ -1038,7 +1029,7 @@ func isTerminal(state string) bool {
 // the outcome has already been emitted. That is an answer, not a stream fault,
 // and the caller must not fall back to polling on it. A non-nil error means the
 // stream closed without ever saying, which is the only case polling improves on.
-func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string, op cliOp) (failed bool, err error) {
+func streamDaemonEvents(ctx context.Context, c *lanternclient.Client, enc *json.Encoder, jsonOut bool, id, doneVerb, doneName string, op cliOp) (failed bool, err error) {
 	resp, err := c.OpenEventsStream(ctx)
 	if err != nil {
 		return false, err
@@ -1091,7 +1082,7 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 			}
 			return false, false
 		case "done", "error", "cancelled":
-			rec := daemonRecord{ID: e.ID, FileName: e.FileName, Bytes: e.Bytes, Total: e.Total, Error: e.Error}
+			rec := lanternclient.Record{ID: e.ID, FileName: e.FileName, Bytes: e.Bytes, Total: e.Total, Error: e.Error}
 			switch e.Type {
 			case "done":
 				rec.State = "done"
@@ -1129,7 +1120,7 @@ func streamDaemonEvents(ctx context.Context, c *daemonClient, enc *json.Encoder,
 	return false, fmt.Errorf("stream closed")
 }
 
-func emitDaemonProgress(enc *json.Encoder, jsonOut bool, rec daemonRecord) {
+func emitDaemonProgress(jsonOut bool, rec lanternclient.Record) {
 	if jsonOut {
 		return // polling path stays quiet; SSE already emitted progress
 	}
@@ -1139,7 +1130,7 @@ func emitDaemonProgress(enc *json.Encoder, jsonOut bool, rec daemonRecord) {
 	}
 }
 
-func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec daemonRecord, doneVerb, doneName string, op cliOp, cause error) bool {
+func emitDaemonRecord(enc *json.Encoder, jsonOut bool, rec lanternclient.Record, doneVerb, doneName string, op cliOp, cause error) bool {
 	switch rec.State {
 	case "done":
 		name := doneName

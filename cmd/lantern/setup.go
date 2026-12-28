@@ -41,10 +41,6 @@ With --config-only, the default shared directory is ~/Share. Run
 "lantern service install" separately to register and start the daemon.
 `
 
-func runSetup(args []string, in io.Reader, out io.Writer) error {
-	return runSetupContext(context.Background(), args, in, out)
-}
-
 func runSetupContext(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
