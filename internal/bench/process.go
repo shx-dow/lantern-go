@@ -517,6 +517,8 @@ func parseListeningAddr(logs string) string {
 	if end >= 0 {
 		rest = rest[:end]
 	}
+	// Alpha.8 logged its UI URL. The status API still lives at the origin.
+	rest = strings.TrimSuffix(rest, "/ui")
 	if rest == "" {
 		return ""
 	}
