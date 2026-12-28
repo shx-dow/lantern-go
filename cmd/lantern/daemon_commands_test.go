@@ -35,15 +35,10 @@ type fakeDaemon struct {
 	failures map[string]int
 	// body, when set, is returned for every route instead of the normal map.
 	body string
-	// arrived counts HTTP calls at the server boundary, independently of
-	// requests. Comparing the two is what tells a test whether the recording
-	// is faithful; counting them from the same append would prove nothing.
-	arrived int
 }
 
 func (d *fakeDaemon) record(r *http.Request) {
 	d.mu.Lock()
-	d.arrived++
 	d.requests = append(d.requests, r.Method+" "+r.URL.Path)
 	d.uris = append(d.uris, r.Method+" "+r.URL.RequestURI())
 	d.mu.Unlock()
@@ -54,13 +49,6 @@ func (d *fakeDaemon) calledURIs() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]string(nil), d.uris...)
-}
-
-// arrivals is how many HTTP calls the fake actually received.
-func (d *fakeDaemon) arrivals() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.arrived
 }
 
 // failureFor reports whether path matches a configured failure, and which.
@@ -95,10 +83,6 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			_ = json.NewEncoder(w).Encode(body)
 		}
 
-		// A snapshot under the lock rather than unlocking here. The old shape
-		// unlocked inside the failure branch and again after the loop, and
-		// removing the duplicate append below the loop removed one of those two
-		// unlocks, so the balance broke.
 		code, failing := d.failureFor(r.URL.Path)
 		if failing {
 			w.Header().Set("Content-Type", "application/json")
