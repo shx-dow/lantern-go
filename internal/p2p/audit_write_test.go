@@ -227,7 +227,7 @@ func TestAuditSymlinkRefusalCoversEveryPosition(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		requester, pi := fsPairWith(t, rootFor(link), writePolicy(link, 0))
+		requester, pi := fsPairWith(t, filepath.Dir(link), writePolicy(link, 0))
 		if _, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(link, "ok.txt"), []byte("x"), false); err != nil {
 			t.Fatalf("a symlinked root is the operator's choice and must work: %v", err)
 		}
@@ -236,10 +236,6 @@ func TestAuditSymlinkRefusalCoversEveryPosition(t *testing.T) {
 		}
 	})
 }
-
-// rootFor returns a fresh directory suitable for a read root, kept separate
-// so the symlinked-root case does not accidentally share state.
-func rootFor(path string) string { return filepath.Dir(path) }
 
 // Overwrite replaces the destination entry. Other names for the original
 // file must continue to refer to its original contents.
