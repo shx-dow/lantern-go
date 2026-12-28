@@ -21,7 +21,7 @@ on each machine.
 
 - From source, run `go install ./cmd/lantern` in the repository with Go 1.26
   and put the Go binary directory on your PATH.
-- For a release, [verify the checksum and unpack the archive](docs/installation.md)
+- For a release, [verify and install a package or archive](docs/installation.md)
   for Linux, macOS or Windows. Keep the executable in a permanent location
   on your PATH. The binaries are unsigned.
 
