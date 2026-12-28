@@ -1,12 +1,34 @@
 package main
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/shx-dow/lantern-go/internal/doctor"
 )
+
+func TestServicePathsSurviveDifferentWorkingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	config, data, roots := "lanternd.json", "./state", "in box, second"
+	if err := resolveServicePaths(&config, &data, &roots); err != nil {
+		t.Fatal(err)
+	}
+	if config != filepath.Join(dir, "lanternd.json") || data != filepath.Join(dir, "state") ||
+		roots != filepath.Join(dir, "in box")+","+filepath.Join(dir, "second") {
+		t.Fatalf("registered paths: %q %q %q", config, data, roots)
+	}
+	config, data, roots = "", "", ""
+	if err := resolveServicePaths(&config, &data, &roots); err != nil || config != "" || data != "" || roots != "" {
+		t.Fatalf("defaults changed: %q %q %q, %v", config, data, roots, err)
+	}
+	roots = " , "
+	if err := resolveServicePaths(&config, &data, &roots); err == nil {
+		t.Fatal("an empty write scope must not silently fall back to all shared roots")
+	}
+}
 
 // A missing service registration is the state before install, and it must be
 // reported as such rather than as an unknown command. This is the negative

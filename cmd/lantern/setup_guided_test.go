@@ -830,7 +830,7 @@ func requireNotContainsNoEditGuidance(t *testing.T, out string) {
 func TestGuidedRepeatSavedEditRestartInstructions(t *testing.T) {
 	const (
 		linuxInstruction   = "For the Linux user service, run systemctl --user restart lanternd.service."
-		macInstruction     = "For the macOS LaunchAgent, save your work, log out and log back in."
+		macInstruction     = "For the loaded macOS LaunchAgent, run launchctl kickstart -k gui/$(id -u)/com.lantern.lanternd."
 		windowsInstruction = "For Windows startup, save your work, sign out and sign back in."
 		checkInstruction   = "Check lantern service status to identify how Lantern starts."
 	)

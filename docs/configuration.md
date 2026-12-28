@@ -20,7 +20,9 @@ The per-user registration runs as you and needs no administrator rights.
 `lantern service status` reports its state, and `lantern service uninstall`
 removes it.
 
-Removing the registration can stop Lantern and removes custom service flags.
+Uninstall removes the startup registration and its flags. It stops the managed
+daemon on Linux and macOS. On Windows the current process keeps running.
+Your identity, token, pairings, configuration and files remain on disk.
 
 Setup never enables writes. If you already enabled writes without setting
 `--writable-dirs`, changing shared folders also changes where paired devices
@@ -31,11 +33,22 @@ For example, to allow writes only to an existing Inbox directory, use
 `lantern service install --allow-writes --writable-dirs ~/Inbox`.
 You must also grant write access to individual devices.
 
-Installing again replaces the registration, so that is also how a flag is
-changed or removed. The registration never contains the daemon token: it is
-readable by every local user, and the token stays in the data directory. If a
-hand-written unit already runs `lantern daemon`, `service install` names it and
-stops rather than leaving two services to fight after the next login.
+Let transfers finish before reinstalling. Supply **all** desired flags each
+time. Installation resolves relative config, data and writable directory flags
+from your current directory. Use absolute paths inside the config file.
+Keep the token in the data directory. Service registrations must not contain
+secrets.
+
+On Linux, changing the unit (including its executable path or flags) triggers
+a restart. Reinstalling an unchanged unit leaves an active process alone.
+On macOS, reinstalling reloads the LaunchAgent. On Windows, changes apply
+at the next sign-in. If you previously started Lantern another way, remove
+that startup entry first. Lantern checks for common duplicate registrations,
+but cannot detect every wrapper, scheduled task or custom supervisor.
+
+For the isolated Linux systemd upgrade and removal trial, see the
+[systemd lifecycle lab](systemd-lifecycle-lab.md). It records behavior for a
+changed executable path, changed flags and an unchanged reinstall.
 
 On Linux, a systemd user service stops when you log out unless lingering is
 enabled. If `lantern doctor` warns about this, you can enable lingering.
@@ -44,9 +57,11 @@ enabled. If `lantern doctor` warns about this, you can enable lingering.
 loginctl enable-linger "$USER"
 ```
 
-Windows applies the startup entry at the next sign-in. For foreground
-debugging, stop the service first and run `lantern daemon`. See
-[permissions](permissions.md) before enabling writes.
+The Linux and macOS registrations request a restart after a crash. The
+Windows startup entry runs once at sign-in. If the daemon exits, use
+`lantern setup` with the existing config to start it again, or sign out and
+back in. A second daemon cannot use the same identity directory.
+See [permissions](permissions.md) before enabling writes.
 
 ## Apply name and folder changes
 
@@ -55,17 +70,25 @@ Saving edits in `lantern setup` leaves the running daemon unchanged.
 Let active transfers finish first. Use `lantern service status` to check
 whether Lantern is registered to start at sign-in.
 
+For a repeatable isolated service upgrade, crash-restart, idle and removal
+check, see the [Linux systemd lifecycle rehearsal](systemd-lifecycle-lab.md).
+
 | How you run Lantern | How to apply your changes |
 | --- | --- |
 | Linux user service | Run `systemctl --user restart lanternd.service`. |
-| macOS LaunchAgent | Save your work, log out and log back in. |
+| Loaded macOS LaunchAgent | Run `launchctl kickstart -k gui/$(id -u)/com.lantern.lanternd` in Terminal, or log out and back in. |
 | Windows startup entry | Save your work, sign out and sign back in. |
 | Foreground daemon | Press Ctrl+C in its terminal and rerun the same command with the same flags. |
 | Custom service | Restart the service with its service manager. |
 
 Run `lantern status` to verify the active device name and `lantern ls` to
 check the shared folders. If anything differs, check that the daemon uses
-the file you edited. Service flags can override saved settings.
+the file you edited. Service flags can override saved settings. A healthy
+service manager status alone does not confirm API readiness or active shares.
+
+After a network change or a peer crash, a cached connection can fail on the
+first request. Check the destination before retrying a transfer. See
+[how paired devices reconnect](networking.md#how-paired-devices-reconnect).
 
 ## Settings
 
