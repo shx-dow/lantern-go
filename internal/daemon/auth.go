@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/shx-dow/lantern-go/internal/paths"
+	"github.com/shx-dow/lantern-go/internal/storage"
 )
 
 // TokenFileName is the owner-only file holding the daemon bearer token. It is
@@ -47,13 +49,16 @@ func LoadOrCreateToken(dir, explicit string) (string, error) {
 		dir = paths.Data()
 	}
 	path := TokenPath(dir)
-	if data, err := os.ReadFile(path); err == nil {
+	if err := ownerOnlyTokenFile(path); err == nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read token file: %w", err)
+		}
 		if tok := strings.TrimSpace(string(data)); tok != "" {
-			if err := ownerOnlyTokenFile(path); err != nil {
-				return "", err
-			}
 			return tok, nil
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	tok, err := GenerateToken()
 	if err != nil {
@@ -62,7 +67,7 @@ func LoadOrCreateToken(dir, explicit string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
-	if err := os.WriteFile(path, []byte(tok+"\n"), 0600); err != nil {
+	if err := storage.WritePrivateFile(path, []byte(tok+"\n")); err != nil {
 		return "", fmt.Errorf("persist token: %w", err)
 	}
 	return tok, nil
