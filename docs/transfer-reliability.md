@@ -34,6 +34,19 @@ With Go 1.26.12 in WSL 2, all three disk exhaustion cases on a private
 16 MiB tmpfs produced ENOSPC at the intended step, preserved the original
 destination and succeeded after space was freed.
 
+### Scale and concurrent disk exhaustion
+
+One same-host run in a WSL 2 Linux amd64 network namespace verified a
+128 MiB download in 1.90 s, a 4,096-file directory push with 4 MiB of
+payload in 9.43 s, and 12 concurrent 4 MiB downloads in 252 ms wall time.
+These figures describe the fixture and host used in the lab.
+
+On the 16 MiB tmpfs, two file overwrites started together through the
+same receiver both returned ENOSPC and preserved their original files.
+After truncating the filler, both explicit retries matched the source.
+The concurrent case and the three original exhaustion cases passed
+in the full Linux race run.
+
 ### Graceful shutdown
 
 All four cases passed five repetitions with the Go 1.26.12 race detector
@@ -66,6 +79,8 @@ go vet ./...
 
 Use the benchmark commands in the [baseline report](reliability-baseline.md)
 with `-scenarios throughput_large,directory_transfer,concurrent_transfers,recovery_interruption -dir-files 256`.
+For the larger run, pass
+`-scenarios throughput_large,directory_transfer,concurrent_transfers -large-bytes 134217728 -dir-files 4096 -concurrent-files 12`.
 Run the live shutdown trials on a disposable Linux development host that
 supports user and network namespaces.
 

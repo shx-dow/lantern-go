@@ -70,6 +70,10 @@ func TestDiskFullPush(t *testing.T) {
 				}
 			}
 			writeFile(t, old, "original")
+			other := filepath.Join(root, "other")
+			if kind == "file" {
+				writeFile(t, other, "other original")
+			}
 			filler, err := os.CreateTemp(work, "filler-")
 			if err != nil {
 				t.Fatal(err)
@@ -107,6 +111,29 @@ func TestDiskFullPush(t *testing.T) {
 				t.Log(err)
 			}
 			checkRecoveredFile(t, old, "original")
+			if kind == "file" {
+				// Both writes exceed the remaining space even on their own.
+				// Start them together through the same receiver and verify
+				// both destinations independently.
+				ctx := fsCtx(t)
+				start := make(chan struct{})
+				done := make(chan error, 2)
+				for _, path := range []string{dest, other} {
+					go func() {
+						<-start
+						_, _, err := client.WriteFS(ctx, pi, path, []byte(payload), true)
+						done <- err
+					}()
+				}
+				close(start)
+				for range 2 {
+					if err := <-done; err == nil || !strings.Contains(err.Error(), syscall.ENOSPC.Error()) {
+						t.Errorf("concurrent push should report ENOSPC: %v", err)
+					}
+				}
+				checkRecoveredFile(t, old, "original")
+				checkRecoveredFile(t, other, "other original")
+			}
 			if err := filler.Truncate(0); err != nil {
 				t.Fatal(err)
 			}
@@ -117,6 +144,12 @@ func TestDiskFullPush(t *testing.T) {
 				dest = filepath.Join(dest, "new")
 			}
 			checkRecoveredFile(t, dest, payload)
+			if kind == "file" {
+				if _, _, err := client.WriteFS(fsCtx(t), pi, other, []byte(payload), true); err != nil {
+					t.Fatalf("retry second destination: %v", err)
+				}
+				checkRecoveredFile(t, other, payload)
+			}
 			assertRecoveryEntriesEmpty(t, journal)
 		})
 	}

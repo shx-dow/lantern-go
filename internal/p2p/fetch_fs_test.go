@@ -310,35 +310,36 @@ func TestFetchOverReadPathResumes(t *testing.T) {
 func TestFetchOverReadPathDiscardsMismatchedResume(t *testing.T) {
 	content := "the current contents of this code"
 	const code = "ababababababababababababababababab"
-	s := newFetchSetup(t, code, content)
-	out := t.TempDir()
 
-	// Resume state and data for a different file name.
-	partial, err := storage.PartialPath(out, code, "somethingelse.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(partial, []byte("old prefix"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := storage.SaveResume(out, storage.ResumeState{
-		Code: code, FileName: "somethingelse.txt", FileSize: 999, Offset: 10,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 32)); err != nil {
-		t.Fatalf("a mismatched resume must not fail the fetch: %v", err)
-	}
-	got, err := os.ReadFile(filepath.Join(out, "gift.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != content {
-		t.Fatalf("content = %q, want the current share's contents", got)
-	}
-	if _, err := os.Stat(partial); !os.IsNotExist(err) {
-		t.Fatalf("obsolete partial remained or could not be checked: %v", err)
+	for _, tc := range []struct {
+		label string
+		name  string
+		size  int64
+	}{
+		{"name changed", "somethingelse.txt", int64(len(content))},
+		{"size changed", "gift.txt", 999},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			s := newFetchSetup(t, code, content)
+			out := t.TempDir()
+			partial, err := storage.PartialPath(out, code, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, partial, "old prefix")
+			if err := storage.SaveResume(out, storage.ResumeState{
+				Code: code, FileName: tc.name, FileSize: tc.size, Offset: 10,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.receiver.FetchFS(fetchCtx(t), s.pi, code, out, make(chan TransferProgress, 32)); err != nil {
+				t.Fatalf("a mismatched resume must not fail the fetch: %v", err)
+			}
+			checkRecoveredFile(t, filepath.Join(out, "gift.txt"), content)
+			if _, err := os.Stat(partial); !os.IsNotExist(err) {
+				t.Fatalf("obsolete partial remained or could not be checked: %v", err)
+			}
+		})
 	}
 }
 
