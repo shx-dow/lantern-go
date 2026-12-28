@@ -11,7 +11,7 @@ the fixes.
 | Changes to the source | `TestFileRejectsMixedRanges` and `TestFetchOverReadPathVerifiesSenderHash` check that matching range digests alone cannot publish mixed content. |
 | Exhaustion and publication | `TestDiskFullPush` exercises writes, archive expansion and journal creation on a bounded disposable Linux filesystem. Publication tests cover competing destinations, failed links and interrupted replacement. |
 | Large files, directory trees and concurrency | The benchmark exercises large downloads, directory transfers and concurrent downloads against real daemons. `TestAuditConcurrentPushesNeverBlend` verifies competing pushes cannot combine bytes. |
-| Shutdown | Cancellation and abrupt exit are covered separately. Recovery of every kind of active transfer during a graceful service shutdown remains unverified. |
+| Shutdown | The isolated SIGTERM trials below cover paired share-code fetch, path download, file push and directory push with bytes already staged. |
 
 The paired fetch now discards both the stale checkpoint and its partial when
 the share reports a different name or size. It still compares the completed
@@ -34,6 +34,29 @@ With Go 1.26.12 in WSL 2, all three disk exhaustion cases on a private
 16 MiB tmpfs produced ENOSPC at the intended step, preserved the original
 destination and succeeded after space was freed.
 
+### Graceful shutdown
+
+All four cases passed five repetitions with the Go 1.26.12 race detector
+on the test harness in a WSL 2 network namespace. The daemon binaries were
+standard builds. In each trial, the fetch receiver exited cleanly after
+SIGTERM. It had reported 4 MiB of progress on a 64 MiB fixture and left
+no final file. The saved offset was zero, so the verified retry after
+restart downloaded the file from the beginning. Background fetch workers
+can lose progress on shutdown even when the daemon exits cleanly.
+
+For the path download, the local API daemon stopped after the caller
+staged bytes. The failed download removed its staging file. Retrying
+against the restarted daemon produced a file with the expected digest.
+
+For file and directory pushes, the sender withheld the rest of the body
+after the receiver wrote staging bytes. The receiver exited on SIGTERM.
+The push returned an error and the original destination survived. An
+explicit retry after restart placed the new content with the expected
+digest. No push staging files remained after retry. These trials interrupt
+body transfer. Power loss, native Windows
+sign-out and SIGTERM at the commit point remain unverified. The separate
+subprocess tests cover abrupt interruption during publication.
+
 ## Repeat the checks
 
 ```sh
@@ -43,6 +66,26 @@ go vet ./...
 
 Use the benchmark commands in the [baseline report](reliability-baseline.md)
 with `-scenarios throughput_large,directory_transfer,concurrent_transfers,recovery_interruption -dir-files 256`.
+Run the live shutdown trials on a disposable Linux development host that
+supports user and network namespaces.
+
+```bash
+(
+  set -eu
+  lab=$(mktemp -d)
+  trap 'rm -f -- "$lab/lantern"; rmdir -- "$lab"' EXIT
+  go build -o "$lab/lantern" ./cmd/lantern
+  export LANTERN_LIFECYCLE_BINARY="$lab/lantern"
+  unshare -Urnpf --kill-child --mount-proc bash -e <<'END'
+ip link set lo up
+ip link add lab type dummy
+ip addr add 10.25.0.1/24 dev lab
+ip link set lab multicast on up
+go test -race -count=5 -timeout 4m ./internal/bench -run '^Test(Fetch|Push)Shutdown$' -v
+END
+)
+```
+
 The disk exhaustion test requires an empty, dedicated filesystem of at most
 64 MiB. Run it only in an isolated lab with
 `LANTERN_TEST_DISPOSABLE_VOLUME` set to that mount.
