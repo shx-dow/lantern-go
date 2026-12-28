@@ -48,6 +48,9 @@ func measureIdle(ctx context.Context, sampler ResourceSampler, pid int, window t
 	if interval < 10*time.Millisecond {
 		interval = 10 * time.Millisecond
 	}
+	// Keep long idle trials to roughly 1,440 samples (one per minute
+	// for a day) without changing the cadence of short benchmarks.
+	interval = max(interval, window/1440)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	deadline := time.NewTimer(window)

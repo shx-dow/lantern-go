@@ -602,7 +602,7 @@ func (s guidedStartupState) restartInstruction() string {
 		case "systemd":
 			return "For the Linux user service, run systemctl --user restart lanternd.service."
 		case "launchd":
-			return "For the macOS LaunchAgent, save your work, log out and log back in."
+			return "For the loaded macOS LaunchAgent, run launchctl kickstart -k gui/$(id -u)/com.lantern.lanternd."
 		case "windows-startup":
 			return "For Windows startup, save your work, sign out and sign back in."
 		}

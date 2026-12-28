@@ -105,6 +105,9 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 		if chunk.Offset != written {
 			return Result{}, fmt.Errorf("%s: device answered for offset %d when %d was asked for", path, chunk.Offset, written)
 		}
+		if chunk.Total < written || int64(len(chunk.Data)) > chunk.Total-written {
+			return Result{}, fmt.Errorf("%s: range at offset %d exceeds the reported file size %d", path, written, chunk.Total)
+		}
 		if written == 0 {
 			total = chunk.Total
 			if !chunk.EOF {
@@ -145,6 +148,9 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 	}
 	if err := tmp.Close(); err != nil {
 		return Result{}, fmt.Errorf("finish the staging file: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
 	if err := storage.PublishFileIfAbsent(tmpName, final); err != nil {
 		if errors.Is(err, os.ErrExist) {

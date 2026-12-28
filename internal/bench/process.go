@@ -211,6 +211,8 @@ type nodeSpec struct {
 	WritableDirs []string
 	AllowWrites  bool
 	Peers        []string
+	// TokenFile uses a token already persisted in the disposable profile.
+	TokenFile bool
 	// P2PPort is passed to --p2p-port. Zero keeps the harness default of a
 	// fresh random listen port on every start.
 	P2PPort int
@@ -230,7 +232,9 @@ func buildDaemonArgs(p *nodeProfile, spec nodeSpec) []string {
 		"--lan=true",
 		"--bootstrap", "none",
 		"--device-name", name,
-		"--token", p.Token,
+	}
+	if !spec.TokenFile {
+		args = append(args, "--token", p.Token)
 	}
 	if len(spec.SharedDirs) > 0 {
 		args = append(args, "--shared-dirs", strings.Join(spec.SharedDirs, ","))

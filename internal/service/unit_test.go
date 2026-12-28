@@ -126,3 +126,14 @@ func TestWindowsCommandLineFollowsCreateProcessQuoting(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceArgumentValidation(t *testing.T) {
+	for _, arg := range []string{"--config=a\nRestart=no", "--data-dir=bad\rpath", "nul\x00", "invalid\xff", "--token=secret", "-token"} {
+		if err := validateArgs([]string{arg}); err == nil {
+			t.Errorf("accepted invalid argument %q", arg)
+		}
+	}
+	if err := validateArgs([]string{"--config=My files/部屋 100% $1"}); err != nil {
+		t.Fatal(err)
+	}
+}

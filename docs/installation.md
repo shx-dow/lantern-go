@@ -105,4 +105,31 @@ deciding whether to proceed. Linux needs no unblocking step.
 Add the extracted directory to PATH on each device, then follow the
 [quickstart](quickstart.md).
 
+## Upgrade or remove Lantern
+
+Before upgrading, finish transfers and record the existing service flags,
+configuration path and data directory. Keep a private backup of the state
+directory while the daemon is stopped. Anyone with its key can act as this
+device. Never run two copies of the same identity.
+
+Verify the new archive and unpack it in a fresh directory. Run the new
+binary's `version` command. If its path changed, run `service install` from
+the new executable with all the previous flags, including custom paths.
+Changing PATH or repointing a symlink alone does not update a registration.
+On Windows keep the executable named `lantern.exe` and sign out and back
+in before removing the old copy.
+
+If you replaced the executable at the same path or only edited the config,
+[restart the daemon](configuration.md#apply-name-and-folder-changes) even if
+you already ran `service install`. Check `lantern service status`, then
+`lantern status`, `lantern ls` and a small read from an existing paired device.
+Check the peer ID matches the original before retiring the previous binary.
+
+To remove Lantern, run `lantern service uninstall` before deleting the
+executable. Stop any foreground process you started. On Windows, sign out
+and back in to end the current startup process. Confirm `lantern service
+status` reports no registration (a nonzero exit is expected). Remove the
+unpacked program and its PATH entry. Configuration, identity, pairings,
+logs and shared files are separate. Keep the state for a later reinstall.
+
 [Back to Lantern](../README.md)

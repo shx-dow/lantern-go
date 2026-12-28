@@ -6,9 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/service"
 )
 
@@ -23,7 +26,8 @@ shared roots, and needs no administrator rights.
 Commands:
   install [flags]  write the platform service file and start the daemon now
                    (on Windows the entry takes effect at the next sign-in)
-  uninstall        stop the daemon and remove the service file
+  uninstall        remove startup and stop the managed daemon on Linux/macOS
+                   (on Windows the current process keeps running)
   status           print whether the service is installed and running
 
 install flags are written into the service and passed to "lantern daemon", so
@@ -51,9 +55,13 @@ enabled. "lantern doctor" warns when it is off; the fix is:
 
   loginctl enable-linger "$USER"
 
-There is no start or restart subcommand: after install, the platform's service
-manager owns the process lifetime. "lantern daemon" still runs a foreground
-daemon for debugging.
+Let transfers finish before reinstalling or restarting. Pass all desired flags
+again when replacing a registration. To apply config edits or a new binary
+at the same path, restart the daemon:
+  Linux    systemctl --user restart lanternd.service
+  macOS    launchctl kickstart -k gui/$(id -u)/com.lantern.lanternd
+  Windows  save your work, sign out and sign back in
+Check "lantern status" and "lantern ls" afterward.
 `
 
 // runService handles `lantern service install|uninstall|status`. It is local
@@ -111,6 +119,9 @@ func runServiceInstall(ctx context.Context, args []string, out io.Writer) error 
 	if *p2pPort < -1 || *p2pPort > 65535 {
 		return fmt.Errorf("--p2p-port %d is not a port (0-65535, or leave it unset)", *p2pPort)
 	}
+	if err := resolveServicePaths(configPath, dataDir, writableDirs); err != nil {
+		return err
+	}
 
 	st, err := service.Install(ctx, service.Options{DaemonArgs: serviceDaemonArgs(
 		*allowWrites, *writableDirs, *p2pPort, *peers, *dataDir, *addr, *configPath, *allowRemote,
@@ -119,6 +130,10 @@ func runServiceInstall(ctx context.Context, args []string, out io.Writer) error 
 		return err
 	}
 	fmt.Fprintf(out, "installed the Lantern service at %s\n", st.UnitPath)
+	if st.Platform == "windows-startup" {
+		fmt.Fprintln(out, "  startup settings take effect at the next sign-in; any running daemon keeps its current settings")
+		return nil
+	}
 	if st.LogTail != "" {
 		// The manager accepted the start and the daemon exited anyway. Its
 		// own words are the only useful diagnosis: a second daemon holding
@@ -133,6 +148,38 @@ func runServiceInstall(ctx context.Context, args []string, out io.Writer) error 
 	fmt.Fprintln(out, "  the daemon is not running yet")
 	if st.Fix != "" {
 		fmt.Fprintf(out, "  fix: %s\n", st.Fix)
+	}
+	return nil
+}
+
+func resolveServicePaths(configPath, dataDir, writableDirs *string) error {
+	// Service managers can start in a different working directory. Resolve
+	// relative paths now so login cannot select a different identity or root.
+	for _, path := range []*string{configPath, dataDir} {
+		if *path != "" {
+			abs, err := filepath.Abs(*path)
+			if err != nil {
+				return err
+			}
+			*path = abs
+		}
+	}
+	if *writableDirs != "" {
+		roots := daemon.SplitCSV(*writableDirs)
+		if len(roots) == 0 {
+			return errors.New("--writable-dirs requires at least one directory")
+		}
+		for i, root := range roots {
+			abs, err := filepath.Abs(root)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(abs, ",") {
+				return errors.New("--writable-dirs cannot represent a path containing a comma")
+			}
+			roots[i] = abs
+		}
+		*writableDirs = strings.Join(roots, ",")
 	}
 	return nil
 }
@@ -184,6 +231,9 @@ func runServiceUninstall(ctx context.Context, out io.Writer) error {
 		return nil
 	}
 	fmt.Fprintln(out, "removed the Lantern service")
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(out, "  any running daemon keeps running until you stop it or sign out")
+	}
 	return nil
 }
 
