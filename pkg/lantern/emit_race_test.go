@@ -8,17 +8,7 @@ import (
 
 // Closing a session while the transfer is still reporting must not send on a
 // closed channel.
-//
-// The race was caught by -race on macOS rather than written here first, which
-// is the wrong order. It is reproduced deterministically instead: emit and
-// unsubscribe are run against each other repeatedly, and with the lock held
-// across the fan-out the pair is safe at any interleaving, so the test asserts
-// the shape that makes it safe — every send happens under the lock that also
-// guards the close.
-//
-// What this cannot do is fail on the old code reliably. The window is one
-// instruction wide, so the loop below is a way of exercising it many times
-// rather than a guarantee. The guarantee is the lock.
+// Repetition increases the chance of overlapping emit and unsubscribe under -race.
 func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
 	if err != nil {
@@ -27,7 +17,7 @@ func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 	t.Cleanup(func() { l.Close() })
 
 	const rounds = 200
-	for i := range rounds {
+	for range rounds {
 		_, unsubscribe := l.subscribe(1, nil)
 
 		var wg sync.WaitGroup
@@ -43,10 +33,6 @@ func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 			unsubscribe()
 		}()
 		wg.Wait()
-
-		// A panic here fails the test; a race is caught by -race. Either is a
-		// failure, so both paths are worth having run.
-		_ = i
 	}
 }
 

@@ -74,7 +74,7 @@ func TestPendingWriteGrantLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.save = func() error { return os.ErrPermission }
-	if _, err := s.SetTier(spec.PeerID, string(TierRead)); err == nil {
+	if _, err := s.Patch(spec.PeerID, TrustPatch{Tier: new(string(TierRead))}, nil); err == nil {
 		t.Fatal("expected persistence failure")
 	}
 	s.save = nil
@@ -93,7 +93,7 @@ func TestPendingWriteGrantLifetime(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "inbox")
 	mkdirAll(t, sub)
-	if _, err := s.SetWritableRoots(spec.PeerID, []string{sub}, []string{root}); err != nil {
+	if _, err := s.Patch(spec.PeerID, TrustPatch{WritableRoots: []string{sub}}, []string{root}); err != nil {
 		t.Fatal(err)
 	}
 	assertRevoked(grant)
@@ -157,7 +157,7 @@ func TestLegacyEntriesLoadAsReadOnly(t *testing.T) {
 	}
 }
 
-func TestSetTierChangesExistingPairing(t *testing.T) {
+func TestPatchTierChangesExistingPairing(t *testing.T) {
 	s, _ := NewTrustStore(t.TempDir())
 	if _, err := s.Add(TrustSpec{PeerID: "peer-1", Alias: "laptop"}); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestSetTierChangesExistingPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e, err := s.SetTier("peer-1", string(TierReadWrite))
+	e, err := s.Patch("peer-1", TrustPatch{Tier: new(string(TierReadWrite))}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +183,9 @@ func TestSetTierChangesExistingPairing(t *testing.T) {
 	}
 }
 
-func TestSetTierOnUnknownPeerFails(t *testing.T) {
+func TestPatchTierOnUnknownPeerFails(t *testing.T) {
 	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.SetTier("nobody", string(TierReadWrite)); err == nil {
+	if _, err := s.Patch("nobody", TrustPatch{Tier: new(string(TierReadWrite))}, nil); err == nil {
 		t.Fatal("changing the tier of an unpaired device must fail")
 	}
 }
@@ -203,7 +203,7 @@ func TestTierNoneIsPairedButInert(t *testing.T) {
 	if s.CanRead("peer-1") || s.CanWrite("peer-1") {
 		t.Error("a device at tier none must grant nothing")
 	}
-	if _, err := s.SetTier("peer-1", string(TierRead)); err != nil {
+	if _, err := s.Patch("peer-1", TrustPatch{Tier: new(string(TierRead))}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !s.CanRead("peer-1") {
@@ -336,7 +336,7 @@ func TestPerPeerRootsRefusedWhenDeviceHasNone(t *testing.T) {
 	}
 }
 
-func TestSetWritableRootsClears(t *testing.T) {
+func TestPatchWritableRootsClears(t *testing.T) {
 	deviceRoot := t.TempDir()
 	inbox := filepath.Join(deviceRoot, "inbox")
 	if err := os.MkdirAll(inbox, 0o755); err != nil {
@@ -348,7 +348,7 @@ func TestSetWritableRootsClears(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	e, err := s.SetWritableRoots("peer-1", nil, []string{deviceRoot})
+	e, err := s.Patch("peer-1", TrustPatch{WritableRoots: []string{}}, []string{deviceRoot})
 	if err != nil {
 		t.Fatal(err)
 	}

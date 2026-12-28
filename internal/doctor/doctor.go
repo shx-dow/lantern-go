@@ -21,6 +21,7 @@ import (
 	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/paths"
 	"github.com/shx-dow/lantern-go/internal/service"
+	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
@@ -112,7 +113,7 @@ func Run(ctx context.Context, client *lanternclient.Client, opts Options) Report
 	// The daemon check gates the rest: without it every later call fails for
 	// the same single reason, and the state directory needed to name a token
 	// path is unknown. It comes before the token check for that reason.
-	status, err := client.Status()
+	status, err := client.StatusContext(ctx)
 	if err != nil {
 		add(daemonCheck(host, err, local))
 		add(Check{
@@ -164,7 +165,7 @@ func checkBinary() Check {
 	return Check{
 		Name:   "binary",
 		Status: Pass,
-		Detail: fmt.Sprintf("lantern %s on %s/%s", versionString(), runtime.GOOS, runtime.GOARCH),
+		Detail: fmt.Sprintf("lantern %s on %s/%s", version.Get().Version, runtime.GOOS, runtime.GOARCH),
 	}
 }
 
@@ -286,12 +287,12 @@ func checkDataDir(dir string, local bool) Check {
 // APIError carries the status code.
 func daemonCheck(host string, err error, local bool) Check {
 	var api *lanternclient.APIError
-	if asAPIError(err, &api) {
+	if errors.As(err, &api) {
 		switch api.Code {
 		case 401:
 			fix := remoteTokenFix
 			if local {
-				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclientTokenPath())
+				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclient.TokenPath())
 			}
 			return Check{
 				Name:   "daemon",
@@ -634,7 +635,7 @@ func checkFirewall(addrs []string, local bool) Check {
 // checkDevices reports each paired device: whether it has any known address,
 // whether it is connected, and — when probing — whether a dial succeeds.
 func checkDevices(ctx context.Context, client *lanternclient.Client, probe bool) Check {
-	devices, err := client.Devices(probe)
+	devices, err := client.DevicesContext(ctx, probe)
 	if err != nil {
 		return Check{
 			Name:   "paired-devices",

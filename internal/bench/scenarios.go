@@ -51,13 +51,6 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func wrapStage(ctx context.Context, stage, kind string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return classifyError(ctx, stage, kind, err)
-}
-
 func makeFixture(path string, size int64, seed uint64) (string, error) {
 	digest, err := createDeterministicFile(path, size, seed)
 	if err != nil {
@@ -66,9 +59,9 @@ func makeFixture(path string, size int64, seed uint64) (string, error) {
 	return digest, nil
 }
 
-func ensureDir(path, stage string) error {
+func ensureDir(path string) error {
 	if err := os.MkdirAll(path, 0o755); err != nil {
-		return fail(stage, FailSetup, "create directory %s: %v", path, err)
+		return fail("setup", FailSetup, "create directory %s: %v", path, err)
 	}
 	return nil
 }
@@ -105,7 +98,7 @@ func timeoutFailure(ctx, waitCtx context.Context, stage, format string, args ...
 func addTrust(ctx context.Context, node *daemonNode, peerID, alias, tier string) error {
 	entry, err := node.api.TrustAdd(ctx, peerID, alias, tier)
 	if err != nil {
-		return wrapStage(ctx, "trust", FailError, fmt.Errorf("add trust for %s on %s: %w", peerID, node.name, err))
+		return classifyError(ctx, "trust", fmt.Errorf("add trust for %s on %s: %w", peerID, node.name, err))
 	}
 	if entry.PeerID != "" && entry.PeerID != peerID {
 		return fail("trust", FailVerification, "daemon %s recorded trust for %q, want %q", node.name, entry.PeerID, peerID)
@@ -119,7 +112,7 @@ func addTrust(ctx context.Context, node *daemonNode, peerID, alias, tier string)
 func requireTrusted(ctx context.Context, node *daemonNode, peerID, wantTier string) error {
 	entries, err := node.api.TrustList(ctx)
 	if err != nil {
-		return wrapStage(ctx, "trust", FailError, fmt.Errorf("list trust on %s: %w", node.name, err))
+		return classifyError(ctx, "trust", fmt.Errorf("list trust on %s: %w", node.name, err))
 	}
 	for _, entry := range entries {
 		if entry.PeerID != peerID {
@@ -139,7 +132,7 @@ type staticPair struct {
 	peerAddr string
 }
 
-func startStaticPair(ctx context.Context, env *scenarioEnv, serverSpec, clientSpec nodeSpec, serverGrantsClientTier, clientGrantsServerTier string) (*staticPair, error) {
+func startStaticPair(ctx context.Context, env *scenarioEnv, serverSpec, clientSpec nodeSpec, serverGrantsClientTier string) (*staticPair, error) {
 	if serverSpec.Name == "" {
 		serverSpec.Name = "server"
 	}
@@ -165,19 +158,23 @@ func startStaticPair(ctx context.Context, env *scenarioEnv, serverSpec, clientSp
 	if err != nil {
 		return nil, err
 	}
-	if err := addTrust(ctx, client, server.status.PeerID, "bench-server", clientGrantsServerTier); err != nil {
-		return nil, err
-	}
-	if err := addTrust(ctx, server, client.status.PeerID, "bench-client", serverGrantsClientTier); err != nil {
-		return nil, err
-	}
-	if err := requireTrusted(ctx, client, server.status.PeerID, clientGrantsServerTier); err != nil {
-		return nil, err
-	}
-	if err := requireTrusted(ctx, server, client.status.PeerID, serverGrantsClientTier); err != nil {
+	if err := trustPair(ctx, client, server, serverGrantsClientTier); err != nil {
 		return nil, err
 	}
 	return &staticPair{server: server, client: client, peerAddr: peerAddr}, nil
+}
+
+func trustPair(ctx context.Context, client, server *daemonNode, serverGrantsClientTier string) error {
+	if err := addTrust(ctx, client, server.status.PeerID, "bench-server", "read"); err != nil {
+		return err
+	}
+	if err := addTrust(ctx, server, client.status.PeerID, "bench-client", serverGrantsClientTier); err != nil {
+		return err
+	}
+	if err := requireTrusted(ctx, client, server.status.PeerID, "read"); err != nil {
+		return err
+	}
+	return requireTrusted(ctx, server, client.status.PeerID, serverGrantsClientTier)
 }
 
 func requireNoResiduals(dir, stage string) error {
@@ -191,33 +188,28 @@ func requireNoResiduals(dir, stage string) error {
 	return nil
 }
 
-func downloadVerified(ctx context.Context, clientNode, serverNode *daemonNode, remotePath, destDir, wantDigest string, wantSize int64, checkResiduals bool) (download.Result, time.Duration, error) {
-	if err := ensureDir(destDir, "setup"); err != nil {
-		return download.Result{}, 0, err
+func downloadVerified(ctx context.Context, clientNode, serverNode *daemonNode, remotePath, destDir, wantDigest string, wantSize int64) (time.Duration, error) {
+	if err := ensureDir(destDir); err != nil {
+		return 0, err
 	}
 	lc := lanternclient.New(clientNode.api.base, clientNode.profile.Token)
 	start := time.Now()
 	res, err := download.File(ctx, lc, serverNode.status.PeerID, remotePath, destDir)
 	dur := time.Since(start)
 	if err != nil {
-		return download.Result{}, dur, wrapStage(ctx, "transfer", FailError, fmt.Errorf("download %s: %w", remotePath, err))
+		return dur, classifyError(ctx, "transfer", fmt.Errorf("download %s: %w", remotePath, err))
 	}
 	if res.Bytes != wantSize {
-		return download.Result{}, dur, fail("verification", FailVerification, "download %s reported %d bytes, want %d", remotePath, res.Bytes, wantSize)
+		return dur, fail("verification", FailVerification, "download %s reported %d bytes, want %d", remotePath, res.Bytes, wantSize)
 	}
 	expectedPath := filepath.Join(destDir, filepath.Base(remotePath))
 	if !samePath(res.Path, expectedPath) {
-		return download.Result{}, dur, fail("verification", FailVerification, "download %s landed at %s, want %s", remotePath, res.Path, expectedPath)
+		return dur, fail("verification", FailVerification, "download %s landed at %s, want %s", remotePath, res.Path, expectedPath)
 	}
 	if err := verifyFile(res.Path, wantDigest, wantSize); err != nil {
-		return download.Result{}, dur, fail("verification", FailVerification, "download %s: %v", remotePath, err)
+		return dur, fail("verification", FailVerification, "download %s: %v", remotePath, err)
 	}
-	if checkResiduals {
-		if err := requireNoResiduals(destDir, "verification"); err != nil {
-			return download.Result{}, dur, err
-		}
-	}
-	return res, dur, nil
+	return dur, requireNoResiduals(destDir, "verification")
 }
 
 func recordTransferMetrics(out *scenarioOutcome, prefix string, bytes int64, d time.Duration) {
@@ -235,7 +227,7 @@ func recordTransferMetrics(out *scenarioOutcome, prefix string, bytes int64, d t
 func runStartupScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("daemon_startup_status_ready")
 	shared := filepath.Join(env.dir, "shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	node, err := env.startNode(ctx, nodeSpec{
@@ -322,7 +314,7 @@ func waitForKnownAddressesAbove(ctx context.Context, node *daemonNode, peerID st
 			if waitCtx.Err() != nil {
 				return Device{}, attempts, timeoutFailure(ctx, waitCtx, stage, "daemon %s did not report known addresses for %s within %s (polls=%d, listed=%t, known_addresses=%d, baseline=%d): %v", node.name, peerID, timeout, attempts, listed, lastCount, baseline, err)
 			}
-			return Device{}, attempts, wrapStage(ctx, stage, FailError, fmt.Errorf("list devices on %s: %w", node.name, err))
+			return Device{}, attempts, classifyError(ctx, stage, fmt.Errorf("list devices on %s: %w", node.name, err))
 		}
 		for _, device := range devices {
 			if device.PeerID != peerID {
@@ -349,7 +341,7 @@ func waitForKnownAddressesAbove(ctx context.Context, node *daemonNode, peerID st
 func requireImmediateKnownAddresses(ctx context.Context, node *daemonNode, peerID, stage string) (Device, error) {
 	devices, err := node.api.Devices(ctx)
 	if err != nil {
-		return Device{}, wrapStage(ctx, stage, FailError, fmt.Errorf("list devices on %s: %w", node.name, err))
+		return Device{}, classifyError(ctx, stage, fmt.Errorf("list devices on %s: %w", node.name, err))
 	}
 	for _, device := range devices {
 		if device.PeerID != peerID {
@@ -404,7 +396,7 @@ func runDiscoveryScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcom
 func runStaticFallbackScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("paired_read_download")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	fixtureName := "static-fallback.bin"
@@ -416,7 +408,7 @@ func runStaticFallbackScenario(ctx context.Context, env *scenarioEnv) (scenarioO
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "bench-static-server", SharedDirs: []string{shared}},
 		nodeSpec{Name: "client", DeviceName: "bench-static-client"},
-		"read", "read")
+		"read")
 	if err != nil {
 		return out, err
 	}
@@ -427,7 +419,7 @@ func runStaticFallbackScenario(ctx context.Context, env *scenarioEnv) (scenarioO
 	}
 	evidenceDur := time.Since(evidenceStart)
 	destDir := filepath.Join(env.dir, "out", "fallback")
-	_, downloadDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, fixtureName), destDir, digest, env.cfg.SmallBytes, true)
+	downloadDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, fixtureName), destDir, digest, env.cfg.SmallBytes)
 	if err != nil {
 		return out, err
 	}
@@ -460,7 +452,7 @@ func runPairingScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome,
 	}
 	invitation, err := server.api.PairInvite(ctx)
 	if err != nil {
-		return out, wrapStage(ctx, "pairing", FailError, fmt.Errorf("mint invitation on %s: %w", server.name, err))
+		return out, classifyError(ctx, "pairing", fmt.Errorf("mint invitation on %s: %w", server.name, err))
 	}
 	if strings.TrimSpace(invitation.Invitation) == "" {
 		return out, fail("pairing", FailVerification, "daemon %s returned an empty invitation", server.name)
@@ -478,7 +470,7 @@ func runPairingScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome,
 		if pairCtx.Err() != nil && ctx.Err() == nil {
 			return out, fail("pairing", FailTimeout, "redeem invitation within %s: %v", env.cfg.PairingTimeout, err)
 		}
-		return out, wrapStage(ctx, "pairing", FailError, fmt.Errorf("redeem invitation from direct addresses: %w", err))
+		return out, classifyError(ctx, "pairing", fmt.Errorf("redeem invitation from direct addresses: %w", err))
 	}
 	if res.PeerID != server.status.PeerID {
 		return out, fail("pairing", FailVerification, "pairing result peer_id = %q, want %q", res.PeerID, server.status.PeerID)
@@ -517,7 +509,7 @@ func runPairingScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome,
 func runFirstRetrievalScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("paired_read_download")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	fixtureName := "first-retrieval.bin"
@@ -529,12 +521,12 @@ func runFirstRetrievalScenario(ctx context.Context, env *scenarioEnv) (scenarioO
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "bench-first-server", SharedDirs: []string{shared}},
 		nodeSpec{Name: "client", DeviceName: "bench-first-client"},
-		"read", "read")
+		"read")
 	if err != nil {
 		return out, err
 	}
 	destDir := filepath.Join(env.dir, "out", "first")
-	_, retrievalDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, fixtureName), destDir, digest, env.cfg.SmallBytes, true)
+	retrievalDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, fixtureName), destDir, digest, env.cfg.SmallBytes)
 	if err != nil {
 		return out, err
 	}
@@ -557,7 +549,7 @@ func runThroughputScenario(name string, large bool) scenarioFunc {
 func runThroughput(ctx context.Context, env *scenarioEnv, name string, large bool) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("paired_read_download")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	payloadSize := env.cfg.SmallBytes
@@ -587,17 +579,17 @@ func runThroughput(ctx context.Context, env *scenarioEnv, name string, large boo
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "bench-throughput-server", SharedDirs: []string{shared}},
 		nodeSpec{Name: "client", DeviceName: "bench-throughput-client"},
-		"read", "read")
+		"read")
 	if err != nil {
 		return out, err
 	}
 	warmupDest := filepath.Join(env.dir, "out", "warmup")
-	_, warmupDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, warmupName), warmupDest, warmupDigest, warmupSize, true)
+	warmupDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, warmupName), warmupDest, warmupDigest, warmupSize)
 	if err != nil {
 		return out, err
 	}
 	payloadDest := filepath.Join(env.dir, "out", "payload")
-	_, transferDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, payloadName), payloadDest, payloadDigest, payloadSize, true)
+	transferDur, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, payloadName), payloadDest, payloadDigest, payloadSize)
 	if err != nil {
 		return out, err
 	}
@@ -621,7 +613,7 @@ func runDirectoryTransferScenario(ctx context.Context, env *scenarioEnv) (scenar
 		return out, fail("setup", FailSetup, "create directory fixture: %v", err)
 	}
 	writableRoot := filepath.Join(env.dir, "server-writable")
-	if err := ensureDir(writableRoot, "setup"); err != nil {
+	if err := ensureDir(writableRoot); err != nil {
 		return out, err
 	}
 	pair, err := startStaticPair(ctx, env,
@@ -633,7 +625,7 @@ func runDirectoryTransferScenario(ctx context.Context, env *scenarioEnv) (scenar
 			AllowWrites:  true,
 		},
 		nodeSpec{Name: "client", DeviceName: "bench-directory-client"},
-		"read-write", "read")
+		"read-write")
 	if err != nil {
 		return out, err
 	}
@@ -643,7 +635,7 @@ func runDirectoryTransferScenario(ctx context.Context, env *scenarioEnv) (scenar
 	res, err := lc.PushContext(ctx, pair.server.status.PeerID, sourceRoot, remoteDest, false)
 	pushDur := time.Since(pushStart)
 	if err != nil {
-		return out, wrapStage(ctx, "push", FailError, fmt.Errorf("push directory to %s: %w", pair.server.status.PeerID, err))
+		return out, classifyError(ctx, "push", fmt.Errorf("push directory to %s: %w", pair.server.status.PeerID, err))
 	}
 	if res.SHA256 == "" || res.LocalSHA256 == "" {
 		return out, fail("verification", FailVerification, "directory push returned incomplete digests: sha256=%q local_sha256=%q", res.SHA256, res.LocalSHA256)
@@ -712,7 +704,7 @@ func recordIdleStats(out *scenarioOutcome, prefix string, stats idleStats) {
 func runIdleResourcesScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("paired_idle_process_sampling")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	warmupSize := env.cfg.SmallBytes
@@ -727,12 +719,12 @@ func runIdleResourcesScenario(ctx context.Context, env *scenarioEnv) (scenarioOu
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "bench-idle-server", SharedDirs: []string{shared}},
 		nodeSpec{Name: "client", DeviceName: "bench-idle-client"},
-		"read", "read")
+		"read")
 	if err != nil {
 		return out, err
 	}
 	warmupDest := filepath.Join(env.dir, "out", "warmup")
-	if _, _, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, warmupName), warmupDest, digest, warmupSize, true); err != nil {
+	if _, err := downloadVerified(ctx, pair.client, pair.server, filepath.Join(shared, warmupName), warmupDest, digest, warmupSize); err != nil {
 		return out, err
 	}
 	settle := 200 * time.Millisecond
@@ -740,7 +732,7 @@ func runIdleResourcesScenario(ctx context.Context, env *scenarioEnv) (scenarioOu
 		settle = quarter
 	}
 	if err := sleepCtx(ctx, settle); err != nil {
-		return out, wrapStage(ctx, "idle", FailError, fmt.Errorf("settle before idle sampling: %w", err))
+		return out, classifyError(ctx, "idle", fmt.Errorf("settle before idle sampling: %w", err))
 	}
 	sampler := env.sampler
 	if sampler == nil {
@@ -755,7 +747,7 @@ func runIdleResourcesScenario(ctx context.Context, env *scenarioEnv) (scenarioOu
 		stats, err := measureIdle(ctx, sampler, pid, env.cfg.IdleWindow)
 		dur := time.Since(start)
 		if err != nil {
-			return dur, stats, wrapStage(ctx, "idle", FailError, fmt.Errorf("sample %s idle resources: %w", label, err))
+			return dur, stats, classifyError(ctx, "idle", fmt.Errorf("sample %s idle resources: %w", label, err))
 		}
 		return dur, stats, nil
 	}
@@ -789,7 +781,7 @@ type concurrentDownloadResult struct {
 func runConcurrentTransfersScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("paired_read_download_concurrent")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	count := env.cfg.ConcurrentFiles
@@ -812,7 +804,7 @@ func runConcurrentTransfersScenario(ctx context.Context, env *scenarioEnv) (scen
 			return out, err
 		}
 		outDir := filepath.Join(env.dir, "out", fmt.Sprintf("file-%02d", i))
-		if err := ensureDir(outDir, "setup"); err != nil {
+		if err := ensureDir(outDir); err != nil {
 			return out, err
 		}
 		fixtures[i] = fixture{
@@ -826,7 +818,7 @@ func runConcurrentTransfersScenario(ctx context.Context, env *scenarioEnv) (scen
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "bench-concurrent-server", SharedDirs: []string{shared}},
 		nodeSpec{Name: "client", DeviceName: "bench-concurrent-client"},
-		"read", "read")
+		"read")
 	if err != nil {
 		return out, err
 	}
@@ -852,7 +844,7 @@ func runConcurrentTransfersScenario(ctx context.Context, env *scenarioEnv) (scen
 	for i := 0; i < count; i++ {
 		result := results[i]
 		if result.err != nil {
-			return out, wrapStage(ctx, "transfer", FailError, fmt.Errorf("concurrent download %s: %w", fixtures[i].name, result.err))
+			return out, classifyError(ctx, "transfer", fmt.Errorf("concurrent download %s: %w", fixtures[i].name, result.err))
 		}
 		if result.result.Bytes != env.cfg.ConcurrentBytes {
 			return out, fail("verification", FailVerification, "concurrent download %s reported %d bytes, want %d", fixtures[i].name, result.result.Bytes, env.cfg.ConcurrentBytes)
@@ -904,7 +896,7 @@ func waitForPartialTransfer(ctx context.Context, api *apiClient, id string) (tra
 		attempts++
 		rec, err := api.GetTransfer(ctx, id)
 		if err != nil {
-			return transferRecord{}, attempts, wrapStage(ctx, "interrupt", FailError, fmt.Errorf("get fetch %s: %w", id, err))
+			return transferRecord{}, attempts, classifyError(ctx, "interrupt", fmt.Errorf("get fetch %s: %w", id, err))
 		}
 		if rec.State == "running" {
 			if rec.Bytes > 0 && rec.Total > 0 && rec.Bytes < rec.Total {
@@ -914,7 +906,7 @@ func waitForPartialTransfer(ctx context.Context, api *apiClient, id string) (tra
 			return rec, attempts, fail("interrupt", FailVerification, "fetch %s reached terminal state %q before a partial transfer could be cancelled (bytes=%d, total=%d, error=%q); increase the interrupt fixture size", id, rec.State, rec.Bytes, rec.Total, rec.Error)
 		}
 		if err := sleepCtx(ctx, recoveryPollInterval); err != nil {
-			return transferRecord{}, attempts, wrapStage(ctx, "interrupt", FailError, fmt.Errorf("wait for partial fetch %s: %w", id, err))
+			return transferRecord{}, attempts, classifyError(ctx, "interrupt", fmt.Errorf("wait for partial fetch %s: %w", id, err))
 		}
 	}
 }
@@ -925,13 +917,13 @@ func waitForTerminalTransfer(ctx context.Context, api *apiClient, id, stage stri
 		attempts++
 		rec, err := api.GetTransfer(ctx, id)
 		if err != nil {
-			return transferRecord{}, attempts, wrapStage(ctx, stage, FailError, fmt.Errorf("get transfer %s: %w", id, err))
+			return transferRecord{}, attempts, classifyError(ctx, stage, fmt.Errorf("get transfer %s: %w", id, err))
 		}
 		if rec.State != "running" {
 			return rec, attempts, nil
 		}
 		if err := sleepCtx(ctx, recoveryPollInterval); err != nil {
-			return transferRecord{}, attempts, wrapStage(ctx, stage, FailError, fmt.Errorf("wait for transfer %s to finish: %w", id, err))
+			return transferRecord{}, attempts, classifyError(ctx, stage, fmt.Errorf("wait for transfer %s to finish: %w", id, err))
 		}
 	}
 }
@@ -959,7 +951,7 @@ func waitForResumeCheckpointWith(ctx context.Context, outDir, code string, pollI
 				return storage.ResumeState{}, time.Time{}, attempts, fail("resume", FailError, "load resume checkpoint in %s: %v", outDir, err)
 			}
 			if err := sleepCtx(ctx, pollInterval); err != nil {
-				return storage.ResumeState{}, time.Time{}, attempts, wrapStage(ctx, "resume", FailError, fmt.Errorf("wait for resume checkpoint in %s: %w", outDir, err))
+				return storage.ResumeState{}, time.Time{}, attempts, classifyError(ctx, "resume", fmt.Errorf("wait for resume checkpoint in %s: %w", outDir, err))
 			}
 			continue
 		}
@@ -967,7 +959,7 @@ func waitForResumeCheckpointWith(ctx context.Context, outDir, code string, pollI
 			return state, time.Now(), attempts, nil
 		}
 		if err := sleepCtx(ctx, pollInterval); err != nil {
-			return storage.ResumeState{}, time.Time{}, attempts, wrapStage(ctx, "resume", FailError, fmt.Errorf("wait for resume checkpoint in %s: %w", outDir, err))
+			return storage.ResumeState{}, time.Time{}, attempts, classifyError(ctx, "resume", fmt.Errorf("wait for resume checkpoint in %s: %w", outDir, err))
 		}
 	}
 }
@@ -975,7 +967,7 @@ func waitForResumeCheckpointWith(ctx context.Context, outDir, code string, pollI
 func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (scenarioOutcome, error) {
 	out := newOutcomeWithMethod("share_code_fetch_cancel_resume")
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		return out, err
 	}
 	fixtureName := "recovery-interrupt.bin"
@@ -995,16 +987,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 	if len(server.spec.Peers) != 0 || len(client.spec.Peers) != 0 {
 		return out, fail("setup", FailSetup, "recovery scenario must start without static peer addresses")
 	}
-	if err := addTrust(ctx, client, server.status.PeerID, "bench-server", "read"); err != nil {
-		return out, err
-	}
-	if err := addTrust(ctx, server, client.status.PeerID, "bench-client", "read"); err != nil {
-		return out, err
-	}
-	if err := requireTrusted(ctx, client, server.status.PeerID, "read"); err != nil {
-		return out, err
-	}
-	if err := requireTrusted(ctx, server, client.status.PeerID, "read"); err != nil {
+	if err := trustPair(ctx, client, server, "read"); err != nil {
 		return out, err
 	}
 	discoveryDevice, discoveryPolls, err := waitForKnownAddresses(ctx, client, server.status.PeerID, env.cfg.DiscoveryTimeout, env.cfg.PollInterval, "discovery")
@@ -1013,7 +996,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 	}
 	share, err := server.api.Share(ctx, filepath.Join(shared, fixtureName), 0)
 	if err != nil {
-		return out, wrapStage(ctx, "share", FailError, fmt.Errorf("share fixture on %s: %w", server.name, err))
+		return out, classifyError(ctx, "share", fmt.Errorf("share fixture on %s: %w", server.name, err))
 	}
 	code := share.ID
 	if code == "" {
@@ -1032,13 +1015,13 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 		return out, fail("share", FailVerification, "share record file_size = %d, want %d", share.FileSize, env.cfg.InterruptBytes)
 	}
 	outDir := filepath.Join(env.dir, "out", "fetch")
-	if err := ensureDir(outDir, "setup"); err != nil {
+	if err := ensureDir(outDir); err != nil {
 		return out, err
 	}
 	fetchStart := time.Now()
 	started, err := client.api.Fetch(ctx, code, outDir)
 	if err != nil {
-		return out, wrapStage(ctx, "interrupt", FailError, fmt.Errorf("start fetch %s: %w", code, err))
+		return out, classifyError(ctx, "interrupt", fmt.Errorf("start fetch %s: %w", code, err))
 	}
 	if started.ID == "" {
 		return out, fail("interrupt", FailVerification, "fetch response carried an empty transfer id")
@@ -1059,7 +1042,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 	}
 	partialBytes := partial.Bytes
 	if err := client.api.CancelTransfer(ctx, id); err != nil {
-		return out, wrapStage(ctx, "interrupt", FailError, fmt.Errorf("cancel fetch %s: %w", id, err))
+		return out, classifyError(ctx, "interrupt", fmt.Errorf("cancel fetch %s: %w", id, err))
 	}
 	cancelDone := time.Now()
 	interruptDur := cancelDone.Sub(fetchStart)
@@ -1108,7 +1091,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 		cancelToCheckpoint = 0
 	}
 	if err := sleepCtx(ctx, recoveryGrace); err != nil {
-		return out, wrapStage(ctx, "retry", FailError, fmt.Errorf("grace after cancel: %w", err))
+		return out, classifyError(ctx, "retry", fmt.Errorf("grace after cancel: %w", err))
 	}
 	retryStart := time.Now()
 	retryAttempts := 0
@@ -1116,7 +1099,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 	var done transferRecord
 	for {
 		if err := ctx.Err(); err != nil {
-			return out, wrapStage(ctx, "retry", FailError, fmt.Errorf("retry fetch %s: %w", code, err))
+			return out, classifyError(ctx, "retry", fmt.Errorf("retry fetch %s: %w", code, err))
 		}
 		retryAttempts++
 		fetched, fetchErr := client.api.Fetch(ctx, code, outDir)
@@ -1124,11 +1107,11 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 			if isTransientClaimError(fetchErr.Error()) && retryAttempts < maxRecoveryRetryAttempts {
 				transientClaimErrors++
 				if err := sleepCtx(ctx, recoveryRetryBackoff); err != nil {
-					return out, wrapStage(ctx, "retry", FailError, fmt.Errorf("backoff before retrying fetch %s: %w", code, err))
+					return out, classifyError(ctx, "retry", fmt.Errorf("backoff before retrying fetch %s: %w", code, err))
 				}
 				continue
 			}
-			return out, wrapStage(ctx, "retry", FailError, fmt.Errorf("retry fetch %s attempt %d: %w", code, retryAttempts, fetchErr))
+			return out, classifyError(ctx, "retry", fmt.Errorf("retry fetch %s attempt %d: %w", code, retryAttempts, fetchErr))
 		}
 		if fetched.ID == "" {
 			return out, fail("retry", FailVerification, "retry fetch response carried an empty transfer id")
@@ -1147,7 +1130,7 @@ func runRecoveryInterruptionScenario(ctx context.Context, env *scenarioEnv) (sce
 			if isTransientClaimError(terminal.Error) && retryAttempts < maxRecoveryRetryAttempts {
 				transientClaimErrors++
 				if err := sleepCtx(ctx, recoveryRetryBackoff); err != nil {
-					return out, wrapStage(ctx, "retry", FailError, fmt.Errorf("backoff before retrying fetch %s: %w", code, err))
+					return out, classifyError(ctx, "retry", fmt.Errorf("backoff before retrying fetch %s: %w", code, err))
 				}
 				continue
 			}

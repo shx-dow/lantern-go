@@ -25,7 +25,7 @@ const maxFileEntries = 1000
 // root itself. Symlink escapes and absolute breakouts are rejected.
 func ListSharedFiles(roots []string, dir string) ([]FileEntry, error) {
 	clean := filepath.Clean(strings.TrimSpace(dir))
-	if clean == "." || clean == "" {
+	if clean == "." {
 		return listRoots(roots)
 	}
 	abs, err := filepath.Abs(clean)
@@ -91,6 +91,5 @@ func readDir(abs string) ([]FileEntry, error) {
 		}
 		out = append(out, FileEntry{Name: e.Name(), Size: fi.Size(), ModTime: fi.ModTime().UTC().Format(time.RFC3339), IsDir: e.IsDir()})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }

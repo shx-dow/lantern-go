@@ -107,7 +107,7 @@ func runDoctorFlags(ctx context.Context, opts cliOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	report := doctor.Run(ctx, newDaemonClient(opts.daemonURL, token), doctorOptions(ctx, opts.daemonURL, doctor.Options{
+	report := doctor.Run(ctx, lanternclient.New(opts.daemonURL, token), doctorOptions(ctx, opts.daemonURL, doctor.Options{
 		Token:      token,
 		ProbePeers: opts.probePeers,
 		ConfigPath: doctorConfigPath("", opts.daemonURL),

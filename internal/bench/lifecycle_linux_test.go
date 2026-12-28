@@ -127,7 +127,7 @@ func TestDeviceLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		dest := filepath.Join(env.dir, "downloads", stage)
-		_, _, err = downloadVerified(checkCtx, client, server, filepath.Join(root, "sample.bin"), dest, digests[root], cfg.SmallBytes, true)
+		_, err = downloadVerified(checkCtx, client, server, filepath.Join(root, "sample.bin"), dest, digests[root], cfg.SmallBytes)
 		if err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}

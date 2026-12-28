@@ -157,13 +157,11 @@ type Client struct {
 	pair *http.Client
 }
 
-// DefaultTimeout bounds a normal API call. A peer probe can outlast it, so
-// probes use ProbeTimeout instead, and a pairing redeem can outlast it too;
-// see pairTimeout.
-const (
-	DefaultTimeout = 30 * time.Second
-	ProbeTimeout   = 12 * time.Second
-)
+// DefaultTimeout bounds ordinary API calls, including device probes.
+const DefaultTimeout = 30 * time.Second
+
+// ProbeTimeout is retained for compatibility. Devices uses DefaultTimeout.
+const ProbeTimeout = 12 * time.Second
 
 // pairTimeout bounds a redeem on the caller's side. The daemon discovers the
 // other device and then dials it, and the dial alone has a 30 second budget
@@ -457,19 +455,22 @@ func (c *Client) Share(path string, ttlSeconds int64) (Record, error) {
 	if ttlSeconds != 0 {
 		body["ttl_seconds"] = ttlSeconds
 	}
-	return rec, c.roundTrip(http.MethodPost, "/v1/shares", body, &rec, http.StatusCreated)
+	err := c.roundTrip(http.MethodPost, "/v1/shares", body, &rec, http.StatusCreated)
+	return rec, err
 }
 
 // Fetch starts pulling code into outDir.
 func (c *Client) Fetch(code, outDir string) (Record, error) {
 	var rec Record
-	return rec, c.roundTrip(http.MethodPost, "/v1/fetches", map[string]any{"code": code, "out_dir": outDir}, &rec, http.StatusCreated)
+	err := c.roundTrip(http.MethodPost, "/v1/fetches", map[string]any{"code": code, "out_dir": outDir}, &rec, http.StatusCreated)
+	return rec, err
 }
 
 // Get returns one transfer snapshot.
 func (c *Client) Get(id string) (Record, error) {
 	var rec Record
-	return rec, c.roundTrip(http.MethodGet, "/v1/transfers/"+id, nil, &rec)
+	err := c.roundTrip(http.MethodGet, "/v1/transfers/"+id, nil, &rec)
+	return rec, err
 }
 
 // Cancel revokes a share or cancels a transfer (no-op when terminal).
@@ -486,7 +487,8 @@ func (c *Client) Transfers(kind string) ([]Record, error) {
 	var out struct {
 		Transfers []Record `json:"transfers"`
 	}
-	return out.Transfers, c.roundTrip(http.MethodGet, path, nil, &out)
+	err := c.roundTrip(http.MethodGet, path, nil, &out)
+	return out.Transfers, err
 }
 
 // Shares lists live shares.
@@ -494,7 +496,8 @@ func (c *Client) Shares() ([]Record, error) {
 	var out struct {
 		Shares []Record `json:"shares"`
 	}
-	return out.Shares, c.roundTrip(http.MethodGet, "/v1/shares", nil, &out)
+	err := c.roundTrip(http.MethodGet, "/v1/shares", nil, &out)
+	return out.Shares, err
 }
 
 // History returns recent terminal transfers.
@@ -502,7 +505,8 @@ func (c *Client) History() ([]Record, error) {
 	var out struct {
 		History []Record `json:"history"`
 	}
-	return out.History, c.roundTrip(http.MethodGet, "/v1/history", nil, &out)
+	err := c.roundTrip(http.MethodGet, "/v1/history", nil, &out)
+	return out.History, err
 }
 
 // Status returns daemon and node status.
@@ -513,7 +517,8 @@ func (c *Client) Status() (Status, error) {
 // StatusContext returns daemon status within the caller's deadline.
 func (c *Client) StatusContext(ctx context.Context) (Status, error) {
 	var st Status
-	return st, c.roundTripWith(ctx, c.api, http.MethodGet, "/v1/status", nil, &st)
+	err := c.roundTripWith(ctx, c.api, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
 }
 
 // Peers lists connected peers.
@@ -546,13 +551,15 @@ func (c *Client) TrustList() ([]TrustEntry, error) {
 	var out struct {
 		Trusted []TrustEntry `json:"trusted"`
 	}
-	return out.Trusted, c.roundTrip(http.MethodGet, "/v1/trust", nil, &out)
+	err := c.roundTrip(http.MethodGet, "/v1/trust", nil, &out)
+	return out.Trusted, err
 }
 
 // TrustAdd pairs peerID with an optional alias, at the default tier.
 func (c *Client) TrustAdd(peerID, alias string) (TrustEntry, error) {
 	var e TrustEntry
-	return e, c.roundTrip(http.MethodPost, "/v1/trust", map[string]any{"peer_id": peerID, "alias": alias}, &e, http.StatusCreated)
+	err := c.roundTrip(http.MethodPost, "/v1/trust", map[string]any{"peer_id": peerID, "alias": alias}, &e, http.StatusCreated)
+	return e, err
 }
 
 // TrustAddSpec pairs a device with the full policy: a tier, and optionally the
@@ -561,15 +568,17 @@ func (c *Client) TrustAdd(peerID, alias string) (TrustEntry, error) {
 // set respectively.
 func (c *Client) TrustAddSpec(body map[string]any) (TrustEntry, error) {
 	var e TrustEntry
-	return e, c.roundTrip(http.MethodPost, "/v1/trust", body, &e, http.StatusCreated)
+	err := c.roundTrip(http.MethodPost, "/v1/trust", body, &e, http.StatusCreated)
+	return e, err
 }
 
 // TrustSetTier changes one paired device's tier without re-adding it, so the
 // alias and cached addresses survive.
 func (c *Client) TrustSetTier(peerID, tier string) (TrustEntry, error) {
 	var e TrustEntry
-	return e, c.roundTrip(http.MethodPatch, "/v1/trust/"+url.PathEscape(peerID),
+	err := c.roundTrip(http.MethodPatch, "/v1/trust/"+url.PathEscape(peerID),
 		map[string]any{"tier": tier}, &e)
+	return e, err
 }
 
 // TrustSetRoots confines one paired device to a subset of the daemon's
@@ -579,8 +588,9 @@ func (c *Client) TrustSetRoots(peerID string, roots []string) (TrustEntry, error
 	if roots == nil {
 		roots = []string{}
 	}
-	return e, c.roundTrip(http.MethodPatch, "/v1/trust/"+url.PathEscape(peerID),
+	err := c.roundTrip(http.MethodPatch, "/v1/trust/"+url.PathEscape(peerID),
 		map[string]any{"writable_roots": roots}, &e)
+	return e, err
 }
 
 // TrustRemove unpairs peerID.
@@ -609,14 +619,16 @@ func (c *Client) PairInvite(ttlSeconds int64) (PairInvitation, error) {
 	if ttlSeconds > 0 {
 		body["ttl_seconds"] = ttlSeconds
 	}
-	return inv, c.roundTrip(http.MethodPost, "/v1/pairing/invitations", body, &inv, http.StatusCreated)
+	err := c.roundTrip(http.MethodPost, "/v1/pairing/invitations", body, &inv, http.StatusCreated)
+	return inv, err
 }
 
 // PairRedeem redeems an invitation, pairing both devices at read. It waits
 // under pairTimeout, not DefaultTimeout: see the constant for why.
 func (c *Client) PairRedeem(invitation string) (PairResult, error) {
 	var res PairResult
-	return res, c.roundTripWith(context.Background(), c.pair, http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
+	err := c.roundTripWith(context.Background(), c.pair, http.MethodPost, "/v1/pairing/redeem", map[string]any{"invitation": invitation}, &res)
+	return res, err
 }
 
 // PairRedeemFrom redeems only with the expected peer. Using a distinct route
@@ -637,7 +649,8 @@ func (c *Client) PairRedeemFromAddresses(ctx context.Context, invitation, peerID
 		Invitation string   `json:"invitation"`
 		Addrs      []string `json:"addrs,omitempty"`
 	}{Invitation: invitation, Addrs: addrs}
-	return res, c.roundTripWith(ctx, c.pair, http.MethodPost, path, body, &res)
+	err := c.roundTripWith(ctx, c.pair, http.MethodPost, path, body, &res)
+	return res, err
 }
 
 // Files lists local shared-dir files.
@@ -649,13 +662,19 @@ func (c *Client) Files(dir string) ([]FileEntry, error) {
 	var out struct {
 		Files []FileEntry `json:"files"`
 	}
-	return out.Files, c.roundTrip(http.MethodGet, path, nil, &out)
+	err := c.roundTrip(http.MethodGet, path, nil, &out)
+	return out.Files, err
 }
 
 // Devices lists paired devices. probe asks the daemon to dial each one and
 // report reachability, which is slower and opens connections that Lantern
 // otherwise defers, so it is opt-in.
 func (c *Client) Devices(probe bool) ([]Device, error) {
+	return c.DevicesContext(context.Background(), probe)
+}
+
+// DevicesContext is Devices with cancellation for the HTTP request.
+func (c *Client) DevicesContext(ctx context.Context, probe bool) ([]Device, error) {
 	path := "/v1/devices"
 	if probe {
 		path += "?probe=1"
@@ -663,7 +682,7 @@ func (c *Client) Devices(probe bool) ([]Device, error) {
 	var out struct {
 		Devices []Device `json:"devices"`
 	}
-	err := c.roundTrip(http.MethodGet, path, nil, &out)
+	err := c.roundTripWith(ctx, c.api, http.MethodGet, path, nil, &out)
 	if out.Devices == nil {
 		out.Devices = []Device{}
 	}

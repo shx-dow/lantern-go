@@ -40,16 +40,13 @@ func TestParseSeed(t *testing.T) {
 }
 
 func TestParseScenarios(t *testing.T) {
-	got, err := parseScenarios(" startup, pairing ,, ")
-	if err != nil {
-		t.Fatalf("parseScenarios: %v", err)
-	}
+	got := parseScenarios(" startup, pairing ,, ")
 	if len(got) != 2 || got[0] != "startup" || got[1] != "pairing" {
 		t.Fatalf("parseScenarios = %v, want [startup pairing]", got)
 	}
-	empty, err := parseScenarios(" , ")
-	if err != nil || len(empty) != 0 {
-		t.Fatalf("parseScenarios empty = %v, %v", empty, err)
+	empty := parseScenarios(" , ")
+	if len(empty) != 0 {
+		t.Fatalf("parseScenarios empty = %v", empty)
 	}
 }
 

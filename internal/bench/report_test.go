@@ -167,7 +167,7 @@ func TestReportMarshalAndFailureRecords(t *testing.T) {
 	}
 	report.addFailure(FailureRecord{Scenario: "s", Stage: "transfer", Kind: FailVerification, Message: "bad digest"})
 	report.Summary = Summary{Total: 1, Failed: 1}
-	raw, err := report.marshal()
+	raw, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal report: %v", err)
 	}
@@ -188,34 +188,30 @@ func TestReportMarshalAndFailureRecords(t *testing.T) {
 }
 
 func TestClassifyErrorAndFailureFromError(t *testing.T) {
-	if classifyError(context.Background(), "s", FailError, nil) != nil {
+	if classifyError(context.Background(), "s", nil) != nil {
 		t.Fatal("classify nil should be nil")
 	}
 	se := fail("stage-a", FailVerification, "bad %d", 3)
-	got := classifyError(context.Background(), "other", FailError, errors.New("wrapped: "+se.Error()))
+	got := classifyError(context.Background(), "other", errors.New("wrapped: "+se.Error()))
 	var gotSE *scenarioError
 	if !errors.As(got, &gotSE) || gotSE.Stage != "other" || gotSE.Kind != FailError {
 		t.Fatalf("classify plain error = %+v", got)
 	}
-	if classifyError(context.Background(), "ignored", FailSetup, se) != se {
+	if classifyError(context.Background(), "ignored", se) != se {
 		t.Fatal("classify should preserve scenarioError")
 	}
 	deadlineCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	got = classifyError(deadlineCtx, "wait", FailError, errors.New("deadline"))
+	got = classifyError(deadlineCtx, "wait", errors.New("deadline"))
 	if !errors.As(got, &gotSE) || gotSE.Stage != "wait" || gotSE.Kind != FailTimeout {
 		t.Fatalf("classify deadline = %+v", got)
 	}
 	cancelCtx, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	got = classifyError(cancelCtx, "wait", FailVerification, errors.New("canceled"))
+	got = classifyError(cancelCtx, "wait", errors.New("canceled"))
 	if !errors.As(got, &gotSE) || gotSE.Kind != FailError || gotSE.Stage != "wait" {
 		t.Fatalf("classify canceled = %+v", got)
 	}
-	if got := classifyError(context.Background(), "stage", "", errors.New("plain")); got.(*scenarioError).Kind != FailError {
-		t.Fatalf("classify default kind = %+v", got)
-	}
-
 	f := failureFromError(errors.New("plain failure"), "setup")
 	if f.Stage != "setup" || f.Kind != FailError || f.Message != "plain failure" {
 		t.Fatalf("failureFromError plain = %+v", f)

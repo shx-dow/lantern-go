@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 // Streaming a transfer's progress is what an agent actually reads: `lantern
@@ -26,7 +28,7 @@ import (
 type eventDaemon struct {
 	*httptest.Server
 	events   string
-	records  []daemonRecord
+	records  []lanternclient.Record
 	polls    int
 	streamed int
 	// missing makes every record read a 404. missingAfter, when positive,
@@ -42,9 +44,9 @@ type eventDaemon struct {
 }
 
 // dial builds a client pointed at this daemon.
-func (e *eventDaemon) dial(t *testing.T) *daemonClient {
+func (e *eventDaemon) dial(t *testing.T) *lanternclient.Client {
 	t.Helper()
-	return newDaemonClient(e.URL, "")
+	return lanternclient.New(e.URL, "")
 }
 
 func (e *eventDaemon) start(t *testing.T) {
@@ -89,7 +91,7 @@ func (e *eventDaemon) start(t *testing.T) {
 			// The CLI only calls this after starting a transfer, so a record
 			// exists unless a test says otherwise. A running record keeps the
 			// stream tests focused on the stream.
-			_ = json.NewEncoder(w).Encode(daemonRecord{
+			_ = json.NewEncoder(w).Encode(lanternclient.Record{
 				ID:    strings.TrimPrefix(r.URL.Path, "/v1/transfers/"),
 				State: "running",
 			})
@@ -292,7 +294,7 @@ func TestStreamIgnoresCommentLines(t *testing.T) {
 func TestStreamFallsBackToPollingWhenItDropsEarly(t *testing.T) {
 	d := &eventDaemon{
 		events: sse(frame("progress", map[string]any{"id": "t1", "bytes": 2, "total": 4})),
-		records: []daemonRecord{
+		records: []lanternclient.Record{
 			{ID: "t1", State: "running", Bytes: 2, Total: 4},
 			{ID: "t1", State: "running", Bytes: 2, Total: 4},
 			{ID: "t1", State: "done", FileName: "a.txt", Bytes: 4, Total: 4},
@@ -322,7 +324,7 @@ func TestStreamFallsBackToPollingWhenItDropsEarly(t *testing.T) {
 func TestAlreadyTerminalTransferSkipsTheStream(t *testing.T) {
 	d := &eventDaemon{
 		events: sse(frame("progress", map[string]any{"id": "t1"})),
-		records: []daemonRecord{
+		records: []lanternclient.Record{
 			{ID: "t1", State: "done", FileName: "a.txt", Bytes: 7, Total: 7},
 		},
 	}
@@ -351,7 +353,7 @@ func TestCancellationStopsAWaitingTransfer(t *testing.T) {
 	// Never terminal, so the only way out is the context.
 	d := &eventDaemon{
 		events:  sse(frame("progress", map[string]any{"id": "t1", "bytes": 1, "total": 9})),
-		records: []daemonRecord{{ID: "t1", State: "running", Bytes: 1, Total: 9}},
+		records: []lanternclient.Record{{ID: "t1", State: "running", Bytes: 1, Total: 9}},
 	}
 	d.start(t)
 
@@ -639,7 +641,7 @@ func TestReconcileFailureFallsBackToPolling(t *testing.T) {
 		events: sse(frame("progress", map[string]any{"id": "t1"})),
 		hold:   true,
 		dropAt: 1,
-		records: []daemonRecord{
+		records: []lanternclient.Record{
 			{ID: "t1", State: "running"},
 			{ID: "t1", State: "running"},
 			{ID: "t1", State: "done", FileName: "a.txt", Bytes: 1, Total: 1},
