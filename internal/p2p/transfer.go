@@ -873,6 +873,9 @@ func (n *Node) receiveFile(ctx context.Context, pi peer.AddrInfo, code string, o
 		return errors.Join(fmt.Errorf("unexpected end of transfer at %d of %d bytes", received, meta.Size), saveCheckpoint())
 	}
 
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, saveCheckpoint())
+	}
 	closed = true
 	if err := finishDownload(out, perm.file, outputDir, finalPath, code, meta.Hash, fmt.Sprintf("%x", h.Sum(nil)), saveCheckpoint); err != nil {
 		return err
@@ -945,20 +948,27 @@ func (n *Node) FetchFS(ctx context.Context, pi peer.AddrInfo, code string, outpu
 		return errDestinationExists(finalPath)
 	}
 
-	// A resume whose file name no longer matches is a different file sharing
-	// the same code, so it is discarded rather than mixed in.
+	// A changed name or size makes the saved prefix ineligible. Remove
+	// both parts of the checkpoint before beginning a fresh download.
 	resume, hasResume, err := storage.LoadResume(outputDir, code)
 	if err != nil {
 		return fmt.Errorf("check resume: %w", err)
 	}
 	var outPath string
 	var offset int64
-	if hasResume && filepath.Base(resume.FileName) == info.Name {
+	if hasResume {
 		outPath, err = storage.PartialPath(outputDir, code, resume.FileName)
 		if err != nil {
 			return fmt.Errorf("resume path: %w", err)
 		}
-		offset = resume.Offset
+		if resume.FileName != info.Name || resume.FileSize != info.Size {
+			if err := cleanupPartial(outPath, outputDir, code); err != nil {
+				return fmt.Errorf("discard stale resume: %w", err)
+			}
+			outPath = ""
+		} else {
+			offset = resume.Offset
+		}
 	}
 
 	// Same reasoning as the share route above: derive the modes from the

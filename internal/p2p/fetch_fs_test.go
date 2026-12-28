@@ -313,7 +313,14 @@ func TestFetchOverReadPathDiscardsMismatchedResume(t *testing.T) {
 	s := newFetchSetup(t, code, content)
 	out := t.TempDir()
 
-	// Resume state for a different file name.
+	// Resume state and data for a different file name.
+	partial, err := storage.PartialPath(out, code, "somethingelse.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("old prefix"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := storage.SaveResume(out, storage.ResumeState{
 		Code: code, FileName: "somethingelse.txt", FileSize: 999, Offset: 10,
 	}); err != nil {
@@ -329,6 +336,9 @@ func TestFetchOverReadPathDiscardsMismatchedResume(t *testing.T) {
 	}
 	if string(got) != content {
 		t.Fatalf("content = %q, want the current share's contents", got)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Fatalf("obsolete partial remained or could not be checked: %v", err)
 	}
 }
 
