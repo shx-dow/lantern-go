@@ -3,6 +3,7 @@ package testutil
 import (
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"testing"
 )
@@ -36,14 +37,12 @@ func FreeLoopbackPort(t testing.TB, avoid ...int) int {
 		skip[port] = true
 	}
 	support := DetectDualStackSupport()
+	// Windows can allocate consecutive TCP ports inside a UDP exclusion
+	// range larger than the entire retry budget. Sample the dynamic range
+	// independently and hold each successful bind until all probes finish.
 	for range 64 {
-		tcp4, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("probe free loopback TCP port: %v", err)
-		}
-		port := tcp4.Addr().(*net.TCPAddr).Port
+		port := 49152 + rand.IntN(1<<14)
 		if skip[port] {
-			_ = tcp4.Close()
 			continue
 		}
 		var held []io.Closer
@@ -54,14 +53,14 @@ func FreeLoopbackPort(t testing.TB, avoid ...int) int {
 			held = append(held, c)
 			return true
 		}
-		ok := add(net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)))
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		ok := add(net.Listen("tcp4", addr)) && add(net.ListenPacket("udp4", addr))
 		if ok && support.IPv6TCP {
 			ok = add(net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)))
 		}
 		if ok && support.IPv6UDP {
 			ok = add(net.ListenPacket("udp6", fmt.Sprintf("[::1]:%d", port)))
 		}
-		_ = tcp4.Close()
 		for _, c := range held {
 			_ = c.Close()
 		}

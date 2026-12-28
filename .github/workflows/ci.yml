@@ -102,13 +102,19 @@ jobs:
   # exercised: a Linux-only runner cannot catch a test that asserts Unix
   # permission bits, and one such test reached main in the download batch.
   test:
-    name: Test (${{ matrix.os }})
+    name: ${{ matrix.suite }} (${{ matrix.os }})
     strategy:
       # Report every platform, not just the first to fail. A matrix that hides
       # the other two is barely better than no matrix.
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        suite: [Test]
+        # Windows dominates PR wall time. Run its race suite on a second
+        # runner while the regular job vets and tests the same commit.
+        include:
+          - os: windows-latest
+            suite: Race
     runs-on: ${{ matrix.os }}
     env:
       LANTERN_TEST_LAN: '1'
@@ -118,9 +124,12 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Vet
+        if: matrix.suite == 'Test'
         run: go vet ./...
       - name: Test
+        if: matrix.suite == 'Test'
         run: go test ./...
       # -race is supported on all three, though it needs cgo on Windows.
       - name: Race test
+        if: matrix.os != 'windows-latest' || matrix.suite == 'Race'
         run: go test -race ./...

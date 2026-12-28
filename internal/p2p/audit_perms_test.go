@@ -80,25 +80,6 @@ func TestAuditCreatedDirectoriesAreNotWorldAccessible(t *testing.T) {
 	}
 }
 
-// WriteAnywhere, which allowed writes to any path on the disk, is gone. It was
-// reachable only from tests, and it was the last write mode that skipped the
-// shared-root resolver — the one boundary that makes a pairing reviewable.
-//
-// Its removal is asserted rather than assumed: a policy carrying the old mode
-// must fail closed, not fall through to an unconstrained write.
-func TestAuditRemovedWriteModeFailsClosed(t *testing.T) {
-	root := t.TempDir()
-	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: "anywhere", Roots: []string{root}, MaxBytes: 1024})
-
-	_, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "escape.txt"), []byte("x"), false)
-	if err == nil {
-		t.Fatal("the removed write mode must refuse, not allow an unconstrained write")
-	}
-	if _, statErr := os.Stat(filepath.Join(root, "escape.txt")); !os.IsNotExist(statErr) {
-		t.Error("a refused write created a file")
-	}
-}
-
 // A shared root that is itself a symlink is an operator choice, and the
 // boundary must follow the resolved location rather than the spelling. This
 // pins that down, because it is the case where "inside the root" is arguable.

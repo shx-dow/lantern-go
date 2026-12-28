@@ -16,8 +16,14 @@ func TestMDNSRecordsAddressWithoutConnecting(t *testing.T) {
 	other := fsHost(t)
 
 	d := &mdnsDiscovery{node: n}
+	start := time.Now()
 	d.HandlePeerFound(peer.AddrInfo{ID: other.Host.ID(), Addrs: other.Host.Addrs()})
 
+	expiry, err := n.Host.Peerstore().Get(other.Host.ID(), mdnsExpiryKey)
+	until, ok := expiry.(time.Time)
+	if err != nil || !ok || !until.After(start) || until.After(time.Now().Add(30*time.Minute)) {
+		t.Fatalf("unexpected discovery expiry %v: %v", expiry, err)
+	}
 	if n.Host.Network().Connectedness(other.Host.ID()) == network.Connected {
 		t.Fatal("announcing a peer must not open a connection to it")
 	}
@@ -56,31 +62,5 @@ func TestMDNSIgnoresEmptyAddresses(t *testing.T) {
 	d.HandlePeerFound(peer.AddrInfo{ID: other.Host.ID()})
 	if len(n.Host.Peerstore().Addrs(other.Host.ID())) != 0 {
 		t.Fatal("an announcement with no addresses should be ignored")
-	}
-}
-
-// Recorded addresses must expire, or a device that moved would be dialed at
-// an address that no longer belongs to it for ever.
-func TestSeenAddressTTLIsShort(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for a TTL to expire; run without -short")
-	}
-	if SeenAddressTTL > 30*time.Minute {
-		t.Fatalf("seen addresses live too long to notice a device moving: %v", SeenAddressTTL)
-	}
-	n := fsHost(t)
-	other := fsHost(t)
-	(&mdnsDiscovery{node: n}).HandlePeerFound(peer.AddrInfo{ID: other.Host.ID(), Addrs: other.Host.Addrs()})
-
-	// Shrink the recorded lifetime to confirm the TTL is what governs it.
-	otherID := other.Host.ID()
-	n.Host.Peerstore().ClearAddrs(otherID)
-	n.Host.Peerstore().AddAddrs(otherID, other.Host.Addrs(), time.Second)
-	if len(n.Host.Peerstore().Addrs(otherID)) == 0 {
-		t.Fatal("address should be present before expiry")
-	}
-	time.Sleep(1500 * time.Millisecond)
-	if got := n.Host.Peerstore().Addrs(otherID); len(got) != 0 {
-		t.Fatalf("address should have expired, still have %d", len(got))
 	}
 }

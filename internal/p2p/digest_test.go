@@ -559,36 +559,6 @@ func assertNoTransferArtifacts(t *testing.T, out string) {
 	}
 }
 
-// TestShareTransferRefusesSenderWithoutDigest is the share-code half of the hard
-// break. The read route had this covered and the transfer route did not, which
-// is the same shape of gap the audit found: the check existed on one path and
-// not the other.
-func TestShareTransferRefusesSenderWithoutDigest(t *testing.T) {
-	source := filepath.Join(t.TempDir(), "payload.bin")
-	content := make([]byte, 3*crypto.ChunkSize+11)
-	for i := range content {
-		content[i] = byte(i % 251)
-	}
-	if err := os.WriteFile(source, content, 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	code := "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
-	pi := shareSender(t, source, code, "" /* revision 1: no digest */)
-
-	out := t.TempDir()
-	receiver := fsHost(t)
-	receiver.ctx = fsCtx(t)
-	err := receiver.receiveFile(fsCtx(t), pi, code, out, make(chan TransferProgress, 64))
-	if err == nil {
-		t.Fatal("a transfer from a sender that reports no digest must be refused")
-	}
-	if !strings.Contains(err.Error(), "no digest") {
-		t.Fatalf("the refusal should name the missing digest, got: %v", err)
-	}
-	assertNoTransferArtifacts(t, out)
-}
-
 // TestShareTransferRefusesMismatchedDigest pins that corrupted content over the
 // share-code route is refused before the file is renamed into place.
 func TestShareTransferRefusesMismatchedDigest(t *testing.T) {

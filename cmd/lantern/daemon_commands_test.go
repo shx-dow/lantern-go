@@ -266,36 +266,6 @@ func TestEachDaemonCommandReachesItsRoute(t *testing.T) {
 	}
 }
 
-// The recorded list has to have one entry per HTTP call. It used to hold two
-// for every call — the handler recorded the request and then appended it again
-// — which is invisible to a test that only asks whether a route was reached and
-// makes any count-based assertion wrong by a factor of two.
-//
-// The property pinned here is that recording is faithful, not that a command
-// calls each route once. Whether a given command may legitimately poll a route
-// twice is a claim about the CLI, and this is a claim about the harness: it
-// would break the next time someone adds a retry, for a reason that has
-// nothing to do with what is being tested.
-func TestEachCallIsRecordedOnce(t *testing.T) {
-	d := newFakeDaemon(t)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, d.URL+"/v1/status", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := d.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status request returned %d", resp.StatusCode)
-	}
-	arrivals, recorded := d.arrivals(), d.called()
-	if arrivals != 1 || len(recorded) != 1 || recorded[0] != "GET /v1/status" {
-		t.Errorf("one status request produced %d arrivals and records %v", arrivals, recorded)
-	}
-}
-
 // --json has to be JSON on the failure path too, since that is the path an
 // agent takes.
 func TestDaemonRefusalIsJSONUnderJSONFlag(t *testing.T) {

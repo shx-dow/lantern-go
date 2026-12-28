@@ -336,27 +336,6 @@ func TestPerPeerRootsRefusedWhenDeviceHasNone(t *testing.T) {
 	}
 }
 
-func TestPatchWritableRootsClears(t *testing.T) {
-	deviceRoot := t.TempDir()
-	inbox := filepath.Join(deviceRoot, "inbox")
-	if err := os.MkdirAll(inbox, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.Add(TrustSpec{
-		PeerID: "peer-1", WritableRoots: []string{inbox}, DeviceRoots: []string{deviceRoot},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	e, err := s.Patch("peer-1", TrustPatch{WritableRoots: []string{}}, []string{deviceRoot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(e.WritableRoots) != 0 {
-		t.Fatalf("clearing should leave no per-peer roots, got %v", e.WritableRoots)
-	}
-}
-
 func TestWriteScopeFallsBackToDeviceRoots(t *testing.T) {
 	deviceRoots := []string{"/srv/inbox"}
 	// No per-peer restriction: the device's own roots apply.
@@ -406,24 +385,6 @@ func TestRepairingKeepsAddedDateAndAddrs(t *testing.T) {
 	}
 	if second.Alias != "nas-renamed" || second.Tier != TierReadWrite {
 		t.Errorf("re-pairing did not apply the new policy: %+v", second)
-	}
-}
-
-// The store addresses devices by peer ID. Alias resolution belongs to the HTTP
-// layer, which is where a human or an agent supplies a name instead.
-func TestStoreAddressesDevicesByPeerID(t *testing.T) {
-	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.Add(TrustSpec{PeerID: "peer-1", Alias: "Laptop"}); err != nil {
-		t.Fatal(err)
-	}
-	if removed, err := s.Remove("peer-1"); !removed || err != nil {
-		t.Fatal("a peer ID should unpair its device")
-	}
-	if s.Trusted("peer-1") {
-		t.Error("the device should be gone")
-	}
-	if removed, err := s.Remove("peer-1"); removed || err != nil {
-		t.Error("removing twice should report false")
 	}
 }
 

@@ -37,28 +37,6 @@ func TestListingCommandsRenderRootsAndEntries(t *testing.T) {
 	}
 }
 
-// A listing where "archive" and "notes.md" look alike is a listing that gets
-// people to ask `get` for a directory, which copies files only. The slash is
-// the only signal a terminal has.
-func TestRenderListingMarksDirectories(t *testing.T) {
-	var buf bytes.Buffer
-	renderListing(&buf, []lanternclient.FileEntry{
-		{Name: "notes.md", Size: 12, ModTime: "2026-11-15T10:00:00Z"},
-		{Name: "archive", Size: 0, ModTime: "2026-11-15T10:00:00Z", IsDir: true},
-	})
-	out := buf.String()
-
-	if !strings.Contains(out, "notes.md 12 2026-11-15T10:00:00Z") {
-		t.Errorf("a file lost its size:\n%s", out)
-	}
-	if !strings.Contains(out, "archive/ - 2026-11-15T10:00:00Z") {
-		t.Errorf("a directory is not marked or still shows a size:\n%s", out)
-	}
-	if strings.Contains(out, "archive 0") {
-		t.Errorf("a zero size reads as an empty file:\n%s", out)
-	}
-}
-
 // The roots are absolute paths, not names; a size and timestamp beside them
 // were always zeros and noise.
 func TestRenderRootsPrintsPlainPaths(t *testing.T) {

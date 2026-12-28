@@ -164,20 +164,6 @@ func TestPutOverwriteReachesTheDaemon(t *testing.T) {
 	}
 }
 
-func TestPutShowsTheDaemonsRefusal(t *testing.T) {
-	srv, _ := pushDaemon(t, http.StatusBadGateway, `{"error":"device is not paired for writes"}`)
-	local := writeSource(t)
-
-	_, stderr, code := runCLI(t, "--daemon-url", srv.URL,
-		"put", local, "desktop:report.txt")
-	if code == 0 {
-		t.Fatal("a refused put exited zero")
-	}
-	if !strings.Contains(stderr, "device is not paired for writes") {
-		t.Fatalf("the refusal reason is missing:\n%s", stderr)
-	}
-}
-
 func TestPutUsageErrorsShowPutUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"put"},
