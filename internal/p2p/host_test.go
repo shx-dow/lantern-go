@@ -57,6 +57,7 @@ func TestListenOnLoopbackBindsTCPAndQUICLocally(t *testing.T) {
 // only the long one can tell the two halves of the option apart. Neither
 // encodes what those defaults are.
 func TestWithDialTimeoutMovesTheDialDeadline(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("measures a dial deadline; run without -short")
 	}

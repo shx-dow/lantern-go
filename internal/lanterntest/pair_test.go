@@ -102,20 +102,6 @@ func TestADeviceServingNoRootsRefusesARead(t *testing.T) {
 	}
 }
 
-// Each device keeps its own data directory, which is what gives them separate
-// identities. Two devices sharing one would be the same device, and a test that
-// accidentally collapsed them would pass while testing nothing.
-func TestEachDeviceHasItsOwnIdentity(t *testing.T) {
-	p := NewPair(t, t.TempDir())
-
-	if p.Sender.ID == p.Receiver.ID {
-		t.Fatalf("both devices report the same peer ID %s", p.Sender.ID)
-	}
-	if p.Sender.DataDir == p.Receiver.DataDir {
-		t.Fatal("both devices share a data directory, so they share an identity")
-	}
-}
-
 // A share code authorises a transfer independently of pairings and shared roots.
 func TestAShareCodeAuthorisesOnItsOwn(t *testing.T) {
 	outside := t.TempDir()

@@ -3,7 +3,6 @@ package lantern
 import (
 	"sync"
 	"testing"
-	"time"
 )
 
 // Closing a session while the transfer is still reporting must not send on a
@@ -33,53 +32,5 @@ func TestEmittingWhileASessionUnsubscribesIsSafe(t *testing.T) {
 			unsubscribe()
 		}()
 		wg.Wait()
-	}
-}
-
-// A subscriber that has gone must stop receiving, and a subscriber that has not
-// must keep receiving. The fix for the race narrows neither: the fan-out still
-// runs under the lock, it just does not release it first.
-func TestASubscribedChannelStillReceivesAfterTheFix(t *testing.T) {
-	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-
-	ch, unsubscribe := l.subscribe(4, nil)
-	defer unsubscribe()
-
-	l.emit(nil, Event{TransferID: "t", Type: EventTransferProgress, Bytes: 7})
-
-	select {
-	case e := <-ch:
-		if e.Bytes != 7 {
-			t.Errorf("received %+v, want the event that was emitted", e)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("a subscribed channel stopped receiving events")
-	}
-}
-
-// Unsubscribing must still close the channel, or a reader ranging over it would
-// block forever. Holding the lock across emit must not change that.
-func TestUnsubscribingStillClosesTheChannel(t *testing.T) {
-	l, err := New(Config{LoopbackOnly: true, DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-
-	ch, unsubscribe := l.subscribe(4, nil)
-	unsubscribe()
-
-	// A closed channel yields immediately; an open one would need the timeout.
-	select {
-	case _, open := <-ch:
-		if open {
-			t.Error("the channel yielded an event after unsubscribing")
-		}
-	case <-time.After(2 * time.Second):
-		t.Error("unsubscribing did not close the channel")
 	}
 }

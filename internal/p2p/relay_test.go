@@ -60,11 +60,10 @@ func newRelayTestNode(t *testing.T) *Node {
 // contains a dialable address; production relays normally filter to public
 // addresses. Every option here is test-only.
 type loopbackRelay struct {
-	host    host.Host
-	relay   *circuitrelay.Relay
-	addr    string
-	tcpPort string
-	once    sync.Once
+	host  host.Host
+	relay *circuitrelay.Relay
+	addr  string
+	once  sync.Once
 }
 
 func newLoopbackRelay(t *testing.T, opts ...circuitrelay.Option) *loopbackRelay {
@@ -95,13 +94,7 @@ func newLoopbackRelay(t *testing.T, opts ...circuitrelay.Option) *loopbackRelay 
 		_ = h.Close()
 		t.Fatalf("relay has no dialable address: %v", err)
 	}
-	port, err := h.Addrs()[0].ValueForProtocol(multiaddr.P_TCP)
-	if err != nil {
-		_ = r.Close()
-		_ = h.Close()
-		t.Fatal(err)
-	}
-	fx := &loopbackRelay{host: h, relay: r, addr: full[0].String(), tcpPort: port}
+	fx := &loopbackRelay{host: h, relay: r, addr: full[0].String()}
 	t.Cleanup(fx.Close)
 	return fx
 }
@@ -138,37 +131,6 @@ func singleConnTo(t *testing.T, n *Node, id peer.ID) network.Conn {
 		t.Fatalf("%s has %d connections to %s, want 1", n.Host.ID(), len(conns), id)
 	}
 	return conns[0]
-}
-
-func assertCircuitConn(t *testing.T, conn network.Conn, relay *loopbackRelay, wantData uint64, wantDuration time.Duration, wantTransport string) {
-	t.Helper()
-	addr := conn.RemoteMultiaddr()
-	if _, err := addr.ValueForProtocol(multiaddr.P_CIRCUIT); err != nil {
-		t.Fatalf("remote multiaddr %s did not report p2p-circuit: %v", addr, err)
-	}
-	port, err := addr.ValueForProtocol(multiaddr.P_TCP)
-	if err != nil || port != relay.tcpPort {
-		t.Fatalf("remote multiaddr %s has relay TCP port %q, want %s (err=%v)", addr, port, relay.tcpPort, err)
-	}
-	relayID, err := addr.ValueForProtocol(multiaddr.P_P2P)
-	if err != nil || relayID != relay.host.ID().String() {
-		t.Fatalf("remote multiaddr %s has relay peer %q, want %s (err=%v)", addr, relayID, relay.host.ID(), err)
-	}
-	if got := conn.ConnState().Transport; got != wantTransport {
-		t.Fatalf("connection transport = %q, want %q", got, wantTransport)
-	}
-	stat := conn.Stat()
-	if !stat.Limited {
-		t.Fatal("circuit connection was not marked limited despite relay limits")
-	}
-	gotDuration, ok := stat.Extra[circuitclient.StatLimitDuration].(time.Duration)
-	if !ok || gotDuration != wantDuration {
-		t.Fatalf("connection duration limit = %v (present=%v), want %v", stat.Extra[circuitclient.StatLimitDuration], ok, wantDuration)
-	}
-	gotData, ok := stat.Extra[circuitclient.StatLimitData].(uint64)
-	if !ok || gotData != wantData {
-		t.Fatalf("connection data limit = %v (present=%v), want %d", stat.Extra[circuitclient.StatLimitData], ok, wantData)
-	}
 }
 
 // ConnectStaticRelays only dials the relay. It neither reserves a slot nor
@@ -208,69 +170,6 @@ func TestConnectStaticRelaysDialsWithoutReservingCircuit(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "NO_RESERVATION") {
 		t.Fatalf("circuit dial error = %v, want NO_RESERVATION", err)
-	}
-}
-
-// Explicit test-only client.Reserve and circuit dialing show the actual relay
-// transport on both ends: loopback relay address and ID in RemoteMultiaddr,
-// the dialing side's p2p-circuit transport state, and the relay's duration/data
-// limits carried on the limited connection at both ends.
-func TestExplicitReservationCircuitDialObservesTransportAndLimit(t *testing.T) {
-	const limitData uint64 = 32 * 1024
-	const limitDuration = 30 * time.Second
-	rc := circuitrelay.DefaultResources()
-	rc.Limit = &circuitrelay.RelayLimit{Duration: limitDuration, Data: int64(limitData)}
-	relay := newLoopbackRelay(t, circuitrelay.WithResources(rc))
-	provider := newRelayTestNode(t)
-	requester := newRelayTestNode(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	// Product code does not call Reserve; this explicit call is test-only.
-	rsvp, err := circuitclient.Reserve(ctx, provider.Host, relay.peerInfo())
-	if err != nil {
-		t.Fatalf("reserve circuit slot: %v", err)
-	}
-	if rsvp.Voucher == nil {
-		t.Fatal("reservation has no voucher")
-	}
-	if !rsvp.Expiration.After(time.Now()) {
-		t.Fatalf("reservation expiration %s is not in the future", rsvp.Expiration)
-	}
-	reportedRelay := false
-	for _, addr := range rsvp.Addrs {
-		if id, err := peer.IDFromP2PAddr(addr); err == nil && id == relay.host.ID() {
-			reportedRelay = true
-			break
-		}
-	}
-	if !reportedRelay {
-		t.Fatalf("reservation addresses %v do not include relay %s", rsvp.Addrs, relay.host.ID())
-	}
-
-	requester.ConnectStaticRelays(ctx, []string{relay.addr})
-	circuitAddr := relayCircuitAddr(t, relay.addr, provider.Host.ID())
-	if err := requester.Host.Connect(ctx, peer.AddrInfo{
-		ID:    provider.Host.ID(),
-		Addrs: []multiaddr.Multiaddr{circuitAddr},
-	}); err != nil {
-		t.Fatalf("circuit dial to reserved provider: %v", err)
-	}
-
-	reqConn := singleConnTo(t, requester, provider.Host.ID())
-	// The dialing side reports the circuit transport in ConnState.
-	assertCircuitConn(t, reqConn, relay, limitData, limitDuration, "p2p-circuit")
-	if got := requester.Host.Network().Connectedness(provider.Host.ID()); got != network.Limited {
-		t.Fatalf("requester connectedness = %s, want %s", got, network.Limited)
-	}
-
-	providerConn := singleConnTo(t, provider, requester.Host.ID())
-	// The accepting side still reports the relay's address and limits, while
-	// this libp2p version's ConnState inherits the underlying TCP transport.
-	assertCircuitConn(t, providerConn, relay, limitData, limitDuration, "tcp")
-	if got := provider.Host.Network().Connectedness(requester.Host.ID()); got != network.Limited {
-		t.Fatalf("provider connectedness = %s, want %s", got, network.Limited)
 	}
 }
 

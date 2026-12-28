@@ -63,6 +63,7 @@ func TestDiscoveryRecovery(t *testing.T) {
 }
 
 func TestAdvertiseRecovery(t *testing.T) {
+	t.Parallel()
 	n := isolatedRecoveryNode(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()

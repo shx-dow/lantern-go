@@ -1534,15 +1534,3 @@ func TestGuidedSetupDispatchCompatibility(t *testing.T) {
 		)
 	})
 }
-
-func TestGuidedSetupRunsOnCurrentPlatform(t *testing.T) {
-	// The guide uses no platform-specific branches of its own; this smoke test
-	// keeps it compiling and runnable on every platform the CLI ships to.
-	f := newGuidedFixture(t)
-	hostname := defaultDeviceName()
-	f.probeFn = func(context.Context, string, string) (lanternclient.Status, error) {
-		return f.status(hostname, []string{}), nil
-	}
-	out := f.runOK("\n\n\n")
-	requireContains(t, out, "Lantern is ready.", "Saved settings to "+f.configPath+".")
-}

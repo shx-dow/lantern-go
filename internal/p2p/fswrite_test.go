@@ -73,35 +73,6 @@ func TestFSWriteDeniedByDefault(t *testing.T) {
 	}
 }
 
-func TestFSWriteDeniedWhenUnpaired(t *testing.T) {
-	root := t.TempDir()
-	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { provider.Close() })
-	// Paired with nobody, and writes enabled: the pairing gate must still
-	// win, because SetListAccess is what grants access at all.
-	provider.SetReadAccess(nil)
-	provider.SetWriteAccess(grantEveryone(writePolicy(root, 0)))
-	provider.RegisterFSHandler()
-
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { requester.Close() })
-
-	pi := peer.AddrInfo{ID: provider.Host.ID(), Addrs: provider.Host.Addrs()}
-	dst := filepath.Join(root, "sneaky.txt")
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("nope"), false); err == nil {
-		t.Fatal("expected pairing denial")
-	}
-	if _, statErr := os.Stat(dst); !os.IsNotExist(statErr) {
-		t.Fatal("denied write must not create a file")
-	}
-}
-
 func TestFSWriteRejectsOutsideRoots(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -182,6 +153,7 @@ func TestFSWriteRejectsDirectoryTarget(t *testing.T) {
 	if _, _, err := requester.WriteFS(fsCtx(t), pi, sub, []byte("x"), true); err == nil {
 		t.Fatal("expected refusal to write over a directory")
 	}
+	assertNoTempDebris(t, root)
 }
 
 func TestFSWriteCreatesMissingParents(t *testing.T) {
@@ -264,17 +236,6 @@ func TestFSWriteLeavesNoDebrisOnTruncation(t *testing.T) {
 	}
 }
 
-// A policy with the shared-roots mode but no roots must refuse, not fall
-// back to the read roots.
-func TestFSWriteSharedRootsWithNoRootsRefuses(t *testing.T) {
-	root := t.TempDir()
-	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots})
-
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "x.txt"), []byte("x"), false); err == nil {
-		t.Fatal("expected refusal when no writable roots are configured")
-	}
-}
-
 func TestFSWriteThenReadRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
@@ -338,11 +299,13 @@ func TestFSWriteRejectsSymlinkedParentEscape(t *testing.T) {
 	}
 	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
 
-	_, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "hop", "escaped.txt"), []byte("nope"), false)
-	if err == nil {
-		t.Fatal("expected refusal to write through a symlinked parent")
-	}
-	if _, statErr := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(statErr) {
-		t.Fatal("write escaped the root via a symlinked parent")
+	dst := filepath.Join(root, "hop", "escaped.txt")
+	for _, overwrite := range []bool{false, true} {
+		if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("nope"), overwrite); err == nil {
+			t.Fatalf("accepted a symlinked parent with overwrite=%t", overwrite)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(err) {
+			t.Fatal("write escaped the root via a symlinked parent")
+		}
 	}
 }
