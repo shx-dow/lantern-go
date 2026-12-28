@@ -21,8 +21,9 @@ before registering a service or generating MCP settings.
 ## Release archives
 
 Before updating, follow the [upgrade and rollback steps](../SECURITY.md#upgrade-and-rollback).
-There is no installer, package-manager entry, SDK, or
-UI artifact. A release publishes six archives and one checksum file.
+Releases built from this checkout include six archives, two Debian packages,
+two WinGet manifests, a Homebrew formula and `SHA256SUMS`. Older releases may
+only provide archives. Use the files from the same tag throughout.
 
 Download the archive for your platform from the
 [releases page](https://github.com/shx-dow/lantern-go/releases). Each archive
@@ -37,7 +38,7 @@ name includes the release tag, shown here as `<version>`.
 | Windows amd64 | `lantern_<version>_windows-amd64.zip` |
 | Windows arm64 | `lantern_<version>_windows-arm64.zip` |
 
-`SHA256SUMS` carries one line per archive. Download it beside the archive you
+`SHA256SUMS` carries one line per asset. Download it beside the archive you
 want, then check that one line and unpack. Set `VERSION` to the tag you
 downloaded, for example `v0.1.0-alpha.8`.
 
@@ -74,35 +75,52 @@ Expand-Archive ".\lantern_${version}_windows-amd64.zip" .
 Archives built from this checkout include the executable, README, user
 guides, license, security policy, daemon API guide and OpenAPI contract.
 
-## First run
+## Package installs
 
-The binaries are unsigned. Verify the source and checksum before running
-one. If the checksum differs, stop. Only proceed past an operating system
-warning if you trust the download.
+These are local release files. There is no published WinGet catalog entry,
+Homebrew tap or apt repository. Choose one method. Verify the downloaded
+package, manifest or formula against its exact line in `SHA256SUMS` before
+using it. The files are unsigned and macOS builds are not notarized.
+Checksums from the same release detect mismatches but cannot prove who
+published it. Stop on mismatch or if local security policy blocks the file.
 
-On macOS, run these commands after unpacking if the app is blocked.
+**Debian or Ubuntu.** Set `VERSION` to the downloaded tag. From the
+directory containing the matching package, run
 
 ```sh
-# from the directory containing the archive
-cd darwin-arm64
-xattr -d com.apple.quarantine ./lantern
-./lantern version
+sudo apt install "./lantern_${VERSION}_linux-$(dpkg --print-architecture).deb"
 ```
 
-Use `darwin-amd64` on Intel. If macOS still refuses, open System Settings,
-Privacy & Security, and allow `lantern` there.
+The package owns `/usr/bin/lantern` and a license file. It installs no
+service. Keep a verified copy of the previous package before updating.
 
-On Windows, you can unblock a verified binary in PowerShell.
+**Windows.** Where local manifests are permitted, download
+`shx-dow.Lantern-amd64.yaml` for x64 or `shx-dow.Lantern-arm64.yaml` for
+ARM64. Use the matching filename in the following PowerShell commands.
 
 ```powershell
-Unblock-File .\windows-amd64\lantern.exe
-.\windows-amd64\lantern.exe version
+winget install --manifest .\shx-dow.Lantern-amd64.yaml
 ```
 
-If Windows displays SmartScreen, review the publisher warning before
-deciding whether to proceed. Linux needs no unblocking step.
+If local manifests are disabled,
+use a verified archive if your policy allows it.
 
-Add the extracted directory to PATH on each device, then follow the
+**macOS.** Download and review `lantern-go.rb`. If you maintain a
+[Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap),
+place it in that tap's `Formula` directory. With the tap available,
+replace `owner/tools` with its name and run
+
+```sh
+brew install owner/tools/lantern-go
+```
+
+The formula targets Apple silicon and Intel. Until a tap is available,
+the archive is the direct download option.
+
+## First run
+
+For an archive install, add the extracted directory to PATH. Check that
+`lantern version` reports the expected build on each device, then follow the
 [quickstart](quickstart.md).
 
 ## Upgrade or remove Lantern
@@ -112,7 +130,10 @@ configuration path and data directory. Keep a private backup of the state
 directory while the daemon is stopped. Anyone with its key can act as this
 device. Never run two copies of the same identity.
 
-Verify the new archive and unpack it in a fresh directory. Run the new
+For a package upgrade repeat the apt command with the new file, use
+`winget upgrade --manifest .\shx-dow.Lantern-amd64.yaml` with the new manifest,
+or update your tap and run `brew upgrade owner/tools/lantern-go`.
+For an archive, verify it and unpack in a fresh directory. Run the new
 binary's `version` command. If its path changed, run `service install` from
 the new executable with all the previous flags, including custom paths.
 Changing PATH or repointing a symlink alone does not update a registration.
@@ -129,7 +150,20 @@ To remove Lantern, run `lantern service uninstall` before deleting the
 executable. Stop any foreground process you started. On Windows, sign out
 and back in to end the current startup process. Confirm `lantern service
 status` reports no registration (a nonzero exit is expected). Remove the
-unpacked program and its PATH entry. Configuration, identity, pairings,
+unpacked program and its PATH entry, or use the matching package command.
+
+| Method | Remove |
+| --- | --- |
+| Debian package | `sudo apt remove lantern-go` |
+| WinGet | `winget uninstall --id shx-dow.Lantern --exact` |
+| Homebrew | `brew uninstall owner/tools/lantern-go` |
+
+For rollback follow the [state recovery steps](../SECURITY.md#upgrade-and-rollback)
+before starting the old build. On Debian install the verified older file
+with `sudo apt install --allow-downgrades ./OLD.deb`. Otherwise remove the
+new package and use the verified old archive, then recheck service paths.
+
+Configuration, identity, pairings,
 logs and shared files are separate. Keep the state for a later reinstall.
 
 [Back to Lantern](../README.md)
