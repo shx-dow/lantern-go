@@ -57,10 +57,10 @@ export function Why() {
 const questions = [
   ['Do both devices need to be online?', <>Yes. Lantern connects directly to the other device when you request a file. Nothing waits in cloud storage for a device to come back online.</>],
   ['What can a paired device access?', <>Pairing is read-only by default: each device can read inside the other’s shared folders. To accept uploads, start the receiver with <code>--allow-writes</code> and <code>--writable-dirs</code>, then grant the sender the <code>read-write</code> tier with <code>lantern trust tier &lt;peer&gt; read-write</code>. An optional <code>lantern trust roots &lt;peer&gt; &lt;dirs...&gt;</code> narrows where that sender may write; it never widens the receiver’s <code>--writable-dirs</code>.</>],
-  ['How do I connect my AI agent?', <>Pair your devices, then run <code>lantern connect</code> to see supported clients. For Codex, run <code>lantern connect codex</code>, review the change and restart the client. <a href={repo + '/blob/main/docs/agents.md'}>Read the agent guide</a>.</>],
+  ['How do I connect my AI agent?', <>Pair your devices, then run <code>lantern connect</code> to see supported clients. For Codex, run <code>lantern connect codex</code>, review the change and restart the client. <a href="/docs/agents/">Read the agent guide</a>.</>],
   ['Where does the text my agent reads go?', <>Lantern sends it to your MCP client. The client may pass it to a hosted model. Check your client’s data settings before sharing sensitive files.</>],
   ['Can I send a file without pairing?', <>Yes. Run <code>lantern send ./notes.md</code> on the sender. Share the code privately and run <code>lantern receive &lt;share-code&gt;</code> on the other device.</>],
-  ['What if my laptop is unreachable?', <>Check that both devices are online and running Lantern. Run <code>lantern doctor --probe-peers</code> to test connectivity. <a href={repo + '/blob/main/docs/troubleshooting.md'}>Troubleshoot a connection</a>.</>]
+  ['What if my laptop is unreachable?', <>Check that both devices are online and running Lantern. Run <code>lantern doctor --probe-peers</code> to test connectivity. <a href="/docs/troubleshooting/">Troubleshoot a connection</a>.</>]
 ]
 
 export function Questions() {
@@ -93,7 +93,7 @@ export function Closing() {
       <p>Pre-alpha for macOS, Linux and Windows. Check <code>lantern help all</code> for commands in your build.</p>
       <div className="actions">
         <DownloadLink/>
-        <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
+        <a className="text-link" href="/docs/installation/">Installation guide <ArrowUpRight/></a>
       </div>
     </div>
   </section>

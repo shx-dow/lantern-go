@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Check, Copy, Plus } from 'lucide-react'
 import { StepMark } from './GuideArt.jsx'
-import { repo } from './links.js'
 
 function Command({ children }) {
   const [status, setStatus] = useState('')
@@ -33,7 +32,7 @@ export default function Quickstart() {
       <div className="section-intro">
         <h2>Read your first file</h2>
         <p>Install the same build on both devices. Check that <code>lantern help read</code> works. Start with both online on the same network.</p>
-        <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
+        <a className="text-link" href="/docs/installation/">Installation guide <ArrowUpRight/></a>
       </div>
       <div className="guide">
         <div className="stages" role="group" aria-label="Transfer steps">
@@ -86,7 +85,7 @@ export default function Quickstart() {
           </>}
         </div>
         {stage === stages.length - 1 &&
-          <a className="text-link" href={repo + '/blob/main/docs/agents.md'}>Connect your AI agent <ArrowUpRight/></a>}
+          <a className="text-link" href="/docs/agents/">Connect your AI agent <ArrowUpRight/></a>}
         {stage < stages.length - 1 &&
           <button className="advance" onClick={() => {
             setStage(stage + 1)
