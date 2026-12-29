@@ -45,7 +45,7 @@ func TestLandingQuickstart(t *testing.T) {
 		args[i] = filepath.FromSlash(strings.ReplaceAll(strings.Trim(arg, `"`), "$HOME", home))
 	}
 	args = append(args, "--config-only", "--config", path)
-	if err := runSetup(args, strings.NewReader(""), io.Discard); err != nil {
+	if err := runSetupContext(t.Context(), args, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	root := filepath.Join(home, "Share")
