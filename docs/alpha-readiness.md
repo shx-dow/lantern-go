@@ -1,5 +1,9 @@
 # Phase 2.10 alpha readiness
 
+This is the historical Phase 2.10 decision. See the
+[alpha.9 rehearsal](alpha9-rehearsal.md) for the updated packaging results
+and remaining publication requirements.
+
 **Hold public alpha publication. Continue pre-alpha testing with disposable
 profiles.** The release workflow's own archive smoke test failed on the
 merged commit. The transfer results below do not waive a packaging failure
