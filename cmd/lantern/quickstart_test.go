@@ -13,7 +13,7 @@ import (
 )
 
 func TestLandingQuickstart(t *testing.T) {
-	page, err := os.ReadFile("../../web/main.jsx")
+	page, err := os.ReadFile("../../web/src/Quickstart.jsx")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,99 @@
+---
+import '@fontsource-variable/inter/index.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import './style.css'
+import { Sun, Moon } from 'lucide-react'
+import githubUrl from './github.svg?url'
+import { repo } from './links.js'
+import Metadata from './Metadata.astro'
+const { title, description } = Astro.props
+const home = Astro.url.pathname === '/'
+const links = [
+  ['Demos', '/#features'],
+  ['Use cases', '/use-cases/'],
+  ['Docs', '/docs/'],
+  ['Changelog', '/changelog/'],
+  ['Alpha', '/alpha/'],
+]
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090a0b" />
+    <script is:inline>
+      // Apply the saved palette before the first paint.
+      try {
+        if (localStorage.getItem('lantern-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          document.querySelector('meta[name="theme-color"]').content = '#ffffff'
+        }
+      } catch { /* Storage may be unavailable in private browsing. */ }
+    </script>
+    <Metadata title={title} description={description} />
+    <link rel="icon" href="/lantern.svg" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="/"><span class="mark" aria-hidden="true"/>Lantern</a>
+        <nav aria-label="Primary">
+          {links.map(([label, href]) => (
+            <a href={href} aria-current={Astro.url.pathname === href ? 'page' : undefined}>{label}</a>
+          ))}
+        </nav>
+        <div class="header-tools">
+          <button type="button" class="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
+            <Sun/><Moon/>
+          </button>
+          <a class="github" href={repo}><img src={githubUrl} alt="" />GitHub</a>
+        </div>
+      </div>
+    </header>
+    <main class="wrap" data-pagefind-body={!home || undefined}>
+      <slot />
+    </main>
+    <footer>
+      <div class="wrap">
+        <div class="footer-top">
+          <a class="brand" href="/"><span class="mark" aria-hidden="true"/>Lantern</a>
+          <div class="resources">
+            <a href={repo + '/releases'}>Releases</a>
+            <a href="/#why">Features</a>
+            <a href="/#how">Quickstart</a>
+            <a href="/#questions">FAQ</a>
+            <a href="/docs/">Docs</a>
+            <a href="/docs/daemon-api/">HTTP API</a>
+            <a href={repo + '/security'}>Security</a>
+            <a href={repo}>GitHub</a>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <p>Lantern is open source and in pre-alpha. The write path hasn’t been independently audited.</p>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      const toggle = document.querySelector<HTMLButtonElement>('.theme-toggle')!
+      const root = document.documentElement
+      function updateLabel() {
+        const label = root.dataset.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'
+        toggle.title = label
+        toggle.setAttribute('aria-label', label)
+      }
+      updateLabel()
+      toggle.addEventListener('click', () => {
+        const theme = root.dataset.theme === 'light' ? 'dark' : 'light'
+        root.dataset.theme = theme
+        document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content =
+          theme === 'light' ? '#ffffff' : '#090a0b'
+        updateLabel()
+        try {
+          localStorage.setItem('lantern-theme', theme)
+        } catch { /* The switch still works for this visit. */ }
+      })
+    </script>
+  </body>
+</html>

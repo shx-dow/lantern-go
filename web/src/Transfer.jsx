@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, Copy, FileDown, FileSearch, Logs, MessageSquare, Terminal } from 'lucide-react'
-import demos from './demos.json'
+import demos from '../demos.json'
 
 const icons = [FileSearch, Logs, FileDown]
 

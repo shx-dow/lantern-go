@@ -1,6 +1,6 @@
 # Upgrading from alpha.8 to alpha.9
 
-Use this guide with the matching alpha.9 artifacts once available. For
+Use this guide with the matching alpha.9 artifacts. For
 a new installation, follow the [tester walkthrough](alpha-testing.md).
 Earlier starting versions have no direct upgrade guarantee.
 

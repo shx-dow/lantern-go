@@ -1,0 +1,28 @@
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+
+:root {
+  --sl-font: 'Inter Variable', sans-serif;
+  --sl-font-mono: 'IBM Plex Mono', monospace;
+  --sl-color-accent-low: #243c18;
+  --sl-color-accent: #84cc46;
+  --sl-color-accent-high: #b4fb66;
+  --sl-color-bg: #090a0b;
+  --sl-color-bg-nav: #0d1012;
+  --sl-color-bg-sidebar: #0d1012;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e3f7d1;
+  --sl-color-accent: #376a15;
+  --sl-color-accent-high: #214409;
+  --sl-color-bg: #fff;
+  --sl-color-bg-nav: #fafafa;
+  --sl-color-bg-sidebar: #fafafa;
+}
+.site-title::before {
+  content: '';
+  width: 1.25em;
+  height: 1.25em;
+  mask: url('/lantern.svg') center / contain no-repeat;
+  background: currentColor;
+}

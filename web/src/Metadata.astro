@@ -1,0 +1,64 @@
+---
+import { repo } from './links.js'
+
+const { title, description, guide = false } = Astro.props
+const url = Astro.site && new URL(Astro.url.pathname, Astro.site).href
+const image = Astro.site && new URL('/lantern-social.png', Astro.site).href
+const alt = 'Lantern reads notes.md from a paired laptop using the CLI.'
+const schema = {
+  '@context': 'https://schema.org',
+  url, image, description,
+  ...(guide ? {
+    '@type': 'TechArticle',
+    headline: title,
+    inLanguage: 'en',
+    about: { '@type': 'SoftwareApplication', name: 'Lantern' },
+  } : Astro.url.pathname !== '/' ? {
+    '@type': 'WebPage',
+    name: title,
+    inLanguage: 'en',
+  } : {
+    '@type': 'SoftwareSourceCode',
+    name: 'Lantern',
+    codeRepository: repo,
+    programmingLanguage: 'Go',
+    license: 'https://opensource.org/license/mit/',
+    targetProduct: {
+      '@type': 'SoftwareApplication',
+      name: 'Lantern',
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: ['Linux', 'macOS', 'Windows'],
+      downloadUrl: repo + '/releases',
+    },
+  }),
+}
+---
+{!url && <meta name="robots" content="noindex" />}
+{/* Starlight already provides these fields on documentation pages. */}
+{!guide && (
+  <>
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Lantern" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="twitter:card" content="summary_large_image" />
+    {url && <link rel="canonical" href={url} />}
+    {url && <meta property="og:url" content={url} />}
+  </>
+)}
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+{image && (
+  <>
+    <meta property="og:image" content={image} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={alt} />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content={alt} />
+  </>
+)}
+<script type="application/ld+json" is:inline set:html={JSON.stringify(schema).replaceAll('<', '\\u003c')} />

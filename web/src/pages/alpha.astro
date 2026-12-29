@@ -1,0 +1,48 @@
+---
+import { Download } from 'lucide-react'
+import SiteLayout from '../SiteLayout.astro'
+import { repo } from '../links.js'
+---
+<SiteLayout title="Try Lantern alpha.9 on two computers" description="Test Lantern alpha.9 on two computers in ten minutes. Download the build, check its limitations, try a remote read and tell us where you got stuck.">
+  <div class="page-intro">
+    <p class="kicker">Alpha.9 · macOS, Linux and Windows</p>
+    <h1>Try Lantern <span>in ten minutes.</span></h1>
+    <p>Can you read a note on another computer without copying the folder? Bring two computers you control, a trusted local network and a folder of disposable files.</p>
+    <div class="actions">
+      <a class="primary" href="/docs/alpha-testing/">Start the walkthrough →</a>
+      <a class="secondary" href={repo + '/releases/tag/v0.1.0-alpha.9'}><Download size={17} /> Download alpha.9</a>
+    </div>
+  </div>
+  <section class="page-row">
+    <h2>Before you install</h2>
+    <div>
+      <p>Lantern is experimental. Builds are unsigned. Verify the checksums and respect your operating system’s security warnings. Both devices must be online, and discovery can still fail.</p>
+      <p>Paired devices can read everything you share. Use a new folder with a single test note and keep writes disabled.</p>
+      <div class="page-links">
+        <a href="/docs/installation/">Verify a download</a>
+        <a href="/docs/alpha9-release-notes/#known-limitations">Known limitations</a>
+        <a href="/docs/alpha9-upgrade/">Upgrade from alpha.8</a>
+      </div>
+    </div>
+  </section>
+  <section class="page-row">
+    <h2>How far did you get?</h2>
+    <div>
+      <p>Tell us how long it took to read the note, or which step stopped you. A week later, add a comment about whether you came back and what you used Lantern for.</p>
+      <p>GitHub issues are public. Leave out invitations, tokens, device IDs, addresses, private paths, file contents and raw logs.</p>
+      <div class="page-links">
+        <a href={repo + '/issues/new?template=onboarding_feedback.yml'}>Share feedback</a>
+        <a href={repo + '/issues/new?template=bug_report.yml'}>Report a bug</a>
+        <a href={repo + '/issues/new?template=feature_request.yml'}>Request a feature</a>
+      </div>
+      <a class="text-link" href={repo + '/security/advisories/new'}>Report a security issue privately →</a>
+    </div>
+  </section>
+  <section class="page-row">
+    <h2>Finished testing?</h2>
+    <div>
+      <p>Remove the pairing on both computers, clear the test folder from your sharing settings and remove any copies you saved.</p>
+      <a class="text-link" href="/docs/alpha-testing/#clean-up">Follow the cleanup steps →</a>
+    </div>
+  </section>
+</SiteLayout>

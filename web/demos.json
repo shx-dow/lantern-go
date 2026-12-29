@@ -1,5 +1,6 @@
 [
   {
+    "id": "report",
     "title": "Find a report",
     "prompt": "Find the April sales PDF in the reports folder on my desktop.",
     "reply": "I found sales-april.pdf in /reports on your desktop.",
@@ -11,6 +12,7 @@
     ]
   },
   {
+    "id": "build",
     "title": "Debug a failed build",
     "prompt": "Check the logs on my workstation. Why did the build fail?",
     "reply": "Line 42 of build.log says the disk is full. Check free space on the workstation before retrying.",
@@ -22,6 +24,7 @@
     ]
   },
   {
+    "id": "note",
     "title": "Preview and copy a note",
     "prompt": "Read notes.md on my laptop. When does the demo start, and how can I save a copy?",
     "reply": "The demo starts at 3 PM. Run lantern get laptop:notes.md in the folder where you want the copy.",

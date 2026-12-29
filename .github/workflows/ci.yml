@@ -14,8 +14,11 @@ permissions:
 
 jobs:
   web:
-    name: Build landing page
+    name: Build landing page and documentation
     runs-on: ubuntu-latest
+    env:
+      # Exercise production URL generation without assuming a hosting domain.
+      SITE_URL: https://lantern.example
     defaults:
       run:
         working-directory: web
@@ -28,6 +31,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm run build
+      - run: npm test
 
   quick:
     name: Quick feedback

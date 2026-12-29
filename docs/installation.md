@@ -40,12 +40,12 @@ name includes the release tag, shown here as `<version>`.
 
 `SHA256SUMS` carries one line per asset. Download it beside the archive you
 want, then check that one line and unpack. Set `VERSION` to the tag you
-downloaded, for example `v0.1.0-alpha.8`.
+downloaded, for example `v0.1.0-alpha.9`.
 
 For Linux amd64, run the following commands.
 
 ```sh
-VERSION=v0.1.0-alpha.8
+VERSION=v0.1.0-alpha.9
 grep 'linux-amd64\.tar\.gz' SHA256SUMS | sha256sum -c -
 tar -xzf "lantern_${VERSION}_linux-amd64.tar.gz"
 cd linux-amd64
@@ -55,7 +55,7 @@ cd linux-amd64
 For macOS arm64, use the following commands.
 
 ```sh
-VERSION=v0.1.0-alpha.8
+VERSION=v0.1.0-alpha.9
 grep 'darwin-arm64\.tar\.gz' SHA256SUMS | shasum -a 256 -c -
 tar -xzf "lantern_${VERSION}_darwin-arm64.tar.gz"
 cd darwin-arm64
@@ -65,7 +65,7 @@ cd darwin-arm64
 On Windows amd64, open PowerShell.
 
 ```powershell
-$version = "v0.1.0-alpha.8"
+$version = "v0.1.0-alpha.9"
 Get-FileHash ".\lantern_${version}_windows-amd64.zip" -Algorithm SHA256
 # Compare the hash with the matching line in SHA256SUMS.
 Expand-Archive ".\lantern_${version}_windows-amd64.zip" .
