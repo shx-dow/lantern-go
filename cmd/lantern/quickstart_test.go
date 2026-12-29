@@ -24,9 +24,10 @@ func TestLandingQuickstart(t *testing.T) {
 		"<Command>" + laptop + "</Command>",
 		"$HOME/Share/notes.md",
 		"<Command>lantern setup</Command>",
-		"shared_dirs", "lanternd.json",
+		"Change shared folders", "lantern devices",
 		"<Command>lantern pair</Command>",
 		"<Command>lantern pair -</Command>",
+		"<Command>lantern read laptop:notes.md --head 3</Command>",
 		"<Command>lantern get laptop:notes.md</Command>",
 	} {
 		_, steps, ok = strings.Cut(steps, step)

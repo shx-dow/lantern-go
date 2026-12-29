@@ -43,12 +43,12 @@ Before upgrading, read the [upgrade and rollback steps](SECURITY.md#upgrade-and-
 
 ## Pair two devices, then read a file
 
-Start with two machines on the same network. Both must stay online for the
-copy. This example shares one folder on the laptop and none on the desktop.
+Start with two machines online on the same network. This example shares
+one folder on the laptop and none on the desktop.
 
 **1. Set up both devices.** On the laptop, create a folder called
-`Share` and save a small text file named `notes.md` in it. Run this in a
-terminal on each machine.
+`Share` and save a text file named `notes.md` containing “Demo starts at 3 PM.”
+Keep other files out of this folder. Run this on each machine.
 
 ```sh
 lantern setup
@@ -64,23 +64,24 @@ Review the settings and confirm. Setup starts the background service.
 lantern pair
 ```
 
-**3. On the desktop**, run the command printed by the laptop within ten
-minutes. To keep the invitation out of shell history, use `lantern pair -`
-instead and paste only the part starting with `lantern-pair1.` on the next line.
-Keep the invitation private.
-
-**4. On the desktop**, check the paired name and copy the file.
+**3. On the desktop**, run this within ten minutes.
 
 ```sh
-lantern devices
-lantern ls laptop:
-lantern ls laptop:Share
-lantern get laptop:notes.md
+lantern pair -
 ```
 
-Open `notes.md` in your current directory. Lantern verifies the download
-and refuses to replace an existing file. If the name differs, substitute
-the one shown by `lantern devices`. See the [pairing guide](docs/quickstart.md)
+At the prompt, paste the full `lantern pair` command from the laptop.
+This keeps the invitation out of shell history. Keep it private.
+
+**4. On the desktop**, preview the note.
+
+```sh
+lantern read laptop:notes.md --head 3
+```
+
+If you see “Demo starts at 3 PM.”, the read worked. To save a copy, run
+`lantern get laptop:notes.md`. If the name differs, substitute the one
+shown by `lantern devices`. See the [pairing guide](docs/quickstart.md)
 for existing setups and manual pairing.
 
 ## Common commands

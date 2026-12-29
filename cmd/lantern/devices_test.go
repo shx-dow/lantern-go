@@ -12,7 +12,7 @@ import (
 func TestRenderDevices(t *testing.T) {
 	var empty bytes.Buffer
 	renderDevices(&empty, nil, nil)
-	wantEmpty := "No paired devices.\nRun lantern pair here, then accept the invitation on the other device.\n"
+	wantEmpty := "No paired devices.\nRun lantern pair on the device with your files, then lantern pair - on the other device.\n"
 	if empty.String() != wantEmpty {
 		t.Errorf("empty output:\n%q\nwant:\n%q", empty.String(), wantEmpty)
 	}
@@ -189,7 +189,7 @@ func TestDevicesTerminalEmptySkipsSnapshot(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := "No paired devices.\nRun lantern pair here, then accept the invitation on the other device.\n"
+	want := "No paired devices.\nRun lantern pair on the device with your files, then lantern pair - on the other device.\n"
 	if stdout != want {
 		t.Errorf("empty terminal output:\n%q\nwant:\n%q", stdout, want)
 	}

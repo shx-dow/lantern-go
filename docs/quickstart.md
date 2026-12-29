@@ -39,16 +39,16 @@ lantern pair
 ```
 
 In a terminal, Lantern prints a command and the invitation's expiry time.
-**Keep the invitation private.** Transfer the command privately to the
-desktop and run it there before it expires. To keep the invitation
-out of shell history, run this on the desktop instead.
+**Keep the invitation private.** On the desktop, run this first to keep
+the invitation out of shell history.
 
 ```sh
 lantern pair -
 ```
 
-Paste only the invitation (the part starting with `lantern-pair1.`) on the
-next line and press Enter. It works once and expires after ten minutes by
+At the prompt, paste the full `lantern pair` command from the laptop or just
+the invitation starting with `lantern-pair1.`. Press Enter. When piping input
+or using an older build, supply only the invitation. It works once and expires after ten minutes by
 default. Restarting the inviting daemon cancels it.
 
 A new pairing lets each device read the other's shared folders. Pairing

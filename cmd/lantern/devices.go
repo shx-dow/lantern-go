@@ -52,7 +52,7 @@ func renderTrustList(w io.Writer, trusted []lanternclient.TrustEntry) {
 func renderDevices(w io.Writer, paired []lanternclient.TrustEntry, snapshot []lanternclient.Device) {
 	if len(paired) == 0 {
 		fmt.Fprintln(w, "No paired devices.")
-		fmt.Fprintln(w, "Run lantern pair here, then accept the invitation on the other device.")
+		fmt.Fprintln(w, "Run lantern pair on the device with your files, then lantern pair - on the other device.")
 		return
 	}
 

@@ -122,15 +122,15 @@ function Command({ children }) {
   </div>
 }
 
-const stages = ['Setup', 'Pair', 'Fetch']
+const stages = ['Setup', 'Pair', 'Read']
 
 function Quickstart() {
   const [stage, setStage] = useState(0)
   return <section id="how" className="section setup">
     <div className="section-grid">
       <div className="section-intro">
-        <h2>Your first transfer</h2>
-        <p>Install Lantern on both devices and keep them online.</p>
+        <h2>Read your first file</h2>
+        <p>Install the same build on both devices. Check that <code>lantern help read</code> works. Start with both online on the same network.</p>
         <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
       </div>
       <div className="guide">
@@ -146,15 +146,15 @@ function Quickstart() {
         <div key={stage} className="instructions">
           {stage === 0 && <>
             <h3>Laptop</h3>
-            <p>In Bash, Zsh or PowerShell, name this device and share a folder in your home directory.</p>
+            <p>Start with an empty <code>Share</code> folder in your home directory. This command shares everything inside it with paired readers.</p>
             <Command>lantern setup --device-name laptop --shared-dirs "$HOME/Share"</Command>
             <p>Create <code>$HOME/Share/notes.md</code> and type “Demo starts at 3 PM.”</p>
             <h3>Desktop</h3>
-            <p>Start Lantern here without sharing a folder.</p>
+            <p>Choose a name, then press Enter at the folder prompt to share nothing. Confirm to start Lantern.</p>
             <Command>lantern setup</Command>
             <details>
               <summary>Already configured? <Plus/></summary>
-              <p>Plain setup reuses your settings. Put <code>notes.md</code> in an existing shared folder. To add a folder, update <code>shared_dirs</code> in <code>lanternd.json</code> and restart the daemon. Use your laptop’s actual device name in the fetch command.</p>
+              <p>Run <code>lantern setup</code> to review shared folders. Put <code>notes.md</code> in one of them or choose <strong>Change shared folders</strong> and follow the restart instructions. Use the name shown by <code>lantern devices</code> in the read command.</p>
             </details>
           </>}
           {stage === 1 && <>
@@ -162,15 +162,20 @@ function Quickstart() {
             <p>Generate a single-use invitation and send it privately to your desktop.</p>
             <Command>lantern pair</Command>
             <h3>Desktop</h3>
-            <p>Within ten minutes, run this command. Paste just the invitation into the waiting terminal and press Enter.</p>
+            <p>Run this within ten minutes. Paste the full command from the laptop at the prompt. If your build waits silently, paste only the part starting with <code>lantern-pair1.</code> and press Enter.</p>
             <Command>lantern pair -</Command>
-            <p>After pairing, the desktop can read files in the laptop’s shared folder.</p>
+            <p>Check that Lantern lists the laptop’s shared folder. New pairings let both devices read each other’s shared folders.</p>
           </>}
           {stage === 2 && <>
             <h3>Desktop</h3>
-            <p>Run this in the folder where you want to save the file.</p>
-            <Command>lantern get laptop:notes.md</Command>
-            <p>Open <code>notes.md</code> in the current folder to check your message. Lantern won’t overwrite an existing file.</p>
+            <p>Preview the note without saving a copy.</p>
+            <Command>lantern read laptop:notes.md --head 3</Command>
+            <p>If you see “Demo starts at 3 PM.”, you’re connected.</p>
+            <details>
+              <summary>Want a local copy? <Plus/></summary>
+              <Command>lantern get laptop:notes.md</Command>
+              <p>Lantern saves the file in your current folder and won’t overwrite an existing file.</p>
+            </details>
             <details>
               <summary>Laptop unreachable? <Plus/></summary>
               <p>Check that both devices are online, then test the connection from the desktop.</p>

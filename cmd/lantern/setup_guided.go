@@ -297,6 +297,9 @@ func runGuidedFirst(p *guidedPrompter, snap guidedConfigSnapshot) error {
 	if err != nil {
 		return err
 	}
+	if err := writeLine(p.out, "To share files from this device, enter the full path to a folder. To read files from another device, press Enter to share nothing."); err != nil {
+		return err
+	}
 	raw, err := p.promptFolders("Shared folders (comma-separated, Enter to skip): ")
 	if err != nil {
 		return err
@@ -570,7 +573,14 @@ func writeGuidedReady(out io.Writer, st lanternclient.Status) error {
 	if err := writeLine(out, "Active shared folders: %s", shared); err != nil {
 		return err
 	}
-	return writeLine(out, "Run lantern pair to connect another device.")
+	switch {
+	case st.SharedDirs == nil:
+		return writeLine(out, "Check what this device shares with lantern ls before pairing.")
+	case len(st.SharedDirs) == 0:
+		return writeLine(out, "On the device with your files, run lantern setup and share a folder, then run lantern pair.\nHere, run lantern pair - and paste the invitation when prompted.")
+	default:
+		return writeLine(out, "Run lantern pair to connect another device.\nOn the other device, run lantern setup, then lantern pair - to paste the invitation.")
+	}
 }
 
 type guidedStartupState struct {
