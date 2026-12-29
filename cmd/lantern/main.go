@@ -146,6 +146,7 @@ func runOrExit(err error) {
 type cliOptions struct {
 	read          *lineread.Selection
 	find          filesearch.Options
+	grep          filesearch.GrepOptions
 	jsonOut       bool
 	port          int
 	dataDir       string
@@ -438,6 +439,11 @@ func parseArgs(args []string) (cliOptions, error) {
 			if opts.command == "read" {
 				registerReadFlags(fs, &opts)
 			}
+			if opts.command == "grep" {
+				fs.StringVar(&opts.grep.Glob, "glob", "*", "filename pattern")
+				fs.BoolVar(&opts.grep.IgnoreCase, "ignore-case", false, "ignore case")
+				fs.IntVar(&opts.grep.Limit, "limit", filesearch.DefaultLimit, "maximum matching lines")
+			}
 			if opts.command == "find" {
 				registerFindFlags(fs, &opts.find)
 			}
@@ -567,6 +573,7 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     ls [dir|device:[dir]]        list local or paired device shares
     read <device>:<path>         preview text with --head, --tail or --lines
     find <device>:[dir] <glob>   search paired device files by name
+    grep <device>:[dir] <text>   search for text in shared files
     files [dir]                  list shared roots, or a directory under one
     remote-files <device> [dir]  list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
@@ -914,6 +921,8 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 		runRemoteFiles(c, opts, opts.positional[0], dir)
 	case "read":
 		runRead(ctx, c, opts)
+	case "grep":
+		runGrep(ctx, c, opts)
 	case "find":
 		runFind(ctx, c, opts)
 	case "ls":

@@ -102,6 +102,14 @@ func tools() []toolDef {
 		}, "device")},
 		{"trust_remove", "Unpair a device", obj(map[string]any{"peer_id": str("Peer ID or alias to unpair")}, "peer_id")},
 		{"files", "List local shared-dir files", obj(map[string]any{"dir": str("Subdirectory (omit for roots)")})},
+		{"grep", "Search readable UTF-8 files for literal text. Returns matching lines with paths and line numbers. Check truncated and binary_skipped.", obj(map[string]any{
+			"device":      str("Paired device alias or peer ID"),
+			"dir":         str("Directory to search recursively (omit for all readable shares)"),
+			"query":       str("Literal single-line text"),
+			"glob":        str("Case-sensitive filename glob, e.g. *.go (default *)"),
+			"ignore_case": boolean("Ignore case in the text query"),
+			"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": filesearch.MaxLimit, "default": filesearch.DefaultLimit, "description": "Maximum matching lines"},
+		}, "device", "query")},
 		{"find", "Recursively search readable files by name. If truncated, narrow dir. Does not read file contents.", obj(map[string]any{
 			"device":    str("Paired device alias or peer ID"),
 			"pattern":   str("Case-sensitive filename glob, e.g. *.pdf"),
@@ -276,19 +284,26 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 			path += "?dir=" + url.QueryEscape(d)
 		}
 		return c.Do(http.MethodGet, path, nil)
-	case "find":
+	case "find", "grep":
 		for k, v := range args {
 			if v == nil {
-				return nil, fmt.Errorf("find: %s cannot be null", k)
+				return nil, fmt.Errorf("%s: %s cannot be null", name, k)
 			}
 		}
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return nil, err
 		}
-		o := filesearch.Options{Limit: filesearch.DefaultLimit}
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
+		if name == "grep" {
+			o := filesearch.GrepOptions{Limit: filesearch.DefaultLimit, Glob: "*"}
+			if err := dec.Decode(&o); err != nil {
+				return nil, fmt.Errorf("grep: %w", err)
+			}
+			return filesearch.Grep(ctx, c, o)
+		}
+		o := filesearch.Options{Limit: filesearch.DefaultLimit}
 		if err := dec.Decode(&o); err != nil {
 			return nil, fmt.Errorf("find: %w", err)
 		}
@@ -631,5 +646,5 @@ Tools:
   push                         send a local file or directory to a paired device
   share, fetch, transfers, transfer, history, cancel
   trust_list, trust_add, trust_set, trust_remove
-  files, remote_files, find, status, discover
+  files, remote_files, find, grep, status, discover
 `

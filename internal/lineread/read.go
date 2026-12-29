@@ -50,6 +50,21 @@ type Result struct {
 	EOF     bool   `json:"eof"`
 }
 
+// VerifiedRange checks the requested extent and digest before exposing bytes.
+func VerifiedRange(ctx context.Context, c *lanternclient.Client, device, path string, offset, length int64) (lanternclient.ReadChunk, error) {
+	chunk, err := c.ReadContext(ctx, device, path, offset, length)
+	if err != nil {
+		return lanternclient.ReadChunk{}, err
+	}
+	if chunk.Offset != offset || chunk.Length > length || chunk.Total < offset || chunk.Length != min(length, chunk.Total-offset) {
+		return lanternclient.ReadChunk{}, fmt.Errorf("unexpected read range at byte %d", offset)
+	}
+	if !strings.EqualFold(fmt.Sprintf("%x", sha256.Sum256(chunk.Data)), chunk.SHA256) {
+		return lanternclient.ReadChunk{}, fmt.Errorf("digest mismatch at byte %d", offset)
+	}
+	return chunk, nil
+}
+
 func Read(ctx context.Context, c *lanternclient.Client, device, path string, s Selection) (Result, error) {
 	if device == "" || device == "." || device == ".." || strings.ContainsAny(device, "/\\") || path == "" || s.first < 1 {
 		return Result{}, fmt.Errorf("specify a device, file and line selection")
@@ -81,15 +96,9 @@ func Read(ctx context.Context, c *lanternclient.Client, device, path string, s S
 				break
 			}
 		}
-		chunk, err := c.ReadContext(ctx, device, path, offset, length)
+		chunk, err := VerifiedRange(ctx, c, device, path, offset, length)
 		if err != nil {
 			return Result{}, err
-		}
-		if chunk.Offset != offset || chunk.Length > length || chunk.Total < offset || chunk.Length != min(length, chunk.Total-offset) {
-			return Result{}, fmt.Errorf("unexpected read range at byte %d", offset)
-		}
-		if !strings.EqualFold(fmt.Sprintf("%x", sha256.Sum256(chunk.Data)), chunk.SHA256) {
-			return Result{}, fmt.Errorf("digest mismatch at byte %d", offset)
 		}
 		if chunk.Entry == nil || chunk.Entry.Size != chunk.Total || meta != nil && (meta.Size != chunk.Total || meta.ModTime != chunk.Entry.ModTime) {
 			return Result{}, fmt.Errorf("file metadata changed or missing; retry the read")

@@ -38,6 +38,7 @@ placeholders with your values. Quote paths containing spaces.
 | `ls [DIR]` or `files [DIR]` | List local shares or a directory. |
 | `ls DEVICE:[DIR]` or `remote-files DEVICE [DIR]` | List a peer's shares or a directory. |
 | `find DEVICE:[DIR] GLOB` | Search readable folders recursively by filename. |
+| `grep DEVICE:[DIR] TEXT` | Search for literal text in readable files. |
 | `read DEVICE:PATH` | Preview text with `--head N`, `--tail N` or `--lines START-END`. |
 | `get DEVICE:PATH [DEST]` | Download one file to a new path. |
 | `put LOCAL DEVICE:PATH` | Upload a file or directory with the local source first. |
@@ -69,6 +70,30 @@ Search returns up to 50 paths by default (maximum 200). It visits up to
 or a failed listing returns an error. JSON includes `files` and `truncated`.
 If results may be incomplete, narrow the directory. A listing of 1,000
 entries can hide more names, even with a larger result limit.
+
+### Search remote text
+
+```sh
+lantern grep desktop:projects "TODO" --glob "*.go"
+lantern grep desktop:logs "connection refused" --ignore-case --limit 10 --json
+```
+
+Search is recursive. Quote the single-line query (up to 1,024 bytes).
+Punctuation matches literally. `--ignore-case` applies to the text only.
+Each matching line appears once with its path and one-based line number.
+Use `lantern read` with that path and `--lines` for context.
+
+Lantern uses the [file search](#find-a-remote-file) listing limits and reads
+verified file ranges onto the requesting device. It searches complete UTF-8
+lines in the first 1 MiB of up to 100 nonempty files, up to 8 MiB total.
+It returns up to 50 matches by default (maximum 200) and 256 KiB of paths
+and line text. Lines that do not fit are skipped. A failed read or a
+30-second timeout returns an error.
+
+JSON includes `matches` (each with `path`, `line` and `text`), `binary_skipped`
+and `truncated`. If truncated, an empty result cannot rule out a match.
+Narrow the directory or filename glob, or use `lantern get` to search a
+large file locally.
 
 ### Preview remote text
 

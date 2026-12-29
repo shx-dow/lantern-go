@@ -62,6 +62,7 @@ var commands = map[string]commandSpec{
 	}},
 	"service": {usage: serviceUsage},
 	"read":    {usage: readUsage, needsDaemon: true},
+	"grep":    {usage: grepUsage, needsDaemon: true},
 	"find":    {usage: findUsage, needsDaemon: true},
 	"ls": {usage: `lantern ls [dir] [--json]
 lantern ls <device>:[dir] [--json]
