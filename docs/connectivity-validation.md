@@ -37,12 +37,6 @@ gateway input to the kernel failed at 35 s, as did a port-pinned variant.
 The successful setup silently dropped unsolicited gateway input. These
 results depend on gateway behavior.
 
-The lifecycle test separately uses a real loopback relay, a synthetic
-advertised address, injected reachability and an accelerated clock. It
-checks reservation, advertisement, renewal, address withdrawal on relay
-loss and a fresh reservation after reconnect. It does not measure real
-lease duration or relay failover across physical networks.
-
 ## Route choice and diagnostics
 
 The daemon defaults and `--relay` alone retain their prior behavior.
@@ -125,7 +119,7 @@ cases three times, using the [NAT controls](two-nat-lab.md#controls-and-interpre
 go test -count=1 -timeout 5m ./...
 go vet ./...
 go test -race -count=1 -timeout 5m ./internal/p2p ./internal/daemon ./internal/daemonapp ./internal/doctor ./pkg/lantern ./pkg/lanternclient
-go test -race -count=3 ./internal/p2p -run 'TestRelayAssistanceLifecycle|TestLostPushReceipt|TestInterruptedPushRecovery'
+go test -race -count=3 ./internal/p2p -run 'TestRelayAssistanceOptions|TestVerifiedFSReadOverCircuitAndDirectRecovery|TestLostPushReceipt|TestInterruptedPushRecovery'
 staticcheck ./...
 ```
 

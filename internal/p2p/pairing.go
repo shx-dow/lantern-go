@@ -59,8 +59,6 @@ func (e PairError) Error() string { return string(e) }
 const (
 	// ErrPairExpired means the invitation was minted too long ago.
 	ErrPairExpired PairError = "invitation expired; run \"lantern pair\" again for a new one"
-	// ErrPairUsed means someone already redeemed it, or tried to.
-	ErrPairUsed PairError = "invitation already used; run \"lantern pair\" again for a new one"
 	// ErrPairUnknown means the inviter has no such invitation, usually because
 	// its daemon restarted.
 	ErrPairUnknown PairError = "invitation is not known to that device; run \"lantern pair\" there for a new one"

@@ -256,7 +256,7 @@ func (n *Node) ListRemote(ctx context.Context, pi peer.AddrInfo, dir string) ([]
 
 func listRootsLocal(roots []string, dir string) ([]ListEntry, error) {
 	clean := filepath.Clean(strings.TrimSpace(dir))
-	if clean == "." || clean == "" {
+	if clean == "." {
 		out := make([]ListEntry, 0, len(roots))
 		for _, r := range roots {
 			abs, err := filepath.Abs(r)

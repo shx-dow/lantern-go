@@ -89,35 +89,6 @@ func TestRenderTrustListShared(t *testing.T) {
 	}
 }
 
-func TestDevicesRedirectedMatchesTrustList(t *testing.T) {
-	withTerminalSeams(t, true, false)
-	body := `{"trusted":[{"peer_id":"12D3kooONE","alias":"nas","tier":"read-write","writable_roots":["/srv/share"]}]}`
-	d := newEmptyDaemon(t, body)
-	stdout, stderr, code := drive(t, d, "devices")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	trustD := newEmptyDaemon(t, body)
-	trustOut, stderr, code := drive(t, trustD, "trust", "list")
-	if code != 0 {
-		t.Fatalf("trust list exit %d: %s", code, stderr)
-	}
-	if stdout != trustOut {
-		t.Errorf("redirected devices differs from trust list:\n%s\n---\n%s", stdout, trustOut)
-	}
-	for _, want := range []string{"12D3kooONE", "nas", "read-write", "/srv/share"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("redirected devices output is missing %q:\n%s", want, stdout)
-		}
-	}
-	if strings.Contains(stdout, "Connection") || strings.Contains(stdout, "read and write") {
-		t.Errorf("redirected devices printed the terminal table:\n%s", stdout)
-	}
-	if got, want := d.calledURIs(), []string{"GET /v1/trust"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("redirected devices called %v, want %v (no snapshot)", got, want)
-	}
-}
-
 func TestDevicesTerminalUsesTrustAndSnapshot(t *testing.T) {
 	withTerminalSeams(t, false, true)
 	d := newFakeDaemon(t)

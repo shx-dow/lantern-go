@@ -74,7 +74,7 @@ func TestPendingWriteGrantLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.save = func() error { return os.ErrPermission }
-	if _, err := s.SetTier(spec.PeerID, string(TierRead)); err == nil {
+	if _, err := s.Patch(spec.PeerID, TrustPatch{Tier: new(string(TierRead))}, nil); err == nil {
 		t.Fatal("expected persistence failure")
 	}
 	s.save = nil
@@ -93,7 +93,7 @@ func TestPendingWriteGrantLifetime(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "inbox")
 	mkdirAll(t, sub)
-	if _, err := s.SetWritableRoots(spec.PeerID, []string{sub}, []string{root}); err != nil {
+	if _, err := s.Patch(spec.PeerID, TrustPatch{WritableRoots: []string{sub}}, []string{root}); err != nil {
 		t.Fatal(err)
 	}
 	assertRevoked(grant)
@@ -157,7 +157,7 @@ func TestLegacyEntriesLoadAsReadOnly(t *testing.T) {
 	}
 }
 
-func TestSetTierChangesExistingPairing(t *testing.T) {
+func TestPatchTierChangesExistingPairing(t *testing.T) {
 	s, _ := NewTrustStore(t.TempDir())
 	if _, err := s.Add(TrustSpec{PeerID: "peer-1", Alias: "laptop"}); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestSetTierChangesExistingPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e, err := s.SetTier("peer-1", string(TierReadWrite))
+	e, err := s.Patch("peer-1", TrustPatch{Tier: new(string(TierReadWrite))}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +183,9 @@ func TestSetTierChangesExistingPairing(t *testing.T) {
 	}
 }
 
-func TestSetTierOnUnknownPeerFails(t *testing.T) {
+func TestPatchTierOnUnknownPeerFails(t *testing.T) {
 	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.SetTier("nobody", string(TierReadWrite)); err == nil {
+	if _, err := s.Patch("nobody", TrustPatch{Tier: new(string(TierReadWrite))}, nil); err == nil {
 		t.Fatal("changing the tier of an unpaired device must fail")
 	}
 }
@@ -203,7 +203,7 @@ func TestTierNoneIsPairedButInert(t *testing.T) {
 	if s.CanRead("peer-1") || s.CanWrite("peer-1") {
 		t.Error("a device at tier none must grant nothing")
 	}
-	if _, err := s.SetTier("peer-1", string(TierRead)); err != nil {
+	if _, err := s.Patch("peer-1", TrustPatch{Tier: new(string(TierRead))}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !s.CanRead("peer-1") {
@@ -336,27 +336,6 @@ func TestPerPeerRootsRefusedWhenDeviceHasNone(t *testing.T) {
 	}
 }
 
-func TestSetWritableRootsClears(t *testing.T) {
-	deviceRoot := t.TempDir()
-	inbox := filepath.Join(deviceRoot, "inbox")
-	if err := os.MkdirAll(inbox, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.Add(TrustSpec{
-		PeerID: "peer-1", WritableRoots: []string{inbox}, DeviceRoots: []string{deviceRoot},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	e, err := s.SetWritableRoots("peer-1", nil, []string{deviceRoot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(e.WritableRoots) != 0 {
-		t.Fatalf("clearing should leave no per-peer roots, got %v", e.WritableRoots)
-	}
-}
-
 func TestWriteScopeFallsBackToDeviceRoots(t *testing.T) {
 	deviceRoots := []string{"/srv/inbox"}
 	// No per-peer restriction: the device's own roots apply.
@@ -406,24 +385,6 @@ func TestRepairingKeepsAddedDateAndAddrs(t *testing.T) {
 	}
 	if second.Alias != "nas-renamed" || second.Tier != TierReadWrite {
 		t.Errorf("re-pairing did not apply the new policy: %+v", second)
-	}
-}
-
-// The store addresses devices by peer ID. Alias resolution belongs to the HTTP
-// layer, which is where a human or an agent supplies a name instead.
-func TestStoreAddressesDevicesByPeerID(t *testing.T) {
-	s, _ := NewTrustStore(t.TempDir())
-	if _, err := s.Add(TrustSpec{PeerID: "peer-1", Alias: "Laptop"}); err != nil {
-		t.Fatal(err)
-	}
-	if removed, err := s.Remove("peer-1"); !removed || err != nil {
-		t.Fatal("a peer ID should unpair its device")
-	}
-	if s.Trusted("peer-1") {
-		t.Error("the device should be gone")
-	}
-	if removed, err := s.Remove("peer-1"); removed || err != nil {
-		t.Error("removing twice should report false")
 	}
 }
 

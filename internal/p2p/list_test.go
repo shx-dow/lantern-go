@@ -60,6 +60,27 @@ func TestListingProtocolsKeepTheirRootNames(t *testing.T) {
 	}
 }
 
+func TestListingProtocolsDistinguishEmptyAndMissingDirectories(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "empty")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	requester, provider := fsRootsPair(t, []string{root})
+	ctx := fsCtx(t)
+	for _, path := range []string{dir, filepath.Join(root, "missing")} {
+		wantErr := path != dir
+		files, err := requester.ListRemote(ctx, provider, path)
+		if (err != nil) != wantErr || len(files) != 0 {
+			t.Errorf("ListRemote(%q) = %v, %v, want no entries and error=%t", path, files, err, wantErr)
+		}
+		result, err := requester.ReadFSResult(ctx, provider, FSRequest{Op: OpList, Path: path})
+		if (err != nil) != wantErr || len(result.Entries) != 0 {
+			t.Errorf("OpList(%q) = %v, %v, want no entries and error=%t", path, result.Entries, err, wantErr)
+		}
+	}
+}
+
 func TestListRemoteAllowed(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi"), 0600); err != nil {

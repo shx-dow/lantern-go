@@ -434,10 +434,6 @@ func TestDiscoveryVersusStaticFallbackEvidence(t *testing.T) {
 				t.Fatalf("observer device poll had query %q", req.RawQuery)
 			}
 			devicesPaths = append(devicesPaths, req.Method)
-			if req.Method == "GET" && len(devicesPaths) == 1 {
-				// Two trusted devices should not appear before discovery.
-				// Fake daemon returns known_addresses=0 on the first poll.
-			}
 		}
 	}
 	if len(devicesPaths) != 2 {

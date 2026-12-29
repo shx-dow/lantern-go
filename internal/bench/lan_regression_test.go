@@ -119,7 +119,7 @@ func TestLANRegressionRealDaemon(t *testing.T) {
 	})
 
 	shared := filepath.Join(env.dir, "server-shared")
-	if err := ensureDir(shared, "setup"); err != nil {
+	if err := ensureDir(shared); err != nil {
 		t.Fatal(err)
 	}
 	fixtureName := "lan-regression.bin"
@@ -205,7 +205,7 @@ func TestLANRegressionRealDaemon(t *testing.T) {
 
 	start = time.Now()
 	downloadCtx, downloadCancel := withTimeout(ctx, cfg.DiscoveryTimeout)
-	_, _, err = downloadVerified(downloadCtx, client, server, filepath.Join(shared, fixtureName), filepath.Join(env.dir, "out", "before"), digest, cfg.SmallBytes, true)
+	_, err = downloadVerified(downloadCtx, client, server, filepath.Join(shared, fixtureName), filepath.Join(env.dir, "out", "before"), digest, cfg.SmallBytes)
 	downloadCancel()
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestLANRegressionRealDaemon(t *testing.T) {
 
 	start = time.Now()
 	downloadCtx, downloadCancel = withTimeout(ctx, cfg.DiscoveryTimeout)
-	_, _, err = downloadVerified(downloadCtx, client, restarted, filepath.Join(shared, fixtureName), filepath.Join(env.dir, "out", "after"), digest, cfg.SmallBytes, true)
+	_, err = downloadVerified(downloadCtx, client, restarted, filepath.Join(shared, fixtureName), filepath.Join(env.dir, "out", "after"), digest, cfg.SmallBytes)
 	downloadCancel()
 	if err != nil {
 		t.Fatal(err)

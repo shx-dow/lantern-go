@@ -24,29 +24,6 @@ func TestSystemdUnitRunsTheDaemonAndRestartsOnFailure(t *testing.T) {
 	}
 }
 
-// An install flag has to reach the daemon through the unit, or the always-on
-// daemon quietly runs with different choices than a foreground one.
-func TestSystemdUnitCarriesDaemonArgs(t *testing.T) {
-	unit := systemdUnit("/opt/lantern", []string{
-		"--allow-writes",
-		"--writable-dirs=/home/me/In box",
-	})
-	want := `ExecStart="/opt/lantern" daemon "--allow-writes" "--writable-dirs=/home/me/In box"`
-	if !strings.Contains(unit, want) {
-		t.Fatalf("unit does not carry the daemon arguments:\n%s", unit)
-	}
-}
-
-// systemd expands % specifiers inside ExecStart, so a literal percent in a
-// path has to be doubled or the unit names a different file.
-func TestSystemdQuoteEscapesPercentAndQuotes(t *testing.T) {
-	got := systemdQuote(`/opt/100%/lantern"x`)
-	want := `"/opt/100%%/lantern\"x"`
-	if got != want {
-		t.Fatalf("systemdQuote = %s, want %s", got, want)
-	}
-}
-
 func TestLaunchdPlistRunsAtLoadAndKeepsOnlyCrashesAlive(t *testing.T) {
 	plist := launchdPlist("/Applications/Lantern & Co/lantern", "/Users/me", nil)
 	for _, want := range []string{

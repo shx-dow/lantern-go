@@ -35,6 +35,9 @@ func TestTrustStoreRoundTrip(t *testing.T) {
 	if removed, err := s.Remove("peer-abc"); !removed || err != nil {
 		t.Fatal("remove semantics wrong")
 	}
+	if s.Trusted("peer-abc") {
+		t.Fatal("removed peer is still trusted")
+	}
 	if removed, err := s.Remove("peer-abc"); removed || err != nil {
 		t.Fatal("removing twice should report false")
 	}

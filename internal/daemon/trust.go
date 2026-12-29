@@ -422,37 +422,11 @@ func (s *TrustStore) mutate(peerID string, change func(*TrustEntry) error) (Trus
 	return next, nil
 }
 
-// SetTier changes one paired device's tier, leaving everything else alone.
-func (s *TrustStore) SetTier(peerID, tier string) (TrustEntry, error) {
-	t, err := ParseTier(tier)
-	if err != nil {
-		return TrustEntry{}, err
-	}
-	return s.mutate(peerID, func(e *TrustEntry) error {
-		e.Tier = t
-		return nil
-	})
-}
-
 // SetAlias renames one paired device, leaving its tier, roots, and cached
 // addresses alone.
 func (s *TrustStore) SetAlias(peerID, alias string) (TrustEntry, error) {
 	return s.mutate(peerID, func(e *TrustEntry) error {
 		e.Alias = strings.TrimSpace(alias)
-		return nil
-	})
-}
-
-// SetWritableRoots confines one paired device to a subset of this device's
-// writable roots. Passing none clears the restriction, returning the device to
-// its full writable roots.
-func (s *TrustStore) SetWritableRoots(peerID string, roots, deviceRoots []string) (TrustEntry, error) {
-	confined, err := confineRoots(roots, deviceRoots)
-	if err != nil {
-		return TrustEntry{}, err
-	}
-	return s.mutate(peerID, func(e *TrustEntry) error {
-		e.WritableRoots = confined
 		return nil
 	})
 }

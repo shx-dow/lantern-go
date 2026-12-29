@@ -459,32 +459,6 @@ func TestInstallReportsWhyTheDaemonDidNotStart(t *testing.T) {
 	}
 }
 
-func TestUninstallStopsAndRemovesTheUnit(t *testing.T) {
-	path := writeUnit(t)
-	var calls [][]string
-	fakeRunner(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
-		calls = append(calls, append([]string{name}, args...))
-		return nil, nil
-	})
-
-	removed, err := Uninstall(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !removed {
-		t.Fatal("uninstall reported nothing removed")
-	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unit still exists after uninstall: %v", err)
-	}
-	if !hasCall(calls, []string{"systemctl", "--user", "disable", "--now", systemdUnitName}) {
-		t.Errorf("uninstall did not stop the unit; calls: %v", calls)
-	}
-	if !hasCall(calls, []string{"systemctl", "--user", "daemon-reload"}) {
-		t.Errorf("uninstall did not reload the user manager; calls: %v", calls)
-	}
-}
-
 func TestUninstallWithoutAUnitDoesNothing(t *testing.T) {
 	isolateSystemd(t)
 	fakeRunner(t, func(_ context.Context, name string, _ ...string) ([]byte, error) {

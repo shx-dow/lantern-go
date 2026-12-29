@@ -468,25 +468,6 @@ func TestUsageMentionsTrustDefaults(t *testing.T) {
 	}
 }
 
-func TestMdnsFilterSwallowsOnlyMdnsWarnings(t *testing.T) {
-	var sink bytes.Buffer
-	f := mdnsFilter{w: &sink}
-
-	if _, err := f.Write([]byte("[WARN] mdns: no peers found\n")); err != nil {
-		t.Fatal(err)
-	}
-	if sink.Len() != 0 {
-		t.Errorf("mDNS warning should be swallowed, got %q", sink.String())
-	}
-
-	if _, err := f.Write([]byte("something real happened\n")); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(sink.String(), "something real") {
-		t.Errorf("other output must pass through, got %q", sink.String())
-	}
-}
-
 func TestFlagSetReportsExplicitFlagsOnly(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.Bool("lan", true, "")

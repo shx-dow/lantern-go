@@ -72,12 +72,8 @@ func Data() string {
 // settings and state on that platform, only on Windows, where UserConfigDir is
 // %AppData% (Roaming) and Data is %LOCALAPPDATA%.
 //
-// That costs less than it sounds. The shared directory is created 0700 by
-// EnsureData, ~/Library/Application Support is not iCloud-synced by default,
-// and the config file holds no secrets -- `lantern setup` writes paths and a
-// device name, never the token. So an operator copying this directory to back
-// up their settings also copies the key and the token, and nothing is exposed
-// unless they do. See issue #30.
+// Backing up the configuration directory on macOS also copies the identity
+// key and token. See issue #30.
 func Config() string {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
@@ -92,17 +88,4 @@ func Config() string {
 		return filepath.Join(os.TempDir(), appDir)
 	}
 	return filepath.Join(home, ".config", appDir)
-}
-
-// EnsureData returns Data, creating it if needed. It is the entry point
-// callers should prefer, so the directory exists before anything writes to it.
-func EnsureData() (string, error) {
-	return ensure(Data())
-}
-
-func ensure(dir string) (string, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	return dir, nil
 }

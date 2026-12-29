@@ -244,12 +244,12 @@ func TestServeDoesNotStartAQueuedRequestAfterCancellation(t *testing.T) {
 	const rounds = 40
 	for round := range rounds {
 		t.Run(fmt.Sprint(round), func(t *testing.T) {
-			queuedRequestMustNotStart(t, round)
+			queuedRequestMustNotStart(t)
 		})
 	}
 }
 
-func queuedRequestMustNotStart(t *testing.T, round int) {
+func queuedRequestMustNotStart(t *testing.T) {
 	t.Helper()
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -319,7 +319,6 @@ func queuedRequestMustNotStart(t *testing.T, round int) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Serve never closed its reader, so the reader goroutine is still parked in Read")
 	}
-	_ = round
 }
 
 // Empty input is not an error. A client that opens the stream and closes it

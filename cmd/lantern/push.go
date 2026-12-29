@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 // pushUsage is the one-line form repeated in errors, so a user who got the
@@ -16,7 +18,7 @@ const putUsage = "usage: lantern put <local> <device>:<path> [--overwrite] (for 
 // runPush copies one local file or directory to a paired device. The daemon
 // does the archiving, dialing, verification, and placement; the CLI only maps
 // the arguments onto one request.
-func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
+func runPush(ctx context.Context, c *lanternclient.Client, opts cliOptions) {
 	if len(opts.positional) != 2 {
 		fatal(opts.jsonOut, fmt.Errorf("%s", pushUsage))
 	}
@@ -28,7 +30,7 @@ func runPush(ctx context.Context, c *daemonClient, opts cliOptions) {
 }
 
 // runPut is push with the local source written first.
-func runPut(ctx context.Context, c *daemonClient, opts cliOptions) {
+func runPut(ctx context.Context, c *lanternclient.Client, opts cliOptions) {
 	if len(opts.positional) != 2 {
 		fatal(opts.jsonOut, fmt.Errorf("%s", putUsage))
 	}
@@ -40,7 +42,7 @@ func runPut(ctx context.Context, c *daemonClient, opts cliOptions) {
 	pushLocal(ctx, c, opts, device, remotePath, local)
 }
 
-func pushLocal(ctx context.Context, c *daemonClient, opts cliOptions, device, remotePath, local string) {
+func pushLocal(ctx context.Context, c *lanternclient.Client, opts cliOptions, device, remotePath, local string) {
 	res, err := c.PushContext(ctx, device, opts.daemonPath(local), remotePath, opts.overwrite)
 	if err != nil {
 		fatalCommand(opPush, opts, err)
