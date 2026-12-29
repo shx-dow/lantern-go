@@ -324,6 +324,14 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 		}
 		return c.Do(http.MethodGet, path, nil)
 	case "read":
+		// A misspelled selector must not fall back to the default byte read.
+		for key := range args {
+			switch key {
+			case "device", "path", "offset", "length", "head", "tail", "lines":
+			default:
+				return nil, fmt.Errorf("unknown read argument %q", key)
+			}
+		}
 		dev, path := str("device"), str("path")
 		if dev == "" {
 			return nil, fmt.Errorf("device is required (use devices to list aliases)")

@@ -52,7 +52,7 @@ func runFind(ctx context.Context, c *lanternclient.Client, opts cliOptions) {
 	var ok bool
 	o.Device, o.Dir, ok = parseLsTarget(opts.positional[0])
 	if !ok {
-		fatal(opts.jsonOut, fmt.Errorf("use a paired device and colon, such as desktop:"))
+		fatal(opts.jsonOut, fmt.Errorf("use a paired device and colon, such as desktop:projects"))
 	}
 	o.Pattern = opts.positional[1]
 	result, err := filesearch.Find(ctx, c, o)

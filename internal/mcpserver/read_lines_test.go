@@ -42,6 +42,7 @@ func TestReadLineSelectors(t *testing.T) {
 		}
 	}
 	for _, args := range []map[string]any{
+		{"device": "desktop", "path": "file", "line": "3-5"},
 		{"device": "desktop", "path": "file", "head": 1.5},
 		{"device": "desktop", "path": "file", "tail": nil},
 		{"device": "desktop", "path": "broken", "head": 1},
