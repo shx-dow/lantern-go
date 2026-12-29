@@ -32,3 +32,16 @@ Build from a checkout that includes both `web/` and `docs/`. Changes to
 either directory should trigger a deployment. Run `npm run build` followed
 by `npm test` to check internal links, heading fragments and search coverage.
 Use `npm run preview` for Pagefind search, which needs the production index.
+
+## Search engines and sharing
+
+Set `SITE_URL` in the production build environment to the public HTTPS
+origin, with no path. Astro uses it for canonical links, the sitemap,
+`robots.txt`, social cards and structured data. Deploy at the domain root.
+Leave it unset for local and preview builds. Those pages request
+`noindex` and omit the sitemap and absolute sharing URLs. Crawlers can
+still read the pages, so preview builds are public if hosted publicly.
+
+Add a unique description to `src/descriptions.js` for each new guide.
+The shared 1200 × 630 preview is `public/lantern-social.png`.
+CI uses a reserved test domain to check the production output.

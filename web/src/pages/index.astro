@@ -5,6 +5,7 @@ import '../style.css'
 import { ArrowUpRight, Sun, Moon } from 'lucide-react'
 import githubUrl from '../github.svg?url'
 import { repo } from '../links.js'
+import Metadata from '../Metadata.astro'
 import { Hero, Why, Questions, Closing } from '../Sections.jsx'
 import Transfer from '../Transfer.jsx'
 import Quickstart from '../Quickstart.jsx'
@@ -26,9 +27,11 @@ const docs = '/docs/'
         }
       } catch { /* Storage may be unavailable in private browsing. */ }
     </script>
-    <meta name="description" content="Search, preview and copy files across paired devices from your terminal or AI agent. Lantern is an open-source CLI and MCP server." />
+    <Metadata
+      title="Lantern — Search files across devices with your AI agent or terminal"
+      description="Search, preview and copy files across paired devices from your terminal or AI agent. Lantern is an open-source CLI and MCP server."
+    />
     <link rel="icon" href="/lantern.svg" />
-    <title>Lantern — Search files across devices with your AI agent or terminal</title>
   </head>
   <body>
     <header>

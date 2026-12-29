@@ -16,6 +16,9 @@ jobs:
   web:
     name: Build landing page and documentation
     runs-on: ubuntu-latest
+    env:
+      # Exercise production URL generation without assuming a hosting domain.
+      SITE_URL: https://lantern.example
     defaults:
       run:
         working-directory: web

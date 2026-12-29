@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { defineCollection } from 'astro:content'
 import { docsSchema } from '@astrojs/starlight/schema'
 import { guides } from './guides.js'
+import { descriptions } from './descriptions.js'
 
 const docs = defineCollection({
   schema: docsSchema(),
@@ -19,7 +20,7 @@ const docs = defineCollection({
         const heading = /^# (.+)\r?\n/.exec(source)
         if (!heading) throw new Error('Missing page title in ' + fileURL)
         const body = source.slice(heading[0].length)
-        const data = await parseData({ id, data: { title: heading[1] } })
+        const data = await parseData({ id, data: { title: heading[1], description: descriptions[id] } })
         const rendered = await renderMarkdown(body, { fileURL })
         store.set({ id, data, body, rendered })
       }

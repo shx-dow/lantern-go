@@ -1,0 +1,16 @@
+---
+import Head from '@astrojs/starlight/components/Head.astro'
+import Metadata from './Metadata.astro'
+
+const route = Astro.locals.starlightRoute
+const { entry } = route
+const { title, description } = entry.data
+if (entry.id === '404') {
+  route.head = route.head.filter(({ attrs }) =>
+    attrs?.rel !== 'canonical' && attrs?.property !== 'og:url')
+}
+---
+<Head />
+{entry.id === '404'
+  ? <meta name="robots" content="noindex" />
+  : <Metadata guide title={title} description={description} />}
