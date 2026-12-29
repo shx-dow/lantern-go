@@ -90,11 +90,19 @@ func Find(ctx context.Context, c *lanternclient.Client, o Options) (Result, erro
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	out := Result{Files: []File{}}
+	// The peer treats ./ and repeated dot segments as a root listing.
+	if path.Clean(o.Dir) == "." {
+		o.Dir = ""
+	}
 	dirs := []string{o.Dir}
 	budget := maxListings
 	seen := map[string]bool{o.Dir: true}
 	scanned := 0
 	for i := 0; i < len(dirs); i++ {
+		if scanned == maxEntries {
+			out.Truncated = true
+			return out, nil
+		}
 		dir := dirs[i]
 		entries, err := c.RemoteFilesContext(ctx, o.Device, dir)
 		if err != nil {
