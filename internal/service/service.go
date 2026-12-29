@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Options are the operator's choices for one installation. The registration is
@@ -106,6 +108,11 @@ func outputSuffix(out []byte) string {
 // from another account on the same machine.
 func validateArgs(args []string) error {
 	for _, a := range args {
+		// A line break can introduce another directive in a unit, and
+		// invalid text cannot round-trip through a plist or the registry.
+		if !utf8.ValidString(a) || strings.IndexFunc(a, unicode.IsControl) >= 0 {
+			return errors.New("service arguments must be valid UTF-8 without control characters")
+		}
 		name := a
 		if i := strings.IndexByte(name, '='); i >= 0 {
 			name = name[:i]

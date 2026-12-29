@@ -626,7 +626,7 @@ func TestTerminalTransferFailures(t *testing.T) {
 		stubCLITerminal(t, true, true, true)
 		_, stderr, _ := capture(t, func() {
 			var sink strings.Builder
-			rec := daemonRecord{ID: "t1", State: "failed", Error: `remote: path "notes.md" is not in any shared dir on this device`}
+			rec := lanternclient.Record{ID: "t1", State: "failed", Error: `remote: path "notes.md" is not in any shared dir on this device`}
 			emitDaemonRecord(json.NewEncoder(&sink), false, rec, "received:", "", opReceive, nil)
 		})
 		if !strings.HasPrefix(stderr, "\nerror: "+cliMsgRemotePathMissing+"\nDetails: ") {
@@ -638,7 +638,7 @@ func TestTerminalTransferFailures(t *testing.T) {
 		stubCLITerminal(t, true, true, true)
 		var sink strings.Builder
 		_, stderr, _ := capture(t, func() {
-			rec := daemonRecord{ID: "t1", State: "failed", Error: "remote: not paired for read access"}
+			rec := lanternclient.Record{ID: "t1", State: "failed", Error: "remote: not paired for read access"}
 			emitDaemonRecord(json.NewEncoder(&sink), true, rec, "received:", "", opReceive, nil)
 		})
 		if stderr != "" || !strings.Contains(sink.String(), `"error":"remote: not paired for read access"`) {
@@ -927,7 +927,7 @@ func TestPushUnconfirmedSmoke(t *testing.T) {
 		credURL := u.String()
 		local := writeCLIFile(t)
 		stubCLITerminal(t, true, true, true)
-		c := newDaemonClient(credURL, "")
+		c := lanternclient.New(credURL, "")
 		_, stderr, code := capture(t, func() {
 			pushLocal(t.Context(), c, cliOptions{daemonURL: credURL}, "nas", "report.txt", local)
 		})
@@ -957,7 +957,7 @@ func TestPushUnconfirmedSmoke(t *testing.T) {
 		stubCLITerminal(t, true, true, true)
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
-		c := newDaemonClient(srv.URL, "")
+		c := lanternclient.New(srv.URL, "")
 		_, stderr, code := capture(t, func() {
 			pushLocal(ctx, c, cliOptions{daemonURL: srv.URL}, "nas", "report.txt", local)
 		})
@@ -973,7 +973,7 @@ func TestPushUnconfirmedSmoke(t *testing.T) {
 		local := writeCLIFile(t)
 		stubCLITerminal(t, true, true, true)
 		url := closedCLIURL(t)
-		c := newDaemonClient(url, "")
+		c := lanternclient.New(url, "")
 		_, stderr, code := capture(t, func() {
 			pushLocal(t.Context(), c, cliOptions{daemonURL: url}, "nas", "report.txt", local)
 		})

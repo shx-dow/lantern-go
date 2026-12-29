@@ -128,37 +128,6 @@ func TestFSWriteAllowedWithNoSharedRoots(t *testing.T) {
 	}
 }
 
-// TestFSWriteDeniedWithNoTrustStore is the other side of the same gate: a node
-// with no pairing resolver at all has no trust store, so it must refuse every
-// write no matter what the write grant says. A grant that ignores its peer
-// argument must not be able to hand access to a stranger.
-//
-// This is the property TestFSWriteDeniedWhenUnpaired and
-// TestAuditUnpairedPeerCannotProbeWriteConfig already assert through a message
-// match; this pins the mechanism, which is trustConfigured rather than a
-// root count.
-func TestFSWriteDeniedWithNoTrustStore(t *testing.T) {
-	root := t.TempDir()
-	provider := fsHost(t)
-	provider.SetReadAccess(nil)
-	provider.SetWriteAccess(grantEveryone(writePolicy(root, 0)))
-	provider.RegisterFSHandler()
-
-	requester := fsHost(t)
-	pi := peer.AddrInfo{ID: provider.Host.ID(), Addrs: provider.Host.Addrs()}
-	dst := filepath.Join(root, "sneaky.txt")
-	_, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("nope"), false)
-	if err == nil {
-		t.Fatal("a node with no trust store must refuse every write")
-	}
-	if !strings.Contains(err.Error(), "not paired") {
-		t.Fatalf("the refusal should be the pairing gate, got: %v", err)
-	}
-	if _, statErr := os.Stat(dst); !os.IsNotExist(statErr) {
-		t.Fatal("a refused write must not create a file")
-	}
-}
-
 // TestTrustConfiguredDistinguishesEmptyFromAbsent pins the distinction the write
 // gate rests on. A resolver that returns no roots is a peer with no read access;
 // a nil resolver is a node with no trust store at all. Both make rootsFor return

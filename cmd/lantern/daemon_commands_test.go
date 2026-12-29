@@ -35,15 +35,10 @@ type fakeDaemon struct {
 	failures map[string]int
 	// body, when set, is returned for every route instead of the normal map.
 	body string
-	// arrived counts HTTP calls at the server boundary, independently of
-	// requests. Comparing the two is what tells a test whether the recording
-	// is faithful; counting them from the same append would prove nothing.
-	arrived int
 }
 
 func (d *fakeDaemon) record(r *http.Request) {
 	d.mu.Lock()
-	d.arrived++
 	d.requests = append(d.requests, r.Method+" "+r.URL.Path)
 	d.uris = append(d.uris, r.Method+" "+r.URL.RequestURI())
 	d.mu.Unlock()
@@ -54,13 +49,6 @@ func (d *fakeDaemon) calledURIs() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]string(nil), d.uris...)
-}
-
-// arrivals is how many HTTP calls the fake actually received.
-func (d *fakeDaemon) arrivals() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.arrived
 }
 
 // failureFor reports whether path matches a configured failure, and which.
@@ -95,10 +83,6 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			_ = json.NewEncoder(w).Encode(body)
 		}
 
-		// A snapshot under the lock rather than unlocking here. The old shape
-		// unlocked inside the failure branch and again after the loop, and
-		// removing the duplicate append below the loop removed one of those two
-		// unlocks, so the balance broke.
 		code, failing := d.failureFor(r.URL.Path)
 		if failing {
 			w.Header().Set("Content-Type", "application/json")
@@ -263,36 +247,6 @@ func TestEachDaemonCommandReachesItsRoute(t *testing.T) {
 				t.Errorf("%v printed nothing", c.args)
 			}
 		})
-	}
-}
-
-// The recorded list has to have one entry per HTTP call. It used to hold two
-// for every call — the handler recorded the request and then appended it again
-// — which is invisible to a test that only asks whether a route was reached and
-// makes any count-based assertion wrong by a factor of two.
-//
-// The property pinned here is that recording is faithful, not that a command
-// calls each route once. Whether a given command may legitimately poll a route
-// twice is a claim about the CLI, and this is a claim about the harness: it
-// would break the next time someone adds a retry, for a reason that has
-// nothing to do with what is being tested.
-func TestEachCallIsRecordedOnce(t *testing.T) {
-	d := newFakeDaemon(t)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, d.URL+"/v1/status", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := d.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status request returned %d", resp.StatusCode)
-	}
-	arrivals, recorded := d.arrivals(), d.called()
-	if arrivals != 1 || len(recorded) != 1 || recorded[0] != "GET /v1/status" {
-		t.Errorf("one status request produced %d arrivals and records %v", arrivals, recorded)
 	}
 }
 

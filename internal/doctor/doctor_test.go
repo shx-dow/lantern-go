@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -23,6 +24,19 @@ func init() {
 			return nil, errors.New("live multicast disabled for this test run")
 		}
 	}
+}
+
+func TestCanceledDiagnosticsSkipHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request after cancellation: %s", r.URL)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client := lanternclient.New(srv.URL, "tok")
+	Run(ctx, client, Options{ConfigPath: filepath.Join(t.TempDir(), "config.json")})
+	checkDevices(ctx, client, true)
 }
 
 // stubDaemon serves the subset of the v1 API doctor reads, so the checks can
@@ -533,8 +547,6 @@ func TestRunDoesNotOfferATokenFixWithoutADaemon(t *testing.T) {
 	}
 }
 
-// osStat is only exercised for its not-exist path in these tests; this keeps
-// the real implementation honest if it is ever called against a real path.
 func TestOsStatReportsRealDirectories(t *testing.T) {
 	dir := t.TempDir()
 	ok, err := osStat(dir)

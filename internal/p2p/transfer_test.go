@@ -8,12 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	"github.com/shx-dow/lantern-go/internal/crypto"
 	"github.com/shx-dow/lantern-go/internal/storage"
 )
+
+func transferPair(t *testing.T) (*Node, *Node, peer.AddrInfo) {
+	t.Helper()
+	sender, receiver := fsHost(t), fsHost(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	sender.ctx, receiver.ctx = ctx, ctx
+	return sender, receiver, peer.AddrInfo{ID: sender.Host.ID(), Addrs: sender.Host.Addrs()}
+}
 
 func TestTransferRoundTripAcrossTwoHosts(t *testing.T) {
 	sourceDir := t.TempDir()
@@ -28,35 +35,14 @@ func TestTransferRoundTripAcrossTwoHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	senderHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer senderHost.Close()
-	receiverHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiverHost.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sender := &Node{Host: senderHost, ctx: ctx}
-	receiver := &Node{Host: receiverHost, ctx: ctx}
+	sender, receiver, pi := transferPair(t)
 	code := "0123456789abcdef0123456789abcdef"
 	progress := make(chan TransferProgress, 32)
-	sender.RegisterShareHandler(fsCtx(t), code, sourcePath, progress)
+	if err := sender.RegisterShareHandler(fsCtx(t), code, sourcePath, progress); err != nil {
+		t.Fatal(err)
+	}
 
-	pi := peer.AddrInfo{ID: senderHost.ID(), Addrs: senderHost.Addrs()}
-	transferCtx, transferCancel := context.WithTimeout(ctx, 10*time.Second)
-	defer transferCancel()
-	if err := receiver.receiveFile(transferCtx, pi, code, outputDir, make(chan TransferProgress, 32)); err != nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, code, outputDir, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,30 +82,11 @@ func TestTransferResumesAndVerifiesExistingPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	senderHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
+	sender, receiver, pi := transferPair(t)
+	if err := sender.RegisterShareHandler(fsCtx(t), code, sourcePath, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
-	defer senderHost.Close()
-	receiverHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiverHost.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	sender := &Node{Host: senderHost, ctx: ctx}
-	receiver := &Node{Host: receiverHost, ctx: ctx}
-	sender.RegisterShareHandler(fsCtx(t), code, sourcePath, make(chan TransferProgress, 32))
-	pi := peer.AddrInfo{ID: senderHost.ID(), Addrs: senderHost.Addrs()}
-	if err := receiver.receiveFile(ctx, pi, code, outputDir, make(chan TransferProgress, 32)); err != nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, code, outputDir, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,27 +114,7 @@ func TestTwoSharesOnOneHostDispatchIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	senderHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer senderHost.Close()
-	receiverHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiverHost.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	sender := &Node{Host: senderHost, ctx: ctx}
-	receiver := &Node{Host: receiverHost, ctx: ctx}
+	sender, receiver, pi := transferPair(t)
 	codeA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	codeB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	if err := sender.RegisterShareHandler(fsCtx(t), codeA, pathA, make(chan TransferProgress, 32)); err != nil {
@@ -177,11 +124,10 @@ func TestTwoSharesOnOneHostDispatchIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pi := peer.AddrInfo{ID: senderHost.ID(), Addrs: senderHost.Addrs()}
-	if err := receiver.receiveFile(ctx, pi, codeA, outA, make(chan TransferProgress, 32)); err != nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, codeA, outA, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
-	if err := receiver.receiveFile(ctx, pi, codeB, outB, make(chan TransferProgress, 32)); err != nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, codeB, outB, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,35 +152,12 @@ func TestTransferWrongCodeIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	senderHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer senderHost.Close()
-	receiverHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiverHost.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sender := &Node{Host: senderHost, ctx: ctx}
-	receiver := &Node{Host: receiverHost, ctx: ctx}
+	sender, receiver, pi := transferPair(t)
 	if err := sender.RegisterShareHandler(fsCtx(t), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sourcePath, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
 
-	pi := peer.AddrInfo{ID: senderHost.ID(), Addrs: senderHost.Addrs()}
-	transferCtx, transferCancel := context.WithTimeout(ctx, 10*time.Second)
-	defer transferCancel()
-	if err := receiver.receiveFile(transferCtx, pi, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", outputDir, make(chan TransferProgress, 32)); err == nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", outputDir, make(chan TransferProgress, 32)); err == nil {
 		t.Fatal("transfer with wrong code succeeded")
 	}
 }
@@ -268,32 +191,11 @@ func TestTransferCorruptPrefixFailsHashCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	senderHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer senderHost.Close()
-	receiverHost, err := libp2p.New(
-		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
-		libp2p.SwarmOpts(swarm.WithDialTimeout(testDialTimeout)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiverHost.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	sender := &Node{Host: senderHost, ctx: ctx}
-	receiver := &Node{Host: receiverHost, ctx: ctx}
+	sender, receiver, pi := transferPair(t)
 	if err := sender.RegisterShareHandler(fsCtx(t), code, sourcePath, make(chan TransferProgress, 32)); err != nil {
 		t.Fatal(err)
 	}
-	pi := peer.AddrInfo{ID: senderHost.ID(), Addrs: senderHost.Addrs()}
-	if err := receiver.receiveFile(ctx, pi, code, outputDir, make(chan TransferProgress, 32)); err == nil {
+	if err := receiver.receiveFile(receiver.ctx, pi, code, outputDir, make(chan TransferProgress, 32)); err == nil {
 		t.Fatal("corrupt resume prefix was accepted")
 	}
 }

@@ -74,21 +74,6 @@ func TestPushRejectsUnknownAlias(t *testing.T) {
 	}
 }
 
-// A directory source is no longer refused. It is archived and sent, and the
-// receiving device expands it into a directory of its own choosing. This test
-// asserts that the request is accepted rather than rejected outright, which is
-// the behaviour change; the expansion itself is covered end to end in
-// internal/p2p/audit_push_dir_test.go.
-func TestPushAcceptsDirectorySource(t *testing.T) {
-	const id = "12D3KooWTestPeerID00000000000000000000000000000000"
-	h := newTrustHandler(t, TrustEntry{PeerID: id, Alias: "laptop"})
-	rec := httptest.NewRecorder()
-	h.postPush(rec, pushReq(t, map[string]any{"to": "laptop", "path": t.TempDir()}))
-	if rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "not implemented") {
-		t.Fatalf("a directory source must no longer be refused as unimplemented: %s", rec.Body.String())
-	}
-}
-
 // A sender that has paired nothing still pushes by raw peer ID. The receiver
 // pairs the sender at read-write, and that pairing is what governs the write:
 // pairings are one-directional, so requiring one on the sender would make the
@@ -98,9 +83,7 @@ func TestPushByPeerIDWithoutALocalPairing(t *testing.T) {
 	root := t.TempDir()
 	p := tierPair(t, root, []string{root}, true)
 	defer p.cleanup()
-	if _, err := p.daemon.Trust.SetTier(p.paired, string(TierReadWrite)); err != nil {
-		t.Fatal(err)
-	}
+	p.setTier(t, TierReadWrite)
 
 	// The sender's own trust store is empty: it has not paired the receiver.
 	senderTrust, err := NewTrustStore(t.TempDir())
@@ -164,16 +147,10 @@ func TestPushFileRejectsOversizeBeforeReading(t *testing.T) {
 	}
 }
 
-func TestPushFileRejectsDirectory(t *testing.T) {
-	d := New(nil)
-	if _, err := d.PushFile(context.Background(), "peer", t.TempDir(), "", false); err == nil {
-		t.Fatal("expected a directory to be refused")
-	}
-}
-
 func TestPushFileRejectsEmptyPath(t *testing.T) {
 	d := New(nil)
-	if _, err := d.PushFile(context.Background(), "peer", "   ", "", false); err == nil {
-		t.Fatal("expected an empty path to be refused")
+	_, err := d.PushFile(context.Background(), "peer", "   ", "", false)
+	if err == nil || !strings.Contains(err.Error(), "path must not be empty") {
+		t.Fatalf("expected an empty path error, got %v", err)
 	}
 }

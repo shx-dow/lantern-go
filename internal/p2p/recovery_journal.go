@@ -243,7 +243,7 @@ func (j *RecoveryJournal) record(entry recoveryEntry) (string, error) {
 	if err := validateRecoveryEntry(entry); err != nil {
 		return "", fmt.Errorf("refusing to journal replacement: %w", err)
 	}
-	if _, err := validateRecoveryPaths(entry, nil); err != nil {
+	if err := validateRecoveryPaths(entry, nil); err != nil {
 		return "", fmt.Errorf("refusing to journal replacement: %w", err)
 	}
 
@@ -382,7 +382,7 @@ func (j *RecoveryJournal) recoverEntryLocked(entry recoveryEntry, allowedRoots [
 		return unresolved(fmt.Sprintf("configured roots are invalid: %v", allowedErr),
 			existingPreserved(entry.Dest), existingPreserved(entry.Backup), existingPreserved(entry.Stage))
 	}
-	if _, err := validateRecoveryPaths(entry, allowedRoots); err != nil {
+	if err := validateRecoveryPaths(entry, allowedRoots); err != nil {
 		return unresolved(err.Error(),
 			existingPreserved(entry.Dest), existingPreserved(entry.Backup), existingPreserved(entry.Stage))
 	}
@@ -610,30 +610,30 @@ func validateRecoveryEntry(entry recoveryEntry) error {
 	return nil
 }
 
-func validateRecoveryPaths(entry recoveryEntry, allowedRoots []string) (string, error) {
+func validateRecoveryPaths(entry recoveryEntry, allowedRoots []string) error {
 	parent := filepath.Dir(entry.Dest)
 	fi, err := os.Lstat(parent)
 	if err != nil {
-		return "", fmt.Errorf("destination parent %s is unavailable: %w", parent, err)
+		return fmt.Errorf("destination parent %s is unavailable: %w", parent, err)
 	}
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return "", fmt.Errorf("destination parent %s is not a real directory", parent)
+		return fmt.Errorf("destination parent %s is not a real directory", parent)
 	}
 	canonicalParent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
-		return "", fmt.Errorf("resolve destination parent %s: %w", parent, err)
+		return fmt.Errorf("resolve destination parent %s: %w", parent, err)
 	}
 	recorded, err := canonicalRecoveryRoots(entry.Roots)
 	if err != nil {
-		return "", fmt.Errorf("resolve recorded roots: %w", err)
+		return fmt.Errorf("resolve recorded roots: %w", err)
 	}
 	if !withinAnyRoot(canonicalParent, recorded) {
-		return "", fmt.Errorf("destination parent %s is outside the recorded writable roots", parent)
+		return fmt.Errorf("destination parent %s is outside the recorded writable roots", parent)
 	}
 	if len(allowedRoots) > 0 && !withinAnyRoot(canonicalParent, allowedRoots) {
-		return "", fmt.Errorf("destination parent %s is outside the currently configured writable roots", parent)
+		return fmt.Errorf("destination parent %s is outside the currently configured writable roots", parent)
 	}
-	return parent, nil
+	return nil
 }
 
 func canonicalRecoveryRoots(roots []string) ([]string, error) {

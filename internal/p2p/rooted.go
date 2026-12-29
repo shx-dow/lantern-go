@@ -16,6 +16,7 @@ package p2p
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -115,7 +116,7 @@ func readDirRooted(roots []string, resolved string) ([]os.FileInfo, error) {
 	}
 	names, err := dir.Readdirnames(maxListEntries + 1)
 	_ = dir.Close()
-	if err != nil {
+	if err != nil && err != io.EOF {
 		return nil, err
 	}
 	out := make([]os.FileInfo, 0, len(names))

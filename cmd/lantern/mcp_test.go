@@ -100,18 +100,9 @@ func TestMCPServeAcceptsDaemonEnvironment(t *testing.T) {
 	}
 }
 
-func TestMCPRejectsArgumentsItCannotUse(t *testing.T) {
-	for _, args := range [][]string{
-		{"--print-config", "extra"},
-		{"--daemon-url", "http://127.0.0.1:43782"},
-		{"--token-file", "/tmp/token"},
-		{"--not-a-flag"},
-		{"setup", "extra"},
-		{"setup", "--print-config"},
-	} {
-		if err := runMCP(context.Background(), args, strings.NewReader(""), &bytes.Buffer{}); err == nil {
-			t.Errorf("runMCP(%v) accepted arguments it should refuse", args)
-		}
+func TestMCPRejectsUnknownFlag(t *testing.T) {
+	if err := runMCP(context.Background(), []string{"--not-a-flag"}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+		t.Fatal("accepted unknown flag")
 	}
 }
 

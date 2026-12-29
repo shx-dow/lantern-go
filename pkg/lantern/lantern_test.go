@@ -153,8 +153,10 @@ func TestEmitDoesNotBlockOnSlowSubscriber(t *testing.T) {
 	}
 
 	select {
-	case e := <-fast:
-		_ = e
+	case _, ok := <-fast:
+		if !ok {
+			t.Fatal("fast subscriber closed without a delivery")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("fast subscriber received nothing")
 	}

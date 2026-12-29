@@ -77,15 +77,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "lantern-bench: %v\n", err)
 		return 2
 	}
-	scenarios, err := parseScenarios(*scenariosFlag)
-	if err != nil {
-		fmt.Fprintf(stderr, "lantern-bench: %v\n", err)
-		return 2
-	}
-
 	cfg := bench.Config{
 		LanternBinary:    binaryPath,
-		Scenarios:        scenarios,
+		Scenarios:        parseScenarios(*scenariosFlag),
 		SmallBytes:       *smallBytes,
 		LargeBytes:       *largeBytes,
 		DirectoryBytes:   *dirBytes,
@@ -145,7 +139,7 @@ func parseSeed(raw string) (uint64, error) {
 	return seed, nil
 }
 
-func parseScenarios(raw string) ([]string, error) {
+func parseScenarios(raw string) []string {
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
 		name := strings.TrimSpace(part)
@@ -154,7 +148,7 @@ func parseScenarios(raw string) ([]string, error) {
 		}
 		out = append(out, name)
 	}
-	return out, nil
+	return out
 }
 
 func resolveBinary(flagPath string) (string, error) {

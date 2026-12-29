@@ -98,7 +98,8 @@ type Status struct {
 
 func (c *apiClient) Status(ctx context.Context) (Status, error) {
 	var st Status
-	return st, c.do(ctx, http.MethodGet, "/v1/status", nil, &st)
+	err := c.do(ctx, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
 }
 
 type TrustEntry struct {
@@ -241,35 +242,4 @@ func (c *apiClient) GetTransfer(ctx context.Context, id string) (transferRecord,
 
 func (c *apiClient) CancelTransfer(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/transfers/"+url.PathEscape(id), nil, nil)
-}
-
-type fileEntry struct {
-	Name    string `json:"name"`
-	Size    int64  `json:"size"`
-	ModTime string `json:"mod_time,omitempty"`
-	IsDir   bool   `json:"is_dir,omitempty"`
-}
-
-type pushResult struct {
-	Device      string      `json:"device"`
-	RemotePath  string      `json:"remote_path"`
-	Bytes       int64       `json:"bytes"`
-	SHA256      string      `json:"sha256"`
-	LocalSHA256 string      `json:"local_sha256"`
-	Entry       *fileEntry  `json:"entry,omitempty"`
-	Entries     []fileEntry `json:"entries,omitempty"`
-	Truncated   bool        `json:"truncated,omitempty"`
-}
-
-func (c *apiClient) Push(ctx context.Context, to, path, remotePath string, overwrite bool) (pushResult, error) {
-	body := map[string]any{"to": to, "path": path}
-	if remotePath != "" {
-		body["remote_path"] = remotePath
-	}
-	if overwrite {
-		body["overwrite"] = true
-	}
-	var res pushResult
-	err := c.do(ctx, http.MethodPost, "/v1/pushes", body, &res)
-	return res, err
 }

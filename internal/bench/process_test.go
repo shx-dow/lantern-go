@@ -168,6 +168,7 @@ func TestParseListeningAddr(t *testing.T) {
 	}{
 		{"valid", "noise\nlantern daemon listening on http://127.0.0.1:43782\nmore\n", "127.0.0.1:43782"},
 		{"valid with spaces", "lantern daemon listening on http://127.0.0.1:5555 rest", "127.0.0.1:5555"},
+		{"alpha.8", "lantern daemon listening on http://127.0.0.1:5555/ui (lan_only=true)", "127.0.0.1:5555"},
 		{"missing marker", "lantern daemon starting\n", ""},
 		{"no port", "lantern daemon listening on http://127.0.0.1\n", ""},
 		{"empty addr", "lantern daemon listening on http:// rest", ""},

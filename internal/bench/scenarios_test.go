@@ -143,6 +143,12 @@ func TestAllScenariosHermetic(t *testing.T) {
 		if result.StartedAt.IsZero() || result.FinishedAt.IsZero() || result.DurationMS < 0 {
 			t.Errorf("scenario %s has incomplete timestamps: %+v", result.Name, result)
 		}
+		if result.Name == scenarioIdleResources {
+			sampled := result.TimingsMS["server_idle"] + result.TimingsMS["client_idle"]
+			if result.DurationMS < sampled || report.DurationMS < result.DurationMS {
+				t.Errorf("inconsistent elapsed times (ms): sampled=%f idle=%f total=%f", sampled, result.DurationMS, report.DurationMS)
+			}
+		}
 	}
 
 	// Machine-readable report shape round-trips through JSON.
@@ -428,10 +434,6 @@ func TestDiscoveryVersusStaticFallbackEvidence(t *testing.T) {
 				t.Fatalf("observer device poll had query %q", req.RawQuery)
 			}
 			devicesPaths = append(devicesPaths, req.Method)
-			if req.Method == "GET" && len(devicesPaths) == 1 {
-				// Two trusted devices should not appear before discovery.
-				// Fake daemon returns known_addresses=0 on the first poll.
-			}
 		}
 	}
 	if len(devicesPaths) != 2 {

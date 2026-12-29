@@ -8,7 +8,6 @@
 package bench
 
 import (
-	"encoding/json"
 	"runtime"
 	"time"
 )
@@ -67,11 +66,10 @@ type ScenarioResult struct {
 
 // HostInfo records the machine the harness ran on.
 type HostInfo struct {
-	GOOS         string `json:"goos"`
-	GOARCH       string `json:"goarch"`
-	GoVersion    string `json:"go_version"`
-	NumCPU       int    `json:"num_cpu"`
-	NumGoroutine int    `json:"num_goroutine,omitempty"`
+	GOOS      string `json:"goos"`
+	GOARCH    string `json:"goarch"`
+	GoVersion string `json:"go_version"`
+	NumCPU    int    `json:"num_cpu"`
 }
 
 // ConfigSummary records the parameters that affect reproducibility.
@@ -151,8 +149,4 @@ func newHostInfo() HostInfo {
 		GoVersion: runtime.Version(),
 		NumCPU:    runtime.NumCPU(),
 	}
-}
-
-func (r *Report) marshal() ([]byte, error) {
-	return json.MarshalIndent(r, "", "  ")
 }
