@@ -205,9 +205,11 @@ func editClient(client string, data []byte, entry mcpserver.ServerEntry, remove 
 		return nil, err
 	}
 	key := "mcpServers"
+	envKey := "env"
 	var value any = entry
 	if client == "opencode" {
 		key = "mcp"
+		envKey = "environment"
 		value = map[string]any{"type": "local", "command": append([]string{entry.Command}, entry.Args...), "environment": entry.Env, "enabled": true}
 	}
 	servers, err := clientObject(root[key])
@@ -219,6 +221,15 @@ func editClient(client string, data []byte, entry mcpserver.ServerEntry, remove 
 		return nil, err
 	}
 	if old, exists := servers["lantern"]; exists {
+		// Unmarshal alone silently accepts the last duplicate key. Check both
+		// objects before treating an entry as ours, especially on removal.
+		fields, err := clientObject(old)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := clientObject(fields[envKey]); err != nil {
+			return nil, err
+		}
 		var a, b any
 		if json.Unmarshal(old, &a) != nil || json.Unmarshal(want, &b) != nil || !reflect.DeepEqual(a, b) {
 			return nil, errClientConflict
@@ -285,6 +296,9 @@ func editCodex(data []byte, entry mcpserver.ServerEntry, remove bool) ([]byte, e
 		return nil, err
 	}
 	block := []byte("\n# Lantern MCP begin\n" + section + "\n# Lantern MCP end\n")
+	// Match the file's newline style on insert and accept an editor's
+	// conversion on removal. Never normalize unrelated user settings.
+	crlfBlock := bytes.ReplaceAll(block, []byte("\n"), []byte("\r\n"))
 	parse := func(raw []byte) (map[string]any, error) {
 		doc := make(map[string]any)
 		if toml.Unmarshal(raw, &doc) != nil {
@@ -302,12 +316,15 @@ func editCodex(data []byte, entry mcpserver.ServerEntry, remove bool) ([]byte, e
 	}
 	_, exists := servers["lantern"]
 	if exists {
+		if bytes.Contains(data, crlfBlock) {
+			block = crlfBlock
+		}
 		expected, err := parse(block)
 		if err != nil {
 			return nil, err
 		}
-		want := expected["mcp_servers"].(map[string]any)["lantern"]
-		if !reflect.DeepEqual(servers["lantern"], want) || bytes.Count(data, block) != 1 {
+		want, ok := expected["mcp_servers"].(map[string]any)
+		if !ok || !reflect.DeepEqual(servers["lantern"], want["lantern"]) || bytes.Count(data, block) != 1 {
 			return nil, errClientConflict
 		}
 		if !remove {
@@ -329,6 +346,9 @@ func editCodex(data []byte, entry mcpserver.ServerEntry, remove bool) ([]byte, e
 	}
 	if remove {
 		return nil, nil
+	}
+	if bytes.Contains(data, []byte("\r\n")) {
+		block = crlfBlock
 	}
 	result := append(bytes.Clone(data), block...)
 	updated, err := parse(result)

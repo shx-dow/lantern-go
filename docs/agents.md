@@ -28,8 +28,9 @@ client name. Use the same project, executable and daemon settings. Restart
 the client to close existing sessions. Disconnecting leaves pairings intact.
 
 If the entry differs, the file uses JSON with comments, or the daemon is
-remote, use manual setup. For Codex, automatic removal only applies to
-the block marked by Lantern.
+remote, use manual setup. Resolve duplicate keys before retrying. For Codex,
+automatic removal only applies to the block marked by Lantern. Changing
+between Windows and Unix line endings is safe.
 
 ## Manual setup
 
@@ -103,6 +104,23 @@ servers under `mcp`. Run `opencode reload`, then `opencode mcp list`.
 If the first list is empty, check again after initialization finishes.
 
 ## Client compatibility
+
+### Registration and removal
+
+On Windows, disposable project and user profiles passed preview, declined
+confirmation, repeat registration, removal and preservation of unrelated
+settings for all four formats. When the file changed during confirmation,
+Lantern stopped without replacing the new content. These checks used local
+files and a temporary token path.
+
+| Client | What the installed client confirmed |
+| --- | --- |
+| Claude Code | `claude mcp get lantern` recognized the new project entry and requested approval. |
+| Codex | The CLI recognized the values read from the generated TOML through temporary overrides. It did not discover the disposable profile automatically. |
+| OpenCode | The managed service reported Lantern connected after reload and absent after disconnect and reload. Standalone mode returned an empty list. |
+| Cursor | Only the configuration file was checked. Cursor was unavailable on this host. |
+
+### Tool calls and recovery
 
 Windows observations on 2026-12-29 using Lantern revision `51e0b63`.
 The lab used disposable profiles, an executable path containing spaces,
