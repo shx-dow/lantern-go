@@ -11,6 +11,9 @@ lantern read laptop:notes.md --head 3
 **Pre-alpha.** Alpha builds are experimental and have no compatibility
 guarantee. Check `lantern help all` for the commands available in your build.
 
+Planning to test alpha.9? See the [ten-minute walkthrough](docs/alpha-testing.md)
+and [known limitations](docs/alpha9-release-notes.md#known-limitations).
+
 ## When to use Lantern
 
 After pairing, use a device name and a path inside a shared folder.

@@ -244,6 +244,9 @@ jobs:
             docs/two-nat-lab.md \
             docs/interoperability.md \
             docs/reliability-baseline.md \
+            docs/alpha-testing.md \
+            docs/alpha9-release-notes.md \
+            docs/alpha9-upgrade.md \
             docs/cli.md \
             "$stage/docs/"
           cp api/openapi.yaml "$stage/api/"
@@ -361,12 +364,18 @@ jobs:
             docs/two-nat-lab.md \
             docs/interoperability.md \
             docs/reliability-baseline.md \
+            docs/alpha-testing.md \
+            docs/alpha9-release-notes.md \
+            docs/alpha9-upgrade.md \
             docs/cli.md; do
             if [ ! -f "$top/$f" ]; then
               echo "::error::archive is missing $f"
               exit 1
             fi
           done
+          if [ "$TAG" = "v0.1.0-alpha.9" ]; then
+            grep -Fxq '# Lantern v0.1.0-alpha.9' "$top/docs/alpha9-release-notes.md"
+          fi
           # Check inline Markdown links against the extracted archive.
           python3 - "$top" <<'PY'
           import re, sys
@@ -485,7 +494,15 @@ jobs:
           # --verify-tag is unconditional: a tag is the only thing this
           # workflow publishes. A dispatch may retry an existing tag, but it
           # never creates one.
-          args=(--title "$TAG" --generate-notes --verify-tag)
+          args=(--title "$TAG" --verify-tag)
+          if [ "$TAG" = "v0.1.0-alpha.9" ]; then
+            notes="$RUNNER_TEMP/alpha9-notes.md"
+            tar -xOf "dist/lantern_${TAG}_linux-amd64.tar.gz" linux-amd64/docs/alpha9-release-notes.md > "$notes"
+            grep -Fxq '# Lantern v0.1.0-alpha.9' "$notes"
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi

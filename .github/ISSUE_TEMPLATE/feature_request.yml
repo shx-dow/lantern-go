@@ -1,0 +1,35 @@
+name: Feature request
+description: Describe a recurring task Lantern could make easier.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Omit invitations, keys, tokens, peer IDs, addresses,
+        private names, paths, file contents and raw logs.
+        [Report security concerns privately](https://github.com/shx-dow/lantern-go/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the last time you ran into the problem and how often it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle it today?
+      description: What takes time or prevents you from finishing?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give an example of what you would want to accomplish.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: Include any constraints on access or sharing.

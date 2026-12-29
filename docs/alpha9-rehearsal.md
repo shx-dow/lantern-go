@@ -56,6 +56,9 @@ Recheck the exact final bytes if the workflow rebuilds them.
    verified transfer, restart, upgrade from alpha.8, rollback and uninstall.
    Include [mixed-version invitation direction](alpha8-upgrade.md) and
    native package-manager checks. Keep untested targets experimental.
-3. Keep the unsigned-build notice and document the tested scope in release
-   notes. Recheck the candidate commit, checksums and advisory status
-   before seeking publication approval.
+3. The [release notes](alpha9-release-notes.md), [upgrade guide](alpha9-upgrade.md)
+   and [tester walkthrough](alpha-testing.md) were added after this run.
+   Repeat the dry run on the final candidate. Check that the archived
+   notes match the reviewed text and retain the unsigned-build warning
+   and tested scope. Recheck checksums and advisory status before seeking
+   publication approval.

@@ -1,0 +1,70 @@
+name: Onboarding feedback
+description: Tell us how far you got in the ten-minute trial and whether you came back.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Omit invitations, keys, tokens, peer IDs, addresses,
+        private names, paths, file contents and raw logs.
+        [Report security concerns privately](https://github.com/shx-dow/lantern-go/security/advisories/new).
+  - type: textarea
+    id: environment
+    attributes:
+      label: What did you try?
+      description: Include versions, operating systems, install methods and any AI client used.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: How far did you get?
+      description: Choose the last step you completed.
+      options:
+        - "Could not install"
+        - "Installed"
+        - "Configured both devices"
+        - "Paired"
+        - "Found the file"
+        - "Read the note"
+        - "Saved a verified copy"
+    validations:
+      required: true
+  - type: textarea
+    id: elapsed
+    attributes:
+      label: How many minutes did it take?
+      description: Time from starting the download to the first successful read, or time until you stopped.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What slowed you down?
+      description: Where did you get stuck or need help? Say none if it went smoothly.
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What would you use Lantern for?
+      description: Describe the task, how often it comes up and your current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: intent
+    attributes:
+      label: Would you use it again next week?
+      description: What makes it useful or what is missing?
+    validations:
+      required: true
+  - type: dropdown
+    id: return_days
+    attributes:
+      label: After seven days, did you return?
+      description: Count distinct days you used Lantern again after the trial. Tell us why in a comment, even if you never returned.
+      options:
+        - "Too early to tell"
+        - "0 days"
+        - "1 day"
+        - "2–3 days"
+        - "4–7 days"
