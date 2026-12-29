@@ -134,6 +134,7 @@ func IsUnavailable(err error) bool {
 
 // FileEntry is one local or remote file listing entry.
 type FileEntry struct {
+	NameB64 string `json:"name_b64,omitempty"`
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`
 	ModTime string `json:"mod_time"`
@@ -696,7 +697,7 @@ func (c *Client) RemoteFiles(peerID, dir string) ([]FileEntry, error) {
 
 // RemoteFilesContext is RemoteFiles with cancellation for the HTTP request.
 func (c *Client) RemoteFilesContext(ctx context.Context, peerID, dir string) ([]FileEntry, error) {
-	path := "/v1/peers/" + peerID + "/files"
+	path := "/v1/peers/" + url.PathEscape(peerID) + "/files"
 	if dir != "" {
 		path += "?dir=" + url.QueryEscape(dir)
 	}
@@ -746,6 +747,21 @@ func (c *Client) PushContext(ctx context.Context, to, path, remotePath string, o
 	var out PushResult
 	err := c.roundTripWith(ctx, c.transfer, http.MethodPost, "/v1/pushes", body, &out)
 	return out, err
+}
+
+// StatContext returns metadata without downloading file contents.
+func (c *Client) StatContext(ctx context.Context, peer, path string) (FileEntry, error) {
+	var out struct {
+		Entry *FileEntry `json:"entry"`
+	}
+	route := "/v1/peers/" + url.PathEscape(peer) + "/stat?path=" + url.QueryEscape(path)
+	if err := c.roundTripWith(ctx, c.api, http.MethodGet, route, nil, &out); err != nil {
+		return FileEntry{}, err
+	}
+	if out.Entry == nil {
+		return FileEntry{}, fmt.Errorf("missing file metadata")
+	}
+	return *out.Entry, nil
 }
 
 // ReadChunk is one byte range of a file on a paired device, as the daemon

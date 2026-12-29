@@ -34,6 +34,8 @@ type commandSpec struct {
 }
 
 var commands = map[string]commandSpec{
+	"connect":    clientCommand(false),
+	"disconnect": clientCommand(true),
 	"daemon": {usage: daemonapp.Usage, ownHelp: true, run: func(ctx context.Context, args []string) error {
 		return daemonapp.Run(ctx, args, os.Stderr)
 	}},
@@ -59,6 +61,9 @@ var commands = map[string]commandSpec{
 		return nil
 	}},
 	"service": {usage: serviceUsage},
+	"read":    {usage: readUsage, needsDaemon: true},
+	"grep":    {usage: grepUsage, needsDaemon: true},
+	"find":    {usage: findUsage, needsDaemon: true},
 	"ls": {usage: `lantern ls [dir] [--json]
 lantern ls <device>:[dir] [--json]
 

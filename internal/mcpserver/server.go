@@ -14,6 +14,7 @@ package mcpserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shx-dow/lantern-go/internal/filesearch"
+	"github.com/shx-dow/lantern-go/internal/lineread"
 	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -99,11 +102,32 @@ func tools() []toolDef {
 		}, "device")},
 		{"trust_remove", "Unpair a device", obj(map[string]any{"peer_id": str("Peer ID or alias to unpair")}, "peer_id")},
 		{"files", "List local shared-dir files", obj(map[string]any{"dir": str("Subdirectory (omit for roots)")})},
+		{"grep", "Search readable UTF-8 files for literal text. Returns matching lines with paths and line numbers. Check truncated and binary_skipped.", obj(map[string]any{
+			"device":      str("Paired device alias or peer ID"),
+			"dir":         str("Directory to search recursively (omit for all readable shares)"),
+			"query":       str("Literal single-line text"),
+			"glob":        str("Case-sensitive filename glob, e.g. *.go (default *)"),
+			"ignore_case": boolean("Ignore case in the text query"),
+			"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": filesearch.MaxLimit, "default": filesearch.DefaultLimit, "description": "Maximum matching lines"},
+		}, "device", "query")},
+		{"find", "Recursively search readable files by name. If truncated, narrow dir. Does not read file contents.", obj(map[string]any{
+			"device":    str("Paired device alias or peer ID"),
+			"pattern":   str("Case-sensitive filename glob, e.g. *.pdf"),
+			"dir":       str("Directory to search (omit for all readable roots)"),
+			"since":     str("Modified on or after YYYY-MM-DD UTC"),
+			"before":    str("Modified before YYYY-MM-DD UTC"),
+			"min_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Inclusive minimum file size in bytes"},
+			"max_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Inclusive maximum file size in bytes"},
+			"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": filesearch.MaxLimit, "default": filesearch.DefaultLimit, "description": "Maximum matches"},
+		}, "device", "pattern")},
 		{"remote_files", "List files on a paired peer, connecting if needed", obj(map[string]any{"peer_id": str("Paired peer ID"), "dir": str("Subdirectory (omit for roots)")}, "peer_id")},
 		{"devices", "List paired devices with aliases and status. Start here when the user names a device. Probe=true dials each one to test real reachability; by default 'online' only means a connection is open right now, so an idle device looks offline.", obj(map[string]any{"probe": boolean("Dial each device and report reachability (default false)")})},
 		{"read", "Read a file from a paired device. Device may be an alias or a peer ID. Text comes back as text, binary as base64.", obj(map[string]any{
 			"device": str("Device alias (e.g. laptop) or peer ID"),
 			"path":   str("Path inside a shared dir on that device; a bare name is resolved there"),
+			"head":   map[string]any{"type": "integer", "minimum": 1, "description": "First N UTF-8 lines. Choose one line selector instead of offset/length."},
+			"tail":   map[string]any{"type": "integer", "minimum": 1, "description": "Last N UTF-8 lines. Exclusive with head, lines and byte ranges."},
+			"lines":  str("Inclusive UTF-8 line range, e.g. 5-10. Exclusive with other selectors and byte ranges."),
 			"offset": num("Byte offset to start from (default 0)"),
 			"length": num("Max bytes to return (default 256KB, max 8MB)"),
 		}, "device", "path")},
@@ -260,6 +284,30 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 			path += "?dir=" + url.QueryEscape(d)
 		}
 		return c.Do(http.MethodGet, path, nil)
+	case "find", "grep":
+		for k, v := range args {
+			if v == nil {
+				return nil, fmt.Errorf("%s: %s cannot be null", name, k)
+			}
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if name == "grep" {
+			o := filesearch.GrepOptions{Limit: filesearch.DefaultLimit, Glob: "*"}
+			if err := dec.Decode(&o); err != nil {
+				return nil, fmt.Errorf("grep: %w", err)
+			}
+			return filesearch.Grep(ctx, c, o)
+		}
+		o := filesearch.Options{Limit: filesearch.DefaultLimit}
+		if err := dec.Decode(&o); err != nil {
+			return nil, fmt.Errorf("find: %w", err)
+		}
+		return filesearch.Find(ctx, c, o)
 	case "remote_files":
 		if str("peer_id") == "" {
 			return nil, fmt.Errorf("peer_id is required")
@@ -276,12 +324,42 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 		}
 		return c.Do(http.MethodGet, path, nil)
 	case "read":
+		// A misspelled selector must not fall back to the default byte read.
+		for key := range args {
+			switch key {
+			case "device", "path", "offset", "length", "head", "tail", "lines":
+			default:
+				return nil, fmt.Errorf("unknown read argument %q", key)
+			}
+		}
 		dev, path := str("device"), str("path")
 		if dev == "" {
 			return nil, fmt.Errorf("device is required (use devices to list aliases)")
 		}
 		if path == "" {
 			return nil, fmt.Errorf("path is required")
+		}
+		for _, mode := range []string{"head", "tail", "lines"} {
+			v, ok := args[mode]
+			if !ok {
+				continue
+			}
+			if len(args) != 3 {
+				return nil, fmt.Errorf("choose one line selector without offset or length")
+			}
+			value := str(mode)
+			if mode != "lines" {
+				raw, err := json.Marshal(v)
+				if err != nil {
+					return nil, err
+				}
+				value = string(raw)
+			}
+			sel, err := lineread.Parse(mode, value)
+			if err != nil {
+				return nil, err
+			}
+			return lineread.Read(ctx, c, dev, path, sel)
 		}
 		q := url.Values{}
 		q.Set("path", path)
@@ -576,5 +654,5 @@ Tools:
   push                         send a local file or directory to a paired device
   share, fetch, transfers, transfer, history, cancel
   trust_list, trust_add, trust_set, trust_remove
-  files, remote_files, status, discover
+  files, remote_files, find, grep, status, discover
 `

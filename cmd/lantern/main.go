@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/shx-dow/lantern-go/internal/daemon"
+	"github.com/shx-dow/lantern-go/internal/filesearch"
 	"github.com/shx-dow/lantern-go/internal/format"
+	"github.com/shx-dow/lantern-go/internal/lineread"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -142,6 +144,9 @@ func runOrExit(err error) {
 }
 
 type cliOptions struct {
+	read          *lineread.Selection
+	find          filesearch.Options
+	grep          filesearch.GrepOptions
 	jsonOut       bool
 	port          int
 	dataDir       string
@@ -431,6 +436,17 @@ func parseArgs(args []string) (cliOptions, error) {
 		// A lone "-" is what a user means by stdin, not a misspelled flag.
 		if !helpFirst && opts.command == "" && rest[0] != "-" {
 			opts.command = rest[0]
+			if opts.command == "read" {
+				registerReadFlags(fs, &opts)
+			}
+			if opts.command == "grep" {
+				fs.StringVar(&opts.grep.Glob, "glob", "*", "filename pattern")
+				fs.BoolVar(&opts.grep.IgnoreCase, "ignore-case", false, "ignore case")
+				fs.IntVar(&opts.grep.Limit, "limit", filesearch.DefaultLimit, "maximum matching lines")
+			}
+			if opts.command == "find" {
+				registerFindFlags(fs, &opts.find)
+			}
 			// `service install` takes the daemon's own flags (--allow-writes,
 			// --writable-dirs, ...). The global flag set does not define them,
 			// so once service is named, everything after it belongs to the
@@ -524,6 +540,7 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
     receive <code> [output-dir]  download a share by code
 
   tools:
+    connect <client>             set up an AI client (undo with disconnect)
     mcp                          run the stdio server or see lantern mcp setup
     doctor                       check this device and suggest fixes
 
@@ -554,6 +571,9 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     trust remove <peer-id>       unpair a device
     pair [invitation]            pair two devices with one paste, both ways
     ls [dir|device:[dir]]        list local or paired device shares
+    read <device>:<path>         preview text with --head, --tail or --lines
+    find <device>:[dir] <glob>   search paired device files by name
+    grep <device>:[dir] <text>   search for text in shared files
     files [dir]                  list shared roots, or a directory under one
     remote-files <device> [dir]  list a peer's shared roots or a directory
     get <device>:<path> [dest]   copy a file from a paired device (verified)
@@ -564,6 +584,8 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)
+    connect <client>             register Lantern with an AI client
+    disconnect <client>          remove Lantern from an AI client
     mcp                          run the stdio server or see lantern mcp setup
     doctor                       diagnose a setup and print the fix for each problem
                                 (lantern doctor --probe-peers for real reachability)
@@ -897,6 +919,12 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			dir = opts.positional[1]
 		}
 		runRemoteFiles(c, opts, opts.positional[0], dir)
+	case "read":
+		runRead(ctx, c, opts)
+	case "grep":
+		runGrep(ctx, c, opts)
+	case "find":
+		runFind(ctx, c, opts)
 	case "ls":
 		runLs(c, opts)
 	case "get":

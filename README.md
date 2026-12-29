@@ -92,12 +92,13 @@ Once the read works in your terminal, run this on the machine with your
 MCP client.
 
 ```sh
-lantern mcp setup
+lantern connect
+lantern connect codex
 ```
 
-Copy the settings for Claude Code, Claude Desktop, Codex, Cursor or another
-stdio client. Lantern leaves your client files untouched. Start a new
-session and ask your agent to list the shared folders on `laptop`.
+Choose `codex`, `claude`, `cursor` or `opencode`. Review the file and confirm
+the change. For manual configuration or Claude Desktop, run `lantern mcp setup`.
+Start a new session and ask your agent to list the shared folders on `laptop`.
 The [AI agent guide](docs/agents.md) covers verification and SSH onboarding.
 
 ## Permissions

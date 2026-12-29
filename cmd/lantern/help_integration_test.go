@@ -8,6 +8,7 @@ import (
 // everyCommand is the full set the binary advertises. The help tests run the
 // built binary because routing happens in main, not in parseArgs.
 var everyCommand = []string{
+	"connect", "disconnect",
 	"send", "receive", "status", "list", "peers", "discover", "devices", "trust",
 	"ls", "files", "remote-files", "get", "put", "push", "pair", "setup", "onboard", "service", "identity", "daemon", "mcp", "doctor", "version", "help",
 }
@@ -68,6 +69,7 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
     receive <code> [output-dir]  download a share by code
 
   tools:
+    connect <client>             set up an AI client (undo with disconnect)
     mcp                          run the stdio server or see lantern mcp setup
     doctor                       check this device and suggest fixes
 

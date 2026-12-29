@@ -81,9 +81,10 @@ jobs:
           for package in ./internal/mcpserver ./pkg/lanternclient; do
             dependencies=$(go list -deps "$package")
             unexpected=$(printf '%s\n' "$dependencies" |
-              awk -v prefix="$module/" '
+              awk -v prefix="$module/" -v target="$package" '
                 index($0, prefix) == 1 {
                   path = substr($0, length(prefix) + 1)
+                  if (target == "./internal/mcpserver" && path ~ /^internal\/(filesearch|lineread)$/) next
                   if (path !~ /^(internal\/(mcpserver|paths|version)|pkg\/lanternclient)$/) print $0
                 }')
             if [ -n "$unexpected" ]; then

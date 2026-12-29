@@ -52,7 +52,12 @@ func TestTransferToolsPreserveResponseAndCancel(t *testing.T) {
 			}))
 			defer ts.Close()
 			c := lanternclient.New(ts.URL, "")
-			args := map[string]any{"device": "peer", "to": "peer", "path": "file"}
+			args := map[string]any{"path": "file"}
+			if name == "read" {
+				args["device"] = "peer"
+			} else {
+				args["to"] = "peer"
+			}
 			got, err := callTool(ctx, c, name, args)
 			if err != nil || got.(map[string]any)["extra"] != "preserved" {
 				t.Fatalf("got %v, %v", got, err)
