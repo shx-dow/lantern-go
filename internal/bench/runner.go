@@ -405,9 +405,11 @@ func run(ctx context.Context, cfg Config, opts runOptions) (*Report, error) {
 		}
 	}
 
+	// UTC strips the monotonic clock. Keep it for elapsed times across clock adjustments.
+	started := time.Now()
 	report := &Report{
 		SchemaVersion: SchemaVersion,
-		StartedAt:     time.Now().UTC(),
+		StartedAt:     started.UTC(),
 		Host:          newHostInfo(),
 		Config:        configSummary(cfg),
 		Scenarios:     []ScenarioResult{},
@@ -447,7 +449,7 @@ func run(ctx context.Context, cfg Config, opts runOptions) (*Report, error) {
 		}
 	}
 	report.FinishedAt = time.Now().UTC()
-	report.DurationMS = roundMS(report.FinishedAt.Sub(report.StartedAt))
+	report.DurationMS = roundMS(time.Since(started))
 	report.Summary.Total = len(report.Scenarios)
 	for _, s := range report.Scenarios {
 		if s.Status == StatusPass {
@@ -466,8 +468,8 @@ func run(ctx context.Context, cfg Config, opts runOptions) (*Report, error) {
 }
 
 func runScenario(parent context.Context, cfg Config, name string, fn scenarioFunc, workRoot string, launcher Launcher, sampler ResourceSampler) (ScenarioResult, *Failure) {
-	started := time.Now().UTC()
-	result := ScenarioResult{Name: name, Status: StatusFail, StartedAt: started}
+	started := time.Now()
+	result := ScenarioResult{Name: name, Status: StatusFail, StartedAt: started.UTC()}
 	ctx, cancel := context.WithTimeout(parent, cfg.ScenarioTimeout)
 	defer cancel()
 
@@ -476,7 +478,7 @@ func runScenario(parent context.Context, cfg Config, name string, fn scenarioFun
 		failure := failureFromError(err, "setup")
 		result.Failure = failure
 		result.FinishedAt = time.Now().UTC()
-		result.DurationMS = roundMS(result.FinishedAt.Sub(started))
+		result.DurationMS = roundMS(time.Since(started))
 		return result, failure
 	}
 	outcome, runErr := callScenario(ctx, env, fn)
@@ -500,12 +502,12 @@ func runScenario(parent context.Context, cfg Config, name string, fn scenarioFun
 		result.Failure = failure
 		result.Status = StatusFail
 		result.FinishedAt = time.Now().UTC()
-		result.DurationMS = roundMS(result.FinishedAt.Sub(started))
+		result.DurationMS = roundMS(time.Since(started))
 		return result, failure
 	}
 	result.Status = StatusPass
 	result.FinishedAt = time.Now().UTC()
-	result.DurationMS = roundMS(result.FinishedAt.Sub(started))
+	result.DurationMS = roundMS(time.Since(started))
 	return result, nil
 }
 
