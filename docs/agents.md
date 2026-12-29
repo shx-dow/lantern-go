@@ -74,6 +74,12 @@ An empty list means the device returned no shared folders. If the tools are
 missing, check the executable path and reload the client. If a tool fails,
 run `lantern doctor` and try `lantern ls laptop:` with the same daemon settings.
 
+Use `find` to locate files without downloading their contents. For example,
+pass `{"device":"laptop","dir":"projects","pattern":"*.pdf","limit":10}`.
+Omit `dir` to search all readable shares. Optional filters are `min_bytes`,
+`max_bytes`, `since` and `before`. If `truncated` is true, narrow the directory
+before concluding a file is missing. See [search limits](cli.md#find-a-remote-file).
+
 For an unpaired device, use a [share code](transfers.md#share-by-code).
 Keep the code out of agent prompts and logs.
 

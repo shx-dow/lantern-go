@@ -14,6 +14,7 @@ package mcpserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shx-dow/lantern-go/internal/filesearch"
 	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -99,6 +101,16 @@ func tools() []toolDef {
 		}, "device")},
 		{"trust_remove", "Unpair a device", obj(map[string]any{"peer_id": str("Peer ID or alias to unpair")}, "peer_id")},
 		{"files", "List local shared-dir files", obj(map[string]any{"dir": str("Subdirectory (omit for roots)")})},
+		{"find", "Recursively search readable files by name. If truncated, narrow dir. Does not read file contents.", obj(map[string]any{
+			"device":    str("Paired device alias or peer ID"),
+			"pattern":   str("Case-sensitive filename glob, e.g. *.pdf"),
+			"dir":       str("Directory to search (omit for all readable roots)"),
+			"since":     str("Modified on or after YYYY-MM-DD UTC"),
+			"before":    str("Modified before YYYY-MM-DD UTC"),
+			"min_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Inclusive minimum file size in bytes"},
+			"max_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Inclusive maximum file size in bytes"},
+			"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": filesearch.MaxLimit, "default": filesearch.DefaultLimit, "description": "Maximum matches"},
+		}, "device", "pattern")},
 		{"remote_files", "List files on a paired peer, connecting if needed", obj(map[string]any{"peer_id": str("Paired peer ID"), "dir": str("Subdirectory (omit for roots)")}, "peer_id")},
 		{"devices", "List paired devices with aliases and status. Start here when the user names a device. Probe=true dials each one to test real reachability; by default 'online' only means a connection is open right now, so an idle device looks offline.", obj(map[string]any{"probe": boolean("Dial each device and report reachability (default false)")})},
 		{"read", "Read a file from a paired device. Device may be an alias or a peer ID. Text comes back as text, binary as base64.", obj(map[string]any{
@@ -260,6 +272,23 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 			path += "?dir=" + url.QueryEscape(d)
 		}
 		return c.Do(http.MethodGet, path, nil)
+	case "find":
+		for k, v := range args {
+			if v == nil {
+				return nil, fmt.Errorf("find: %s cannot be null", k)
+			}
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		o := filesearch.Options{Limit: filesearch.DefaultLimit}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&o); err != nil {
+			return nil, fmt.Errorf("find: %w", err)
+		}
+		return filesearch.Find(ctx, c, o)
 	case "remote_files":
 		if str("peer_id") == "" {
 			return nil, fmt.Errorf("peer_id is required")
@@ -576,5 +605,5 @@ Tools:
   push                         send a local file or directory to a paired device
   share, fetch, transfers, transfer, history, cancel
   trust_list, trust_add, trust_set, trust_remove
-  files, remote_files, status, discover
+  files, remote_files, find, status, discover
 `

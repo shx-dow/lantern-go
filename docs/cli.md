@@ -37,6 +37,7 @@ placeholders with your values. Quote paths containing spaces.
 | --- | --- |
 | `ls [DIR]` or `files [DIR]` | List local shares or a directory. |
 | `ls DEVICE:[DIR]` or `remote-files DEVICE [DIR]` | List a peer's shares or a directory. |
+| `find DEVICE:[DIR] GLOB` | Search readable folders recursively by filename. |
 | `get DEVICE:PATH [DEST]` | Download one file to a new path. |
 | `put LOCAL DEVICE:PATH` | Upload a file or directory with the local source first. |
 | `push DEVICE:PATH LOCAL` | Upload with the destination first. |
@@ -48,6 +49,25 @@ one-letter alias and `lantern files <dir>` for a local path containing a colon.
 
 Use the full destination name for uploads. Read [transfer behavior](transfers.md)
 before using `--overwrite`.
+
+### Find a remote file
+
+```sh
+lantern find desktop: "*.pdf"
+lantern find desktop:projects "*.log" --since 2026-01-01 --before 2026-02-01
+lantern find laptop: "*" --min-bytes 1048576 --max-bytes 2097152 --limit 10 --json
+```
+
+Quote the case-sensitive filename pattern so your shell leaves it intact.
+Dates use UTC, including the start date and excluding the end date. Both
+size bounds are inclusive. Use a full path from `lantern ls desktop:` if
+more than one share contains the same directory name.
+
+Search returns up to 50 paths by default (maximum 200). It visits up to
+128 listings and scans up to 10,000 entries. A timeout after 30 seconds
+or a failed listing returns an error. JSON includes `files` and `truncated`.
+If results may be incomplete, narrow the directory. A listing of 1,000
+entries can hide more names, even with a larger result limit.
 
 ## Services and diagnostics
 

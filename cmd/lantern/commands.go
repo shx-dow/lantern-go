@@ -61,6 +61,7 @@ var commands = map[string]commandSpec{
 		return nil
 	}},
 	"service": {usage: serviceUsage},
+	"find":    {usage: findUsage, needsDaemon: true},
 	"ls": {usage: `lantern ls [dir] [--json]
 lantern ls <device>:[dir] [--json]
 

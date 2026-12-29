@@ -134,6 +134,7 @@ func IsUnavailable(err error) bool {
 
 // FileEntry is one local or remote file listing entry.
 type FileEntry struct {
+	NameB64 string `json:"name_b64,omitempty"`
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`
 	ModTime string `json:"mod_time"`
@@ -696,7 +697,7 @@ func (c *Client) RemoteFiles(peerID, dir string) ([]FileEntry, error) {
 
 // RemoteFilesContext is RemoteFiles with cancellation for the HTTP request.
 func (c *Client) RemoteFilesContext(ctx context.Context, peerID, dir string) ([]FileEntry, error) {
-	path := "/v1/peers/" + peerID + "/files"
+	path := "/v1/peers/" + url.PathEscape(peerID) + "/files"
 	if dir != "" {
 		path += "?dir=" + url.QueryEscape(dir)
 	}
