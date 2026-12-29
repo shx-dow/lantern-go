@@ -43,7 +43,7 @@ func TestSustainedReads(t *testing.T) {
 	}
 	pair, err := startStaticPair(ctx, env,
 		nodeSpec{Name: "server", DeviceName: "perf-server", SharedDirs: []string{shared}},
-		nodeSpec{Name: "client", DeviceName: "perf-client"}, "read", "read")
+		nodeSpec{Name: "client", DeviceName: "perf-client"}, "read")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +64,7 @@ func TestSustainedReads(t *testing.T) {
 		}
 	}
 	sample(0)
+	destDir := filepath.Join(env.dir, "out")
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for i := 1; i <= 300; i++ {
@@ -72,11 +73,11 @@ func TestSustainedReads(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-ticker.C:
 		}
-		res, dur, err := downloadVerified(ctx, pair.client, pair.server, path, filepath.Join(env.dir, "out"), digest, size, true)
+		dur, err := downloadVerified(ctx, pair.client, pair.server, path, destDir, digest, size)
 		if err != nil {
 			t.Fatalf("read %d: %v", i, err)
 		}
-		if err := os.Remove(res.Path); err != nil {
+		if err := os.Remove(filepath.Join(destDir, filepath.Base(path))); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("read=%d ms=%.3f", i, millis(dur))
