@@ -10,8 +10,8 @@ body:
         [private reporting](https://github.com/shx-dow/lantern-go/security/advisories/new)
         instead; see [SECURITY.md](https://github.com/shx-dow/lantern-go/blob/main/SECURITY.md).
 
-        Remove share codes, peer IDs, identity keys, and private paths from
-        anything you paste here.
+        Issues are public. Omit invitations, tokens, keys, peer IDs, addresses,
+        private names, paths, file contents and raw logs.
 
   - type: textarea
     id: happened
@@ -27,8 +27,8 @@ body:
       label: Steps to reproduce
       description: Enough detail that someone else can reach the same state.
       placeholder: |
-        1. Run `lantern serve ...`
-        2. On the other device, run `lantern send ...`
+        1. Share a test folder with `lantern setup` and pair the devices.
+        2. On the other device, run `lantern read laptop:notes.md --head 3`.
         3. ...
     validations:
       required: true
@@ -45,8 +45,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `lantern version`.
-      placeholder: v0.1.0-alpha.2
+      description: Include the version from `lantern version` and installation method on each device.
+      placeholder: Windows archive and Linux Debian package, both v0.1.0-alpha.9
     validations:
       required: true
 
@@ -54,6 +54,7 @@ body:
     id: platform
     attributes:
       label: Platform
+      multiple: true
       options:
         - Linux amd64
         - Linux arm64

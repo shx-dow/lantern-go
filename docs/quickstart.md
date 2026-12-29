@@ -33,7 +33,13 @@ Removed folders may remain shared until you restart it.
 
 ## Invite the desktop
 
-On the laptop, print an invitation.
+Use the same build on both devices when possible. If one device still runs
+alpha.8, create the invitation there and redeem it on the newer device.
+An alpha.8 device may fail to discover the newer inviter. Existing pairings
+do not need a new invitation after an upgrade.
+
+The steps below assume both devices run the same current build. On the
+laptop, print an invitation.
 
 ```sh
 lantern pair
@@ -49,7 +55,7 @@ lantern pair -
 
 At the prompt, paste the full `lantern pair` command from the laptop or just
 the invitation starting with `lantern-pair1.`. Press Enter. When piping input
-or using an older build, supply only the invitation. It works once and
+to a build that supports `pair -`, supply only the invitation. It works once and
 expires after ten minutes by default. Restarting the inviting daemon cancels it.
 
 A new pairing lets each device read the other's shared folders. Pairing
