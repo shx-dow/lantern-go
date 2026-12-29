@@ -1,8 +1,8 @@
 # Lantern
 
-Give your AI agent access to the files you choose across your devices.
-Lantern lets you search, preview and copy files from a paired machine
-through your terminal or an MCP client. No Lantern account or cloud drive required.
+Choose which folders to share across your devices. Search and preview
+files from your terminal or ask your AI agent through MCP. Use the CLI
+to save a verified copy. No Lantern account or cloud drive required.
 
 ```sh
 lantern read laptop:notes.md --head 3
@@ -70,8 +70,9 @@ lantern pair
 lantern pair -
 ```
 
-At the prompt, paste the full `lantern pair` command from the laptop.
-This keeps the invitation out of shell history. Keep it private.
+At the prompt, paste the full `lantern pair` command from the laptop and
+press Enter. If your build waits silently, paste only the invitation
+starting with `lantern-pair1.` instead. Keep it private.
 
 **4. On the desktop**, preview the note.
 

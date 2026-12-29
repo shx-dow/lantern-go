@@ -49,8 +49,8 @@ lantern pair -
 
 At the prompt, paste the full `lantern pair` command from the laptop or just
 the invitation starting with `lantern-pair1.`. Press Enter. When piping input
-or using an older build, supply only the invitation. It works once and expires after ten minutes by
-default. Restarting the inviting daemon cancels it.
+or using an older build, supply only the invitation. It works once and
+expires after ten minutes by default. Restarting the inviting daemon cancels it.
 
 A new pairing lets each device read the other's shared folders. Pairing
 never grants write access or changes existing permissions.

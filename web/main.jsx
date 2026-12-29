@@ -146,11 +146,11 @@ function Quickstart() {
         <div key={stage} className="instructions">
           {stage === 0 && <>
             <h3>Laptop</h3>
-            <p>Start with an empty <code>Share</code> folder in your home directory. This command shares everything inside it with paired readers.</p>
-            <Command>lantern setup --device-name laptop --shared-dirs "$HOME/Share"</Command>
-            <p>Create <code>$HOME/Share/notes.md</code> and type “Demo starts at 3 PM.”</p>
+            <p>Create an empty folder named <code>Share</code> in your home directory. Save “Demo starts at 3 PM.” in <code>notes.md</code> inside that folder.</p>
+            <Command>lantern setup</Command>
+            <p>Enter <code>laptop</code> as the name and <code>~/Share</code> at the folder prompt. Check the full path before confirming. Paired readers can read everything in that folder.</p>
             <h3>Desktop</h3>
-            <p>Choose a name, then press Enter at the folder prompt to share nothing. Confirm to start Lantern.</p>
+            <p>Enter <code>desktop</code> as the name, then press Enter at the folder prompt to share nothing. Confirm to start Lantern.</p>
             <Command>lantern setup</Command>
             <details>
               <summary>Already configured? <Plus/></summary>
@@ -162,7 +162,7 @@ function Quickstart() {
             <p>Generate a single-use invitation and send it privately to your desktop.</p>
             <Command>lantern pair</Command>
             <h3>Desktop</h3>
-            <p>Run this within ten minutes. Paste the full command from the laptop at the prompt. If your build waits silently, paste only the part starting with <code>lantern-pair1.</code> and press Enter.</p>
+            <p>Run this within ten minutes. At the prompt, paste the full command from the laptop and press Enter. If your build waits silently, paste only the part starting with <code>lantern-pair1.</code> instead.</p>
             <Command>lantern pair -</Command>
             <p>Check that Lantern lists the laptop’s shared folder. New pairings let both devices read each other’s shared folders.</p>
           </>}
