@@ -749,6 +749,21 @@ func (c *Client) PushContext(ctx context.Context, to, path, remotePath string, o
 	return out, err
 }
 
+// StatContext returns metadata without downloading file contents.
+func (c *Client) StatContext(ctx context.Context, peer, path string) (FileEntry, error) {
+	var out struct {
+		Entry *FileEntry `json:"entry"`
+	}
+	route := "/v1/peers/" + url.PathEscape(peer) + "/stat?path=" + url.QueryEscape(path)
+	if err := c.roundTripWith(ctx, c.api, http.MethodGet, route, nil, &out); err != nil {
+		return FileEntry{}, err
+	}
+	if out.Entry == nil {
+		return FileEntry{}, fmt.Errorf("missing file metadata")
+	}
+	return *out.Entry, nil
+}
+
 // ReadChunk is one byte range of a file on a paired device, as the daemon
 // serves it. Data is decoded from Content per Encoding. SHA256 is the serving
 // device's digest of exactly those bytes; a caller that writes them somewhere

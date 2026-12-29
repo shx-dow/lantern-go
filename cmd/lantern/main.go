@@ -21,6 +21,7 @@ import (
 	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/filesearch"
 	"github.com/shx-dow/lantern-go/internal/format"
+	"github.com/shx-dow/lantern-go/internal/lineread"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -143,6 +144,7 @@ func runOrExit(err error) {
 }
 
 type cliOptions struct {
+	read          *lineread.Selection
 	find          filesearch.Options
 	jsonOut       bool
 	port          int
@@ -433,6 +435,9 @@ func parseArgs(args []string) (cliOptions, error) {
 		// A lone "-" is what a user means by stdin, not a misspelled flag.
 		if !helpFirst && opts.command == "" && rest[0] != "-" {
 			opts.command = rest[0]
+			if opts.command == "read" {
+				registerReadFlags(fs, &opts)
+			}
 			if opts.command == "find" {
 				registerFindFlags(fs, &opts.find)
 			}
@@ -560,6 +565,7 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     trust remove <peer-id>       unpair a device
     pair [invitation]            pair two devices with one paste, both ways
     ls [dir|device:[dir]]        list local or paired device shares
+    read <device>:<path>         preview text with --head, --tail or --lines
     find <device>:[dir] <glob>   search paired device files by name
     files [dir]                  list shared roots, or a directory under one
     remote-files <device> [dir]  list a peer's shared roots or a directory
@@ -906,6 +912,8 @@ func runDaemonCommand(ctx context.Context, opts cliOptions) {
 			dir = opts.positional[1]
 		}
 		runRemoteFiles(c, opts, opts.positional[0], dir)
+	case "read":
+		runRead(ctx, c, opts)
 	case "find":
 		runFind(ctx, c, opts)
 	case "ls":

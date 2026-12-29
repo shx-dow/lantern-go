@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/shx-dow/lantern-go/internal/filesearch"
+	"github.com/shx-dow/lantern-go/internal/lineread"
 	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
@@ -116,6 +117,9 @@ func tools() []toolDef {
 		{"read", "Read a file from a paired device. Device may be an alias or a peer ID. Text comes back as text, binary as base64.", obj(map[string]any{
 			"device": str("Device alias (e.g. laptop) or peer ID"),
 			"path":   str("Path inside a shared dir on that device; a bare name is resolved there"),
+			"head":   map[string]any{"type": "integer", "minimum": 1, "description": "First N UTF-8 lines. Choose one line selector instead of offset/length."},
+			"tail":   map[string]any{"type": "integer", "minimum": 1, "description": "Last N UTF-8 lines. Exclusive with head, lines and byte ranges."},
+			"lines":  str("Inclusive UTF-8 line range, e.g. 5-10. Exclusive with other selectors and byte ranges."),
 			"offset": num("Byte offset to start from (default 0)"),
 			"length": num("Max bytes to return (default 256KB, max 8MB)"),
 		}, "device", "path")},
@@ -311,6 +315,28 @@ func callTool(ctx context.Context, c *daemonClient, name string, args map[string
 		}
 		if path == "" {
 			return nil, fmt.Errorf("path is required")
+		}
+		for _, mode := range []string{"head", "tail", "lines"} {
+			v, ok := args[mode]
+			if !ok {
+				continue
+			}
+			if len(args) != 3 {
+				return nil, fmt.Errorf("choose one line selector without offset or length")
+			}
+			value := str(mode)
+			if mode != "lines" {
+				raw, err := json.Marshal(v)
+				if err != nil {
+					return nil, err
+				}
+				value = string(raw)
+			}
+			sel, err := lineread.Parse(mode, value)
+			if err != nil {
+				return nil, err
+			}
+			return lineread.Read(ctx, c, dev, path, sel)
 		}
 		q := url.Values{}
 		q.Set("path", path)

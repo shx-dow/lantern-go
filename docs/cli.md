@@ -38,6 +38,7 @@ placeholders with your values. Quote paths containing spaces.
 | `ls [DIR]` or `files [DIR]` | List local shares or a directory. |
 | `ls DEVICE:[DIR]` or `remote-files DEVICE [DIR]` | List a peer's shares or a directory. |
 | `find DEVICE:[DIR] GLOB` | Search readable folders recursively by filename. |
+| `read DEVICE:PATH` | Preview text with `--head N`, `--tail N` or `--lines START-END`. |
 | `get DEVICE:PATH [DEST]` | Download one file to a new path. |
 | `put LOCAL DEVICE:PATH` | Upload a file or directory with the local source first. |
 | `push DEVICE:PATH LOCAL` | Upload with the destination first. |
@@ -68,6 +69,25 @@ Search returns up to 50 paths by default (maximum 200). It visits up to
 or a failed listing returns an error. JSON includes `files` and `truncated`.
 If results may be incomplete, narrow the directory. A listing of 1,000
 entries can hide more names, even with a larger result limit.
+
+### Preview remote text
+
+```sh
+lantern read desktop:app.log --tail 100
+lantern read desktop:main.go --lines 50-120 --json
+lantern read desktop:data.csv --head 20
+```
+
+Choose one selector. Line numbers start at 1 and include both endpoints.
+A final line without a newline counts. A range past the end returns only
+available lines. JSON reports `content`, byte `offset`, byte `length`, total
+file size in bytes (`total`) and whether the selection reaches the end (`eof`).
+
+Lantern reads in 64 KiB blocks from the beginning for head and ranges,
+or from the end for tail. It verifies each block and stops if the reported
+size or modification time changes. A preview can scan up to 8 MiB and
+return up to 256 KiB of UTF-8 text. Use `lantern get` for larger selections
+or binary files.
 
 ## Services and diagnostics
 
