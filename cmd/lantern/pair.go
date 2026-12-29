@@ -23,7 +23,8 @@ lantern pair --check-peer PEER_ID [--verify-read PATH]
 
 Run lantern pair on one device. In a terminal, it prints a command to run
 on the other device. Keep the invitation private. To keep it out of shell
-history, run lantern pair - and paste just the invitation on the next line.
+history, run lantern pair - and paste the invitation at the prompt.
+In a terminal, you can also paste the entire lantern pair command there.
 
 A new pairing lets each device read the other's shared folders. Existing
 permissions stay the same. Pairing never grants write access.
@@ -119,7 +120,11 @@ func runPairWith(ctx context.Context, c *lanternclient.Client, opts cliOptions, 
 	if opts.pairCheckPeer != "" {
 		res, err = existingPairing(c, opts.pairCheckPeer)
 	} else {
-		invitation, err = readPairInvitation(opts.positional[0], in)
+		if interactive && opts.positional[0] == "-" {
+			invitation, err = promptPairInvitation(in, out)
+		} else {
+			invitation, err = readPairInvitation(opts.positional[0], in)
+		}
 		if err == nil {
 			res, err = c.PairRedeem(invitation)
 		}
@@ -196,11 +201,9 @@ func printPairInvitation(out io.Writer, inv lanternclient.PairInvitation) error 
 	_, err := fmt.Fprintf(out, `For a new pairing, each device can read the other's shared folders.
 Pairing never grants write access. Existing permissions stay the same.
 
-Run this command on the other device before the invitation expires:
+On the other device, run lantern pair - first to keep the invitation out
+of shell history. At the prompt, paste this entire line before it expires:
   lantern pair %s
-
-Your shell may save the command in its history. To avoid that, run
-lantern pair - instead and paste only the invitation on the next line.
 `, invitation)
 	return err
 }
@@ -250,7 +253,7 @@ func runInteractivePairRedemption(ctx context.Context, c *lanternclient.Client, 
 		if err := writeLine(out, "%s responded with no shared folders.", name); err != nil {
 			return err
 		}
-		return writeLine(out, "To share a folder, run lantern setup on that device.")
+		return writeLine(out, "To share a folder, run lantern setup on that device. Choose Change shared folders, then follow the restart instructions. You do not need to pair again.")
 	}
 	if err := writeLine(out, "Shared folders on %s:", name); err != nil {
 		return err
@@ -260,13 +263,8 @@ func runInteractivePairRedemption(ctx context.Context, c *lanternclient.Client, 
 			return err
 		}
 	}
-	if command, ok := pairListCommand(peerID); ok {
-		if err := writeLine(out, "List them again with:"); err != nil {
-			return err
-		}
-		return writeLine(out, "%s", command)
-	}
-	return writeLine(out, "Run lantern devices to review the pairing.")
+	// Only interpolate the validated peer ID. Names and paths come from the peer.
+	return writeLine(out, "Find up to five files:\n  lantern find %s: \"*\" --limit 5\nTo preview a text file, use lantern read with the returned path and --head 10.", peerID)
 }
 
 func writePairUnverified(out io.Writer, peerID string) error {
@@ -351,6 +349,25 @@ func redactPairInvitationError(err error, invitation string) error {
 		return cliDisplayError{display: "could not redeem the invitation", cause: err}
 	}
 	return err
+}
+
+// Accept the printed command as data only. Never evaluate shell syntax.
+func promptPairInvitation(in io.Reader, out io.Writer) (string, error) {
+	if err := writeLine(out, "Paste the invitation or the full lantern pair command, then press Enter:"); err != nil {
+		return "", err
+	}
+	line, err := readPairInvitation("-", in)
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 3 && fields[0] == "lantern" && fields[1] == "pair" {
+		line = fields[2]
+	}
+	if !safePairInvitation(line) {
+		return "", errors.New("paste only the invitation or the complete lantern pair command on one line")
+	}
+	return line, nil
 }
 
 func readPairInvitation(arg string, in io.Reader) (string, error) {

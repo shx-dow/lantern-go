@@ -207,9 +207,9 @@ func TestInteractivePairInvitationPrintsCopyableCommandOnce(t *testing.T) {
 		"Keep this one-time invitation private. It expires at " + wantExpiry + ".",
 		"For a new pairing, each device can read the other's shared folders.",
 		"Pairing never grants write access. Existing permissions stay the same.",
-		"Run this command on the other device before the invitation expires:",
+		"On the other device, run lantern pair - first",
+		"At the prompt, paste this entire line before it expires:",
 		"  lantern pair " + d.invitation,
-		"lantern pair - instead and paste only the invitation on the next line.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("interactive invitation is missing %q:\n%s", want, got)
@@ -282,14 +282,15 @@ func TestInteractivePairRedemptionListsReturnedPeerRoots(t *testing.T) {
 		"Checking shared folders...",
 		"Shared folders on x:",
 		"  /home/me/Documents",
-		"List them again with:",
-		"  lantern ls 12D3kooLAPTOP:",
+		"Find up to five files:",
+		`  lantern find 12D3kooLAPTOP: "*" --limit 5`,
+		"lantern read with the returned path and --head 10",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("interactive redemption is missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "lantern ls x:") {
+	if strings.Contains(got, "lantern find x:") {
 		t.Errorf("the command used the device name instead of the peer ID:\n%s", got)
 	}
 	if strings.Contains(got, "remote-files") {
@@ -316,6 +317,7 @@ func TestInteractivePairRedemptionReportsNoSharedFolders(t *testing.T) {
 	for _, want := range []string{
 		"laptop responded with no shared folders.",
 		"To share a folder, run lantern setup on that device.",
+		"You do not need to pair again.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("empty-root output is missing %q:\n%s", want, got)
@@ -420,7 +422,7 @@ func TestInteractivePairRedemptionOmitsUnsafePeerCommand(t *testing.T) {
 	}, strings.NewReader(""), &out, true)
 	got := out.String()
 
-	if strings.Contains(got, "lantern ls") {
+	if strings.Contains(got, "lantern ls") || strings.Contains(got, "lantern find") {
 		t.Errorf("unsafe peer ID became a command:\n%s", got)
 	}
 	if !strings.Contains(got, "Run lantern devices to review the pairing.") {
@@ -449,8 +451,26 @@ func TestInteractivePairRedemptionSanitizesUntrustedText(t *testing.T) {
 	if strings.Contains(got, "bad\x1b") || strings.Contains(got, "\x1b[31msecret") {
 		t.Errorf("untrusted text was printed unchanged:\n%q", got)
 	}
-	if !strings.Contains(got, "  lantern ls 12D3kooLAPTOP:") {
+	if !strings.Contains(got, "  lantern find 12D3kooLAPTOP:") {
 		t.Errorf("sanitized output lost the real peer command:\n%s", got)
+	}
+}
+
+func TestPairPromptAcceptsOnlyInvitationOrPrintedCommand(t *testing.T) {
+	const inv = "lantern-pair1.c2VjcmV0.1760000000"
+	for _, line := range []string{inv, "  lantern pair " + inv + "\r\n"} {
+		var out bytes.Buffer
+		got, err := promptPairInvitation(strings.NewReader(line), &out)
+		if err != nil || got != inv || !strings.Contains(out.String(), "Paste the invitation") || strings.Contains(out.String(), inv) {
+			t.Fatalf("prompt: %q, %v, output %q", got, err, out.String())
+		}
+	}
+	for _, line := range []string{"", "lantern pair", "lantern pair " + inv + " --json", inv + ";echo", "other pair " + inv} {
+		var out bytes.Buffer
+		got, err := promptPairInvitation(strings.NewReader(line), &out)
+		if err == nil || got != "" || strings.Contains(err.Error()+out.String(), inv) {
+			t.Errorf("unsafe or malformed input: %q, %v", got, err)
+		}
 	}
 }
 

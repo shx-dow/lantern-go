@@ -38,7 +38,7 @@ function Header() {
       <a className="brand" href="./"><span className="mark" aria-hidden="true"/>Lantern</a>
       <nav aria-label="Primary">
         <a href="#why">Features</a>
-        <a href="#features">Demo</a>
+        <a href="#features">Demos</a>
         <a href="#how">Quickstart</a>
         <a href="#questions">FAQ</a>
         <a href={docs}>Docs <ArrowUpRight size={13}/></a>
@@ -58,11 +58,11 @@ function DownloadLink() {
 function Hero() {
   return <section className="hero">
     <div className="intro">
-      <h1>Move files.<br/><span>Skip the cloud.</span></h1>
-      <p>Fetch files directly from your paired devices with a terminal command or your AI agent.</p>
+      <h1>Search files<br/><span>across devices.</span></h1>
+      <p>Ask your AI agent to check a log on your workstation, or read it from your terminal. You choose which folders to share.</p>
       <div className="actions">
         <DownloadLink/>
-        <a className="secondary" href="#how"><BookOpen size={18}/> Quickstart</a>
+        <a className="secondary" href="#features"><BookOpen size={18}/> See demos</a>
       </div>
     </div>
     <HeroScene/>
@@ -71,9 +71,9 @@ function Hero() {
 
 const benefits = [
   {
-    title: 'Device to device',
+    title: 'Files on demand',
     Art: DirectScene,
-    body: 'Transfer files directly between your machines. No account or cloud storage required.'
+    body: 'Pair your devices once. Read files directly when you need them, without syncing folders or setting up cloud storage.'
   },
   {
     title: 'Only what you share',
@@ -81,9 +81,9 @@ const benefits = [
     body: 'You choose the folders. Paired devices can read them, but need permission to write.'
   },
   {
-    title: 'Terminal or agent',
+    title: 'Terminal or AI agent',
     Art: AgentScene,
-    body: 'Save a local copy with one command or let your agent read a file in place.'
+    body: 'Use the CLI yourself or connect an AI agent through MCP. Both can search file contents and read just the lines you need.'
   }
 ]
 
@@ -122,15 +122,15 @@ function Command({ children }) {
   </div>
 }
 
-const stages = ['Setup', 'Pair', 'Fetch']
+const stages = ['Setup', 'Pair', 'Read']
 
 function Quickstart() {
   const [stage, setStage] = useState(0)
   return <section id="how" className="section setup">
     <div className="section-grid">
       <div className="section-intro">
-        <h2>Your first transfer</h2>
-        <p>Install Lantern on both devices and keep them online.</p>
+        <h2>Read your first file</h2>
+        <p>Install the same build on both devices. Check that <code>lantern help read</code> works. Start with both online on the same network.</p>
         <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>
       </div>
       <div className="guide">
@@ -146,15 +146,15 @@ function Quickstart() {
         <div key={stage} className="instructions">
           {stage === 0 && <>
             <h3>Laptop</h3>
-            <p>In Bash, Zsh or PowerShell, name this device and share a folder in your home directory.</p>
-            <Command>lantern setup --device-name laptop --shared-dirs "$HOME/Share"</Command>
-            <p>Create a text file at <code>$HOME/Share/notes.md</code> with a short message.</p>
+            <p>Create an empty folder named <code>Share</code> in your home directory. Save “Demo starts at 3 PM.” in <code>notes.md</code> inside that folder.</p>
+            <Command>lantern setup</Command>
+            <p>Enter <code>laptop</code> as the name and <code>~/Share</code> at the folder prompt. Check the full path before confirming. Paired readers can read everything in that folder.</p>
             <h3>Desktop</h3>
-            <p>Start Lantern here without sharing a folder.</p>
+            <p>Enter <code>desktop</code> as the name, then press Enter at the folder prompt to share nothing. Confirm to start Lantern.</p>
             <Command>lantern setup</Command>
             <details>
               <summary>Already configured? <Plus/></summary>
-              <p>Plain setup reuses your settings. Put <code>notes.md</code> in an existing shared folder. To add a folder, update <code>shared_dirs</code> in <code>lanternd.json</code> and restart the daemon. Use your laptop’s actual device name in the fetch command.</p>
+              <p>Run <code>lantern setup</code> to review shared folders. Put <code>notes.md</code> in one of them or choose <strong>Change shared folders</strong> and follow the restart instructions. Use the name shown by <code>lantern devices</code> in the read command.</p>
             </details>
           </>}
           {stage === 1 && <>
@@ -162,15 +162,20 @@ function Quickstart() {
             <p>Generate a single-use invitation and send it privately to your desktop.</p>
             <Command>lantern pair</Command>
             <h3>Desktop</h3>
-            <p>Within ten minutes, run this command. Paste just the invitation into the waiting terminal and press Enter.</p>
+            <p>Run this within ten minutes. At the prompt, paste the full command from the laptop and press Enter. If your build waits silently, paste only the part starting with <code>lantern-pair1.</code> instead.</p>
             <Command>lantern pair -</Command>
-            <p>After pairing, the desktop can read files in the laptop’s shared folder.</p>
+            <p>Check that Lantern lists the laptop’s shared folder. New pairings let both devices read each other’s shared folders.</p>
           </>}
           {stage === 2 && <>
             <h3>Desktop</h3>
-            <p>Run this in the folder where you want to save the file.</p>
-            <Command>lantern get laptop:notes.md</Command>
-            <p>Open <code>notes.md</code> in the current folder to check your message. Lantern won’t overwrite an existing file.</p>
+            <p>Preview the note without saving a copy.</p>
+            <Command>lantern read laptop:notes.md --head 3</Command>
+            <p>If you see “Demo starts at 3 PM.”, you’re connected.</p>
+            <details>
+              <summary>Want a local copy? <Plus/></summary>
+              <Command>lantern get laptop:notes.md</Command>
+              <p>Lantern saves the file in your current folder and won’t overwrite an existing file.</p>
+            </details>
             <details>
               <summary>Laptop unreachable? <Plus/></summary>
               <p>Check that both devices are online, then test the connection from the desktop.</p>
@@ -178,6 +183,8 @@ function Quickstart() {
             </details>
           </>}
         </div>
+        {stage === stages.length - 1 &&
+          <a className="text-link" href={repo + '/blob/main/docs/agents.md'}>Connect your AI agent <ArrowUpRight/></a>}
         {stage < stages.length - 1 &&
           <button className="advance" onClick={() => {
             setStage(stage + 1)
@@ -191,9 +198,10 @@ function Quickstart() {
 const questions = [
   ['Do both devices need to be online?', <>Yes. Lantern connects directly to the other device when you request a file. Nothing waits in cloud storage for a device to come back online.</>],
   ['What can a paired device access?', <>Pairing is read-only by default: each device can read inside the other’s shared folders. To accept uploads, start the receiver with <code>--allow-writes</code> and <code>--writable-dirs</code>, then grant the sender the <code>read-write</code> tier with <code>lantern trust tier &lt;peer&gt; read-write</code>. An optional <code>lantern trust roots &lt;peer&gt; &lt;dirs...&gt;</code> narrows where that sender may write; it never widens the receiver’s <code>--writable-dirs</code>.</>],
-  ['How do I connect my AI agent?', <>With the daemon running and devices paired, run <code>lantern mcp --print-config</code>. Paste the result into your MCP client’s server configuration and restart the client. <a href={repo + '#use-it-from-an-agent'}>Read the agent guide</a>.</>],
+  ['How do I connect my AI agent?', <>Pair your devices, then run <code>lantern connect</code> to see supported clients. For Codex, run <code>lantern connect codex</code>, review the change and restart the client. <a href={repo + '/blob/main/docs/agents.md'}>Read the agent guide</a>.</>],
+  ['Where does the text my agent reads go?', <>Lantern sends it to your MCP client. The client may pass it to a hosted model. Check your client’s data settings before sharing sensitive files.</>],
   ['Can I send a file without pairing?', <>Yes. Run <code>lantern send ./notes.md</code> on the sender. Share the code privately and run <code>lantern receive &lt;share-code&gt;</code> on the other device.</>],
-  ['What if my laptop is unreachable?', <>Check that both devices are online and running Lantern. Run <code>lantern doctor --probe-peers</code> to test connectivity. <a href={repo + '#when-something-is-not-working'}>Troubleshoot a connection</a>.</>]
+  ['What if my laptop is unreachable?', <>Check that both devices are online and running Lantern. Run <code>lantern doctor --probe-peers</code> to test connectivity. <a href={repo + '/blob/main/docs/troubleshooting.md'}>Troubleshoot a connection</a>.</>]
 ]
 
 function Questions() {
@@ -223,7 +231,7 @@ function Closing() {
     <span className="mark closing-mark" aria-hidden="true"/>
     <div>
       <h2 id="download-title">Get Lantern</h2>
-      <p>Available for macOS, Linux and Windows.</p>
+      <p>Pre-alpha for macOS, Linux and Windows. Check <code>lantern help all</code> for commands in your build.</p>
       <div className="actions">
         <DownloadLink/>
         <a className="text-link" href={repo + '#install'}>Installation guide <ArrowUpRight/></a>

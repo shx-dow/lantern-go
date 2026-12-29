@@ -2,7 +2,8 @@
 
 [Install Lantern](installation.md) on both machines and start on the same
 local network. On the laptop, create a folder called `Share` and put
-`notes.md` directly inside it. Use a folder with no other private files.
+`notes.md` directly inside it. Type “Demo starts at 3 PM.” and save the file.
+Use a folder with no other private files.
 
 ## Set up each device
 
@@ -39,17 +40,17 @@ lantern pair
 ```
 
 In a terminal, Lantern prints a command and the invitation's expiry time.
-**Keep the invitation private.** Transfer the command privately to the
-desktop and run it there before it expires. To keep the invitation
-out of shell history, run this on the desktop instead.
+**Keep the invitation private.** On the desktop, run this first to keep
+the invitation out of shell history.
 
 ```sh
 lantern pair -
 ```
 
-Paste only the invitation (the part starting with `lantern-pair1.`) on the
-next line and press Enter. It works once and expires after ten minutes by
-default. Restarting the inviting daemon cancels it.
+At the prompt, paste the full `lantern pair` command from the laptop or just
+the invitation starting with `lantern-pair1.`. Press Enter. When piping input
+or using an older build, supply only the invitation. It works once and
+expires after ten minutes by default. Restarting the inviting daemon cancels it.
 
 A new pairing lets each device read the other's shared folders. Pairing
 never grants write access or changes existing permissions.
@@ -69,11 +70,12 @@ if it differs from `laptop`.
 lantern devices
 lantern ls laptop:
 lantern ls laptop:Share
-lantern get laptop:notes.md
+lantern read laptop:notes.md --head 3
 ```
 
 The first listing shows the shared folders. The second lists the files
-in `Share`. Open the downloaded `notes.md` in your current directory.
+in `Share`. The `read` command should print “Demo starts at 3 PM.”
+To save a copy in your current directory, run `lantern get laptop:notes.md`.
 If it already exists, use `lantern get laptop:notes.md copy.md`.
 
 Run `lantern devices` in a terminal. **Access on this device** shows

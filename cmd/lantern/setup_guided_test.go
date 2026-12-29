@@ -422,6 +422,7 @@ func TestGuidedFirstRunSavesAndStartsTheDaemon(t *testing.T) {
 		"Active device name: "+hostname,
 		"Active shared folders: "+notes+", "+other,
 		"Run lantern pair to connect another device.",
+		"On the other device, run lantern setup, then lantern pair -",
 	)
 	if strings.Index(out, "Setup registers Lantern to start at sign-in") > strings.Index(out, "Save settings and start Lantern?") {
 		t.Errorf("startup notice came after final confirmation:\n%s", out)
@@ -452,6 +453,8 @@ func TestGuidedFirstRunDecliningFoldersSharesNone(t *testing.T) {
 		"Share these folders? [y/N] ",
 		"Saved settings to "+f.configPath+".",
 		"Active shared folders: none",
+		"On the device with your files, run lantern setup",
+		"Here, run lantern pair -",
 	)
 }
 
@@ -1228,7 +1231,7 @@ func TestGuidedRepeatStartsAndChecksActiveSettings(t *testing.T) {
 			return f.status("desk", nil), nil
 		}
 		out := f.runOK("4\n")
-		requireContains(t, out, "Active shared folders: unknown")
+		requireContains(t, out, "Active shared folders: unknown", "Check what this device shares with lantern ls")
 		requireNotContains(t, out, "Active shared folders: none")
 	})
 

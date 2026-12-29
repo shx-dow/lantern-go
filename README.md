@@ -1,16 +1,30 @@
 # Lantern
 
-Copy a file from your laptop to your desktop by name, or ask your AI agent
-to fetch it. Lantern connects your devices directly over libp2p. You don't
-need an account, a cloud drive or a new share code for each read.
+Choose which folders to share across your devices. Search and preview
+files from your terminal or ask your AI agent through MCP. Use the CLI
+to save a verified copy. No Lantern account or cloud drive required.
 
 ```sh
-lantern get laptop:notes.md
+lantern read laptop:notes.md --head 3
 ```
 
 **Pre-alpha.** Alpha builds are experimental and have no compatibility
-guarantee. The [beta support policy](SECURITY.md#beta-support) starts with
-the first published beta.
+guarantee. Check `lantern help all` for the commands available in your build.
+
+## When to use Lantern
+
+After pairing, use a device name and a path inside a shared folder.
+
+| Task | Try it from your terminal |
+| --- | --- |
+| Debug a failed build on your workstation | `lantern grep workstation:logs "build failed" --ignore-case` |
+| Check the latest entries in a laptop log | `lantern read laptop:app.log --tail 20` |
+| Find a report on your desktop and copy the one you need | `lantern find desktop: "*.pdf"` then `lantern get desktop:report.pdf` |
+
+Lantern requests files on demand. Both devices must be online and able to
+reach each other. It doesn't provide a general-purpose VPN or keep folders
+in sync. You can [connect an AI agent](#use-it-from-an-agent) once the
+same commands work in your terminal.
 
 ## Install
 
@@ -29,12 +43,12 @@ Before upgrading, read the [upgrade and rollback steps](SECURITY.md#upgrade-and-
 
 ## Pair two devices, then read a file
 
-Start with two machines on the same network. Both must stay online for the
-copy. This example shares one folder on the laptop and none on the desktop.
+Start with two machines online on the same network. This example shares
+one folder on the laptop and none on the desktop.
 
 **1. Set up both devices.** On the laptop, create a folder called
-`Share` and save a small text file named `notes.md` in it. Run this in a
-terminal on each machine.
+`Share` and save a text file named `notes.md` containing “Demo starts at 3 PM.”
+Keep other files out of this folder. Run this on each machine.
 
 ```sh
 lantern setup
@@ -50,23 +64,25 @@ Review the settings and confirm. Setup starts the background service.
 lantern pair
 ```
 
-**3. On the desktop**, run the command printed by the laptop within ten
-minutes. To keep the invitation out of shell history, use `lantern pair -`
-instead and paste only the part starting with `lantern-pair1.` on the next line.
-Keep the invitation private.
-
-**4. On the desktop**, check the paired name and copy the file.
+**3. On the desktop**, run this within ten minutes.
 
 ```sh
-lantern devices
-lantern ls laptop:
-lantern ls laptop:Share
-lantern get laptop:notes.md
+lantern pair -
 ```
 
-Open `notes.md` in your current directory. Lantern verifies the download
-and refuses to replace an existing file. If the name differs, substitute
-the one shown by `lantern devices`. See the [pairing guide](docs/quickstart.md)
+At the prompt, paste the full `lantern pair` command from the laptop and
+press Enter. If your build waits silently, paste only the invitation
+starting with `lantern-pair1.` instead. Keep it private.
+
+**4. On the desktop**, preview the note.
+
+```sh
+lantern read laptop:notes.md --head 3
+```
+
+If you see “Demo starts at 3 PM.”, the read worked. To save a copy, run
+`lantern get laptop:notes.md`. If the name differs, substitute the one
+shown by `lantern devices`. See the [pairing guide](docs/quickstart.md)
 for existing setups and manual pairing.
 
 ## Common commands
@@ -98,7 +114,12 @@ lantern connect codex
 
 Choose `codex`, `claude`, `cursor` or `opencode`. Review the file and confirm
 the change. For manual configuration or Claude Desktop, run `lantern mcp setup`.
-Start a new session and ask your agent to list the shared folders on `laptop`.
+Start a new session and try this request.
+
+> Use Lantern to check notes.md on my laptop. When does the demo start?
+
+Your MCP client receives the text and may send it to a model provider.
+Check its data settings before sharing sensitive files.
 The [AI agent guide](docs/agents.md) covers verification and SSH onboarding.
 
 ## Permissions
