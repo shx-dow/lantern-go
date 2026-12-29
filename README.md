@@ -5,7 +5,7 @@ Lantern lets you search, preview and copy files from a paired machine
 through your terminal or an MCP client. No Lantern account or cloud drive required.
 
 ```sh
-lantern read laptop:notes.md --head 10
+lantern read laptop:notes.md --head 3
 ```
 
 **Pre-alpha.** Alpha builds are experimental and have no compatibility
@@ -115,8 +115,7 @@ Choose `codex`, `claude`, `cursor` or `opencode`. Review the file and confirm
 the change. For manual configuration or Claude Desktop, run `lantern mcp setup`.
 Start a new session and try this request.
 
-> Use Lantern to read the first ten lines of notes.md on my laptop.
-> Summarize them without saving a copy.
+> Use Lantern to check notes.md on my laptop. When does the demo start?
 
 Your MCP client receives the text and may send it to a model provider.
 Check its data settings before sharing sensitive files.

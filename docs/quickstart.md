@@ -2,7 +2,8 @@
 
 [Install Lantern](installation.md) on both machines and start on the same
 local network. On the laptop, create a folder called `Share` and put
-`notes.md` directly inside it. Use a folder with no other private files.
+`notes.md` directly inside it. Type “Demo starts at 3 PM.” and save the file.
+Use a folder with no other private files.
 
 ## Set up each device
 
@@ -69,13 +70,12 @@ if it differs from `laptop`.
 lantern devices
 lantern ls laptop:
 lantern ls laptop:Share
-lantern read laptop:notes.md --head 10
-lantern get laptop:notes.md
+lantern read laptop:notes.md --head 3
 ```
 
 The first listing shows the shared folders. The second lists the files
-in `Share`. The `read` command previews up to ten lines. Stop there if
-you only need the text. The `get` command saves `notes.md` in your current directory.
+in `Share`. The `read` command should print “Demo starts at 3 PM.”
+To save a copy in your current directory, run `lantern get laptop:notes.md`.
 If it already exists, use `lantern get laptop:notes.md copy.md`.
 
 Run `lantern devices` in a terminal. **Access on this device** shows

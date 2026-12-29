@@ -38,7 +38,7 @@ function Header() {
       <a className="brand" href="./"><span className="mark" aria-hidden="true"/>Lantern</a>
       <nav aria-label="Primary">
         <a href="#why">Features</a>
-        <a href="#features">Demo</a>
+        <a href="#features">Demos</a>
         <a href="#how">Quickstart</a>
         <a href="#questions">FAQ</a>
         <a href={docs}>Docs <ArrowUpRight size={13}/></a>
@@ -62,7 +62,7 @@ function Hero() {
       <p>Ask your AI agent to check a log on your workstation, or read it from your terminal. You choose which folders to share.</p>
       <div className="actions">
         <DownloadLink/>
-        <a className="secondary" href="#how"><BookOpen size={18}/> Quickstart</a>
+        <a className="secondary" href="#features"><BookOpen size={18}/> See demos</a>
       </div>
     </div>
     <HeroScene/>
@@ -183,6 +183,8 @@ function Quickstart() {
             </details>
           </>}
         </div>
+        {stage === stages.length - 1 &&
+          <a className="text-link" href={repo + '/blob/main/docs/agents.md'}>Connect your AI agent <ArrowUpRight/></a>}
         {stage < stages.length - 1 &&
           <button className="advance" onClick={() => {
             setStage(stage + 1)
