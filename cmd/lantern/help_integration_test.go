@@ -61,6 +61,9 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
 
   shared files:
     ls [dir|device:[dir]]        list local or paired device shares
+    find <device>:[dir] <glob>   search by filename
+    grep <device>:[dir] <text>   search file contents
+    read <device>:<path>         preview text with --head, --tail or --lines
     get <device>:<path> [dest]   copy a file from a paired device
     put <local> <device>:<path>  copy a file or directory to a paired device
 
@@ -75,9 +78,9 @@ func TestDefaultHelpIsTheCommonCommandsList(t *testing.T) {
 
 examples:
   lantern ls desktop:
-  lantern ls desktop:projects
+  lantern find desktop: "*.pdf"
+  lantern read desktop:notes.md --head 10
   lantern get desktop:notes.md
-  lantern put ./main.go desktop:projects/main.go
   lantern send ./photo.jpg
 
   lantern help <command>         show usage and options for one command

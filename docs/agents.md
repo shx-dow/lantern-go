@@ -1,7 +1,13 @@
 # Connect an AI agent to Lantern
 
-Run `lantern setup` on the machine where the MCP client runs. For remote
-files, pair the devices and check the name with `lantern devices`.
+Use Lantern’s MCP server to find files by name, search their contents
+and read selected lines on a paired device. For example, ask your agent
+to find a build failure in your workstation’s shared logs and show the
+five lines before it.
+
+[Pair your devices](quickstart.md) and check their names with `lantern devices`.
+Your client can pass tool results to a model provider. Choose shared folders
+and client permissions with that in mind.
 
 ## Connect a client
 

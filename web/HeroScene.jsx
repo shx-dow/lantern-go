@@ -175,7 +175,7 @@ export default function HeroScene() {
       </span>
       <span className="hero-outcome">
         <Check aria-hidden="true"/>
-        <code>wrote notes.md (5 bytes) from laptop</code>
+        <code>wrote notes.md (20 bytes) from laptop</code>
       </span>
     </figcaption>
   </figure>

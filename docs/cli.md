@@ -1,7 +1,10 @@
 # Lantern CLI reference
 
-Use the help from the binary you run. A published build may predate
-`help all`, remote `ls`, `put`, guided setup and pairing, or `mcp setup`.
+Use `find` for filenames, `grep` for text inside files, `read` for a preview
+and `get` for a local copy. Start with the [pairing guide](quickstart.md)
+if your devices haven’t connected yet.
+
+Published builds may predate these commands. Check the help from your binary.
 
 ```sh
 lantern version

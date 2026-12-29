@@ -1,16 +1,30 @@
 # Lantern
 
-Copy a file from your laptop to your desktop by name, or ask your AI agent
-to fetch it. Lantern connects your devices directly over libp2p. You don't
-need an account, a cloud drive or a new share code for each read.
+Give your AI agent access to the files you choose across your devices.
+Lantern lets you search, preview and copy files from a paired machine
+through your terminal or an MCP client. No Lantern account or cloud drive required.
 
 ```sh
-lantern get laptop:notes.md
+lantern read laptop:notes.md --head 10
 ```
 
 **Pre-alpha.** Alpha builds are experimental and have no compatibility
-guarantee. The [beta support policy](SECURITY.md#beta-support) starts with
-the first published beta.
+guarantee. Check `lantern help all` for the commands available in your build.
+
+## When to use Lantern
+
+After pairing, use a device name and a path inside a shared folder.
+
+| Task | Try it from your terminal |
+| --- | --- |
+| Debug a failed build on your workstation | `lantern grep workstation:logs "build failed" --ignore-case` |
+| Check the latest entries in a laptop log | `lantern read laptop:app.log --tail 20` |
+| Find a report on your desktop and copy the one you need | `lantern find desktop: "*.pdf"` then `lantern get desktop:report.pdf` |
+
+Lantern requests files on demand. Both devices must be online and able to
+reach each other. It doesn't provide a general-purpose VPN or keep folders
+in sync. You can [connect an AI agent](#use-it-from-an-agent) once the
+same commands work in your terminal.
 
 ## Install
 
@@ -98,7 +112,13 @@ lantern connect codex
 
 Choose `codex`, `claude`, `cursor` or `opencode`. Review the file and confirm
 the change. For manual configuration or Claude Desktop, run `lantern mcp setup`.
-Start a new session and ask your agent to list the shared folders on `laptop`.
+Start a new session and try this request.
+
+> Use Lantern to read the first ten lines of notes.md on my laptop.
+> Summarize them without saving a copy.
+
+Your MCP client receives the text and may send it to a model provider.
+Check its data settings before sharing sensitive files.
 The [AI agent guide](docs/agents.md) covers verification and SSH onboarding.
 
 ## Permissions

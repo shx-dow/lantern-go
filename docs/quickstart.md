@@ -69,11 +69,13 @@ if it differs from `laptop`.
 lantern devices
 lantern ls laptop:
 lantern ls laptop:Share
+lantern read laptop:notes.md --head 10
 lantern get laptop:notes.md
 ```
 
 The first listing shows the shared folders. The second lists the files
-in `Share`. Open the downloaded `notes.md` in your current directory.
+in `Share`. The `read` command previews up to ten lines. Stop there if
+you only need the text. The `get` command saves `notes.md` in your current directory.
 If it already exists, use `lantern get laptop:notes.md copy.md`.
 
 Run `lantern devices` in a terminal. **Access on this device** shows
