@@ -19,6 +19,7 @@ paths out of version control.
 | [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | Open **Settings → Developer → Edit Config**, save the JSON, then fully quit and reopen the app. |
 | [Codex](https://developers.openai.com/codex/mcp/) | Add or update the TOML section in `~/.codex/config.toml`. Check with `codex mcp list`. |
 | [Cursor](https://cursor.com/guides/coding-agent-mcp) | Use the JSON in `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in one project. Enable Lantern in MCP settings. |
+| OpenCode | Use the [local server example](#opencode) in `opencode.json`. Check with `opencode mcp list`. |
 | Other stdio clients | Use the executable path as the command, `mcp` as the single argument, and the generated environment settings. |
 
 The client launches `lantern mcp` itself. Use `lantern mcp --print-config`
@@ -43,6 +44,59 @@ run `lantern doctor` and try `lantern ls laptop:` with the same daemon settings.
 
 For an unpaired device, use a [share code](transfers.md#share-by-code).
 Keep the code out of agent prompts and logs.
+
+## OpenCode
+
+Run `lantern mcp --print-config`. Copy the generated executable path and
+arguments into a single array under `command`. Copy the generated `env`
+object, if present, into `environment`. For example, a local configuration
+on Windows might contain this entry in `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "lantern": {
+      "type": "local",
+      "command": ["C:\\Tools\\Lantern\\lantern.exe", "mcp"],
+      "environment": {
+        "LANTERN_DAEMON_TOKEN_FILE": "C:\\example\\token"
+      },
+      "enabled": true
+    }
+  }
+}
+```
+
+Replace both example paths with the generated values. Keep any other
+servers under `mcp`. Run `opencode reload`, then `opencode mcp list`.
+If the first list is empty, check again after initialization finishes.
+
+## Client compatibility
+
+Windows observations on 2026-12-29 using Lantern revision `51e0b63`.
+The lab used disposable profiles, an executable path containing spaces,
+two local daemons with separate identities and a temporary shared folder.
+The checks exercised client interfaces directly without a model session.
+
+| Client | Verified | Still to check |
+| --- | --- | --- |
+| Codex CLI 0.180.0 | The app server discovered 18 tools, listed the paired device and roots, read a file and recovered after a daemon restart. | Persistent configuration and a prompted session. The lab used temporary command-line overrides for the generated TOML values. |
+| Claude Code 2.1.355 | `claude mcp get lantern` recognized the project JSON and reported pending approval. | Interactive approval, discovery, reads and recovery. |
+| OpenCode 2.6.7 | The managed service reported a missing token file, then connected with a valid configuration after reload and a second status check. | Calls and recovery. Standalone mode returned an empty list in this trial. |
+| Claude Desktop and Cursor | No live checks on this host. | Registration through recovery on each client. |
+
+To repeat the file checks, pair two disposable profiles and share a folder
+containing `hello.txt` with known text. Connect the client to the reading
+daemon. Use `devices` to get the serving peer ID, then `remote_files` to
+list its roots. Call `read` with that ID as `device` and `hello.txt` as
+`path`. Compare the returned text with the fixture. Request a missing file,
+expect a tool error, then repeat the valid read in the same session.
+
+For the restart check, stop only the disposable reading daemon. Confirm
+`devices` returns a tool error. Restart it with the same profile, API address
+and static peer. Repeat the sequence without restarting the MCP client.
+Codex passed both sequences through its app server. A direct stdio check
+also discovered 18 tools and passed the initial file sequence.
 
 ## Noninteractive setup for agents
 
