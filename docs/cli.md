@@ -61,6 +61,7 @@ before using `--overwrite`.
 | `service install`, `service status`, `service uninstall` | Manage startup at sign-in. |
 | `daemon` | Run the daemon in the foreground. |
 | `identity export`, `identity import` | [Back up or restore identity and pairings](configuration.md#back-up-the-identity). |
+| `connect`, `connect <client>`, `disconnect <client>` | Detect client commands or preview and confirm [MCP registration changes](agents.md#connect-a-client). Append `--dry-run` to preview only. |
 | `mcp setup`, `mcp --print-config`, `mcp` | Print [client instructions](agents.md), emit JSON or serve stdio. |
 
 ## Scripts and daemon selection

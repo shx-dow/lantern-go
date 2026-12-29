@@ -524,6 +524,7 @@ const defaultHelp = `usage: lantern [flags] <command> [args]
     receive <code> [output-dir]  download a share by code
 
   tools:
+    connect <client>             set up an AI client (undo with disconnect)
     mcp                          run the stdio server or see lantern mcp setup
     doctor                       check this device and suggest fixes
 
@@ -564,6 +565,8 @@ const fullHelp = `usage: lantern [--json] [--port N] [--data-dir DIR] [--daemon[
     service install|uninstall|status  run the daemon as an always-on user service
     identity export|import       back up or restore this device's identity and pairings
     daemon                       run the background service (lantern daemon --help)
+    connect <client>             register Lantern with an AI client
+    disconnect <client>          remove Lantern from an AI client
     mcp                          run the stdio server or see lantern mcp setup
     doctor                       diagnose a setup and print the fix for each problem
                                 (lantern doctor --probe-peers for real reachability)

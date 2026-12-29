@@ -34,6 +34,8 @@ type commandSpec struct {
 }
 
 var commands = map[string]commandSpec{
+	"connect":    clientCommand(false),
+	"disconnect": clientCommand(true),
 	"daemon": {usage: daemonapp.Usage, ownHelp: true, run: func(ctx context.Context, args []string) error {
 		return daemonapp.Run(ctx, args, os.Stderr)
 	}},

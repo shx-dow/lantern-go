@@ -1,8 +1,39 @@
 # Connect an AI agent to Lantern
 
 Run `lantern setup` on the machine where the MCP client runs. For remote
-files, pair the devices and check the name with `lantern devices`. Then
-print the setup guide from the Lantern executable you intend to keep.
+files, pair the devices and check the name with `lantern devices`.
+
+## Connect a client
+
+Run `lantern connect` to see which client commands are on your PATH. Choose
+one client and run the command from the project root. Codex settings apply
+to your user account across projects.
+
+| Command | Configuration file |
+| --- | --- |
+| `lantern connect codex` | `~/.codex/config.toml` or `config.toml` under `CODEX_HOME` |
+| `lantern connect claude` | `.mcp.json` for Claude Code |
+| `lantern connect cursor` | `.cursor/mcp.json` |
+| `lantern connect opencode` | `opencode.json` |
+
+Review the path and command before answering yes. Add `--dry-run` after the
+client name to preview without a prompt. Lantern saves the executable and
+local token file paths, so keep machine-specific changes out of Git.
+JSON files are reformatted. Other server entries are preserved.
+
+Lantern checks the saved file. Restart the client, approve the server if
+prompted and try the shared-folder request below to verify live access.
+To remove the entry, run `lantern disconnect codex` or substitute your
+client name. Use the same project, executable and daemon settings. Restart
+the client to close existing sessions. Disconnecting leaves pairings intact.
+
+If the entry differs, the file uses JSON with comments, or the daemon is
+remote, use manual setup. For Codex, automatic removal only applies to
+the block marked by Lantern.
+
+## Manual setup
+
+Print the guide from the Lantern executable you intend to keep.
 
 ```sh
 lantern mcp setup

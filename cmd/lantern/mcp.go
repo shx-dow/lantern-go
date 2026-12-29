@@ -83,14 +83,23 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 		return mcpserver.PrintConfig(stdout, mcpExecutable(), normalizeBaseURL(rawURL), file)
 	}
 
-	base, err := setupDaemonURL(rawURL)
+	cfg, nonLoopback, err := setupClientConfig(rawURL, file)
 	if err != nil {
 		return err
+	}
+	return writeMCPSetupGuide(stdout, cfg, nonLoopback)
+}
+
+func setupClientConfig(rawURL, file string) (mcpserver.ClientConfig, bool, error) {
+	var cfg mcpserver.ClientConfig
+	base, err := setupDaemonURL(rawURL)
+	if err != nil {
+		return cfg, false, err
 	}
 	if trimmed := strings.TrimSpace(file); trimmed != "" {
 		file, err = filepath.Abs(trimmed)
 		if err != nil {
-			return err
+			return cfg, false, err
 		}
 	} else {
 		file = ""
@@ -98,13 +107,10 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout io.Write
 
 	var buf bytes.Buffer
 	if err := mcpserver.PrintConfig(&buf, mcpExecutable(), base, file); err != nil {
-		return err
+		return cfg, false, err
 	}
-	var cfg mcpserver.ClientConfig
-	if err := json.Unmarshal(buf.Bytes(), &cfg); err != nil {
-		return err
-	}
-	return writeMCPSetupGuide(stdout, cfg, !lanternclient.IsLoopbackURL(base))
+	err = json.Unmarshal(buf.Bytes(), &cfg)
+	return cfg, !lanternclient.IsLoopbackURL(base), err
 }
 
 // setupDaemonURL applies the same shorthand normalization as the rest of the
