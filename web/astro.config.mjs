@@ -27,6 +27,11 @@ export default defineConfig({
           label,
           items: Object.entries(items).map(([slug, label]) => ({ slug: 'docs/' + slug, label })),
         })),
+        { label: 'Explore Lantern', items: [
+          { label: 'Use cases', link: '/use-cases/' },
+          { label: 'Changelog', link: '/changelog/' },
+          { label: 'Try the alpha', link: '/alpha/' },
+        ] },
       ],
     }),
   ],

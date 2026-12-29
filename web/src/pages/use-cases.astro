@@ -1,0 +1,60 @@
+---
+import SiteLayout from '../SiteLayout.astro'
+import demos from '../../demos.json'
+
+const examples = {
+  report: {
+    context: 'You remember the month, but the filename escapes you. Search the shared reports folder on your desktop before downloading anything.',
+    href: '/docs/cli/#find-a-remote-file',
+    link: 'Search by filename',
+  },
+  build: {
+    context: 'The build ran on your workstation. Search its shared logs for the error and use the line number to investigate on that machine.',
+    href: '/docs/cli/#search-remote-text',
+    link: 'Search file contents',
+  },
+  note: {
+    context: 'Your meeting notes are on the laptop. Preview the first three lines, then run the second command in an empty folder if you want a local copy.',
+    href: '/docs/transfers/',
+    link: 'Save a verified copy',
+  },
+}
+---
+<SiteLayout title="Use cases — Lantern" description="Find a report, diagnose a failed build and preview a note on another computer. Try each task with Lantern CLI commands or a prompt for an MCP client.">
+  <div class="page-intro">
+    <p class="kicker">Use cases</p>
+    <h1>One task, <span>two computers.</span></h1>
+    <p>Start with two paired devices online. Replace the names and paths in these examples with your own. The results below are samples.</p>
+    <a class="text-link" href="/docs/quickstart/">Pair your devices →</a>
+  </div>
+  {demos.map(({ id, title, prompt, steps }) => {
+    const example = examples[id]
+    return (
+      <section class="page-row" id={id}>
+        <div>
+          <h2>{title}</h2>
+          <p>{example.context}</p>
+          <a class="text-link" href={example.href}>{example.link} →</a>
+        </div>
+        <div class="sample">
+          <p class="kicker">Ask your agent</p>
+          <p>{prompt}</p>
+          <p class="kicker">In the terminal</p>
+          {steps.map(({ command, output }) => (
+            <div class="sample-step">
+              <code>{command}</code>
+              <samp>{output}</samp>
+            </div>
+          ))}
+        </div>
+      </section>
+    )
+  })}
+  <section class="page-row">
+    <h2>Using an AI client?</h2>
+    <div>
+      <p>Check which folders you share first. Your client may pass prompts and file contents to its model provider. Use the CLI to save a local copy.</p>
+      <a class="text-link" href="/docs/agents/">Connect an MCP client →</a>
+    </div>
+  </section>
+</SiteLayout>

@@ -11,7 +11,13 @@ Run `npm run build` to generate the static site in `dist/` and
 `npm run preview` to serve that build locally. Deploy the contents of
 `dist/` at the site root. No application server is required.
 
-Astro assembles the page in `src/pages/index.astro`. The React components
+The homepage, use cases, changelog and alpha trial share `src/SiteLayout.astro`.
+The use cases reuse the CLI examples in `demos.json`. Match the example ID
+to its explanation in `src/pages/use-cases.astro`. When publishing an alpha,
+update the history in `src/pages/changelog.astro` and the trial links in
+`src/pages/alpha.astro`.
+
+Astro assembles the homepage in `src/pages/index.astro`. The React components
 in `src/Sections.jsx` render at build time. The demo and quickstart
 hydrate when they enter the viewport. The theme script reads the saved
 palette before first paint.

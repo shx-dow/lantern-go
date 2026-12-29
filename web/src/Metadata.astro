@@ -13,6 +13,10 @@ const schema = {
     headline: title,
     inLanguage: 'en',
     about: { '@type': 'SoftwareApplication', name: 'Lantern' },
+  } : Astro.url.pathname !== '/' ? {
+    '@type': 'WebPage',
+    name: title,
+    inLanguage: 'en',
   } : {
     '@type': 'SoftwareSourceCode',
     name: 'Lantern',
