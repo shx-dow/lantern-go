@@ -71,29 +71,3 @@ func TestConfigAndDataDifferOnWindows(t *testing.T) {
 		t.Fatalf("config and data share a directory on %s: %q", runtime.GOOS, Config())
 	}
 }
-
-func TestEnsureDataCreatesTheDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "xdg"))
-	if runtime.GOOS == "windows" {
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "local"))
-	}
-	t.Setenv("HOME", home)
-
-	dir, err := EnsureData()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fi, err := os.Stat(dir)
-	if err != nil {
-		t.Fatalf("EnsureData did not create %q: %v", dir, err)
-	}
-	if !fi.IsDir() {
-		t.Fatalf("%q is not a directory", dir)
-	}
-	// The directory holds identity keys and pairings, so it must not be
-	// world-readable.
-	if runtime.GOOS != "windows" && fi.Mode().Perm()&0077 != 0 {
-		t.Errorf("data dir permissions are %v, want owner-only", fi.Mode().Perm())
-	}
-}

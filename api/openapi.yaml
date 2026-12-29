@@ -968,6 +968,12 @@ components:
             Directories paired devices may read, as the daemon resolved them.
             A root that does not exist on disk serves nothing, so `lantern
             doctor` checks each one. Absent from older builds.
+    ObservedPaths:
+      type: array
+      description: Open connections at sampling time. A connection does not identify the path of a particular stream.
+      items:
+        type: string
+        enum: [direct-tcp, direct-quic, circuit, limited-circuit]
     PeerInfo:
       type: object
       required: [id, addrs, connected]
@@ -980,6 +986,8 @@ components:
             type: string
         connected:
           type: boolean
+        observed_paths:
+          $ref: '#/components/schemas/ObservedPaths'
     TrustEntry:
       type: object
       required: [peer_id, added_at]
@@ -1136,12 +1144,14 @@ components:
         online:
           type: boolean
           description: A connection is currently open. Point-in-time; false does not mean the device is down.
+        observed_paths:
+          $ref: '#/components/schemas/ObservedPaths'
         known_addresses:
           type: integer
           description: Cached addresses for this peer. 0 means it must be discovered on the network before use.
         reachable:
           type: boolean
-          description: Present only when the listing was probed. A dial succeeded, so a request would work now.
+          description: Present only when the listing was probed. A successful probe does not guarantee file access.
         error:
           type: string
           description: Present only when probed and the dial failed; why the device could not be reached.

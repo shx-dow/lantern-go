@@ -31,6 +31,7 @@ type ReadResult struct {
 }
 
 const (
+	resolutionTimeout   = 30 * time.Second
 	knownDialTimeout    = 2 * time.Second
 	recoveryDialTimeout = 10 * time.Second
 )
@@ -45,11 +46,34 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 	if err != nil {
 		return peer.AddrInfo{}, fmt.Errorf("invalid peer ID: %w", err)
 	}
-	host := l.node.Host
-	known := host.Peerstore().PeerInfo(id)
-	if host.Network().Connectedness(id) == network.Connected {
-		return known, nil
+	if err := ctx.Err(); err != nil {
+		return peer.AddrInfo{}, err
 	}
+	host := l.node.Host
+	ctx, cancel := context.WithTimeout(ctx, resolutionTimeout)
+	defer cancel()
+	if len(l.directConnections(id)) != 0 {
+		release, err := l.beginValidation(ctx, id)
+		if err != nil {
+			return peer.AddrInfo{}, err
+		}
+		defer release()
+		snapshot := l.connectionSnapshot(id)
+		if l.validatedRecently(id, snapshot) {
+			return host.Peerstore().PeerInfo(id), nil
+		}
+		connected, validated, err := l.recoverStaleConnections(ctx, id)
+		if err != nil {
+			return peer.AddrInfo{}, err
+		}
+		if connected {
+			if validated {
+				l.recordValidation(id, snapshot)
+			}
+			return host.Peerstore().PeerInfo(id), nil
+		}
+	}
+	known := host.Peerstore().PeerInfo(id)
 	if l.knownAddrs != nil {
 		for _, address := range l.knownAddrs(id.String()) {
 			if addr, err := multiaddr.NewMultiaddr(address); err == nil {
@@ -58,53 +82,132 @@ func (l *Lantern) resolvePeer(ctx context.Context, ref string) (peer.AddrInfo, e
 		}
 	}
 
-	var dialErr error
-	var fastDialTimedOut bool
-	if len(known.Addrs) > 0 {
-		if l.pairedLookup == nil {
-			dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			return known, host.Connect(dialCtx, known)
+	var circuits []multiaddr.Multiaddr
+	directOnly := func(info peer.AddrInfo) peer.AddrInfo {
+		direct := peer.AddrInfo{ID: id}
+		for _, addr := range info.Addrs {
+			if isCircuit(addr) {
+				circuits = append(circuits, addr)
+			} else {
+				direct.Addrs = append(direct.Addrs, addr)
+			}
 		}
-		fastCtx, cancel := context.WithTimeout(ctx, knownDialTimeout)
-		dialErr = host.Connect(fastCtx, known)
-		fastDialTimedOut = errors.Is(fastCtx.Err(), context.DeadlineExceeded)
-		cancel()
-		if dialErr == nil {
+		return direct
+	}
+	// Connect also consults the peerstore, so filtering AddrInfo alone
+	// cannot prevent a circuit dial during the direct attempts.
+	dial := func(info peer.AddrInfo, budget time.Duration) error {
+		dialCtx, stop := context.WithTimeout(ctx, budget)
+		defer stop()
+		if len(circuits) != 0 || host.Network().Connectedness(id) == network.Limited {
+			dialCtx = network.WithForceDirectDial(dialCtx, "Lantern payload")
+		}
+		err := host.Connect(dialCtx, info)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if len(l.directConnections(id)) != 0 {
+			l.recordValidation(id, l.connectionSnapshot(id))
+			return nil
+		}
+		if dialCtx.Err() != nil {
+			return dialCtx.Err()
+		}
+		if err == nil {
+			return errors.New("dial completed without a live direct connection")
+		}
+		return err
+	}
+	known = directOnly(known)
+	var dialErr, lookupErr error
+	if len(known.Addrs) != 0 {
+		budget := knownDialTimeout
+		if l.pairedLookup == nil && len(circuits) == 0 && host.Network().Connectedness(id) != network.Limited {
+			budget = resolutionTimeout
+		}
+		if dialErr = dial(known, budget); dialErr == nil {
 			return host.Peerstore().PeerInfo(id), nil
 		}
 	}
 	if ctx.Err() != nil {
 		return peer.AddrInfo{}, ctx.Err()
 	}
-	if l.pairedLookup == nil {
-		return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; pair it, or make sure it is switched on", id)
+	if l.pairedLookup != nil {
+		fresh, err := l.pairedLookup(ctx, id)
+		if ctx.Err() != nil {
+			return peer.AddrInfo{}, ctx.Err()
+		}
+		lookupErr = err
+		if lookupErr == nil && (fresh.ID != id || len(fresh.Addrs) == 0) {
+			lookupErr = errors.New("lookup returned no address for the expected device")
+		}
+		var retry peer.AddrInfo
+		if lookupErr == nil {
+			retry = directOnly(fresh)
+		}
+		if len(retry.Addrs) == 0 && errors.Is(dialErr, context.DeadlineExceeded) {
+			// A slow known route can outlast the fast attempt.
+			retry = known
+		}
+		if len(retry.Addrs) != 0 {
+			if dialErr = dial(retry, recoveryDialTimeout); dialErr == nil {
+				return host.Peerstore().PeerInfo(id), nil
+			}
+		}
 	}
-
-	fresh, lookupErr := l.pairedLookup(ctx, id)
 	if ctx.Err() != nil {
 		return peer.AddrInfo{}, ctx.Err()
 	}
-	if lookupErr == nil && (fresh.ID != id || len(fresh.Addrs) == 0) {
-		lookupErr = errors.New("lookup returned no address for the expected device")
+	if len(l.directConnections(id)) != 0 {
+		return host.Peerstore().PeerInfo(id), nil
 	}
-	if lookupErr != nil && !fastDialTimedOut {
+	if len(circuits) != 0 || len(host.Network().ConnsToPeer(id)) != 0 {
+		return l.awaitDirectUpgrade(ctx, peer.AddrInfo{ID: id, Addrs: circuits})
+	}
+	if lookupErr != nil {
 		if dialErr == nil {
 			return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; address lookup failed: %w", id, lookupErr)
 		}
 		return peer.AddrInfo{}, fmt.Errorf("could not dial known addresses or refresh them for %s: %w", id, errors.Join(dialErr, lookupErr))
 	}
-	if lookupErr != nil {
-		// A healthy but slow route can outlast the fast attempt. Give it
-		// the remaining dial budget even when discovery failed.
-		fresh = known
+	if dialErr != nil {
+		return peer.AddrInfo{}, fmt.Errorf("could not connect to %s: %w", id, dialErr)
 	}
-	retryCtx, cancel := context.WithTimeout(ctx, recoveryDialTimeout)
+	return peer.AddrInfo{}, fmt.Errorf("peer %s is not on this network yet; pair it, or make sure it is switched on", id)
+}
+
+func isCircuit(addr multiaddr.Multiaddr) bool {
+	_, err := addr.ValueForProtocol(multiaddr.P_CIRCUIT)
+	return err == nil
+}
+
+// Allow libp2p hole punching to finish before opening any payload stream.
+func (l *Lantern) awaitDirectUpgrade(ctx context.Context, info peer.AddrInfo) (peer.AddrInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, recoveryDialTimeout)
 	defer cancel()
-	if err := host.Connect(retryCtx, fresh); err != nil {
-		return peer.AddrInfo{}, fmt.Errorf("could not connect to %s after address lookup: %w", id, errors.Join(lookupErr, err))
+	host := l.node.Host
+	if len(host.Network().ConnsToPeer(info.ID)) == 0 {
+		if err := host.Connect(ctx, info); err != nil {
+			return peer.AddrInfo{}, fmt.Errorf("relay coordination with %s failed: %w", info.ID, err)
+		}
 	}
-	return host.Peerstore().PeerInfo(id), nil
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return peer.AddrInfo{}, fmt.Errorf("only a limited relay path to %s; direct upgrade required: %w", info.ID, err)
+		}
+		if len(l.directConnections(info.ID)) != 0 {
+			return host.Peerstore().PeerInfo(info.ID), nil
+		}
+		if len(host.Network().ConnsToPeer(info.ID)) == 0 {
+			return peer.AddrInfo{}, fmt.Errorf("relay connection to %s closed before direct upgrade", info.ID)
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
 }
 
 // ReadRemote pulls offset..offset+length from path on a paired device. A

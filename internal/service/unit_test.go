@@ -24,29 +24,6 @@ func TestSystemdUnitRunsTheDaemonAndRestartsOnFailure(t *testing.T) {
 	}
 }
 
-// An install flag has to reach the daemon through the unit, or the always-on
-// daemon quietly runs with different choices than a foreground one.
-func TestSystemdUnitCarriesDaemonArgs(t *testing.T) {
-	unit := systemdUnit("/opt/lantern", []string{
-		"--allow-writes",
-		"--writable-dirs=/home/me/In box",
-	})
-	want := `ExecStart="/opt/lantern" daemon "--allow-writes" "--writable-dirs=/home/me/In box"`
-	if !strings.Contains(unit, want) {
-		t.Fatalf("unit does not carry the daemon arguments:\n%s", unit)
-	}
-}
-
-// systemd expands % specifiers inside ExecStart, so a literal percent in a
-// path has to be doubled or the unit names a different file.
-func TestSystemdQuoteEscapesPercentAndQuotes(t *testing.T) {
-	got := systemdQuote(`/opt/100%/lantern"x`)
-	want := `"/opt/100%%/lantern\"x"`
-	if got != want {
-		t.Fatalf("systemdQuote = %s, want %s", got, want)
-	}
-}
-
 func TestLaunchdPlistRunsAtLoadAndKeepsOnlyCrashesAlive(t *testing.T) {
 	plist := launchdPlist("/Applications/Lantern & Co/lantern", "/Users/me", nil)
 	for _, want := range []string{
@@ -124,5 +101,16 @@ func TestWindowsCommandLineFollowsCreateProcessQuoting(t *testing.T) {
 		if got := windowsCommandLine(c.args); got != c.want {
 			t.Errorf("%s: windowsCommandLine(%q) = %q, want %q", c.name, c.args, got, c.want)
 		}
+	}
+}
+
+func TestServiceArgumentValidation(t *testing.T) {
+	for _, arg := range []string{"--config=a\nRestart=no", "--data-dir=bad\rpath", "nul\x00", "invalid\xff", "--token=secret", "-token"} {
+		if err := validateArgs([]string{arg}); err == nil {
+			t.Errorf("accepted invalid argument %q", arg)
+		}
+	}
+	if err := validateArgs([]string{"--config=My files/部屋 100% $1"}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -10,10 +10,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // systemdUnitName is the unit's name under the user manager.
 const systemdUnitName = "lanternd.service"
+
+// Tests substitute a private directory for the system-wide user units.
+var systemdUserDir = "/etc/systemd/user"
 
 // unitPath is the systemd user unit for this user. XDG_CONFIG_HOME is
 // honoured because systemd does, so a user with a relocated config directory
@@ -29,10 +33,7 @@ func unitPath() string {
 	return filepath.Join(home, ".config", "systemd", "user", systemdUnitName)
 }
 
-// Install writes the user unit with the operator's daemon arguments, reloads
-// the user manager, and enables and starts the service. It is idempotent: a
-// second install replaces the file and leaves an already-active service
-// running, so changing an argument means simply installing again.
+// Install enables the unit at login and applies its daemon arguments now.
 func Install(ctx context.Context, opts Options) (Status, error) {
 	if err := validateArgs(opts.DaemonArgs); err != nil {
 		return Status{}, err
@@ -44,27 +45,44 @@ func Install(ctx context.Context, opts Options) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	if strings.IndexFunc(exe, unicode.IsControl) >= 0 {
+		return Status{}, errors.New("systemd does not allow control characters in the executable path")
+	}
 	path := unitPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return Status{}, fmt.Errorf("create unit directory: %w", err)
+	body := systemdUnit(exe, opts.DaemonArgs)
+	previous, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Status{}, fmt.Errorf("read unit %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, []byte(systemdUnit(exe, opts.DaemonArgs)), 0o644); err != nil {
-		return Status{}, fmt.Errorf("write unit %s: %w", path, err)
+	existing := err == nil
+	changed := existing && string(previous) != body
+	if !existing || changed {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return Status{}, fmt.Errorf("create unit directory: %w", err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			return Status{}, fmt.Errorf("write unit %s: %w", path, err)
+		}
 	}
-	if out, err := commandRunner(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
-		return Status{}, fmt.Errorf("systemctl --user daemon-reload: %w%s",
-			missingCommand(err, "systemctl", "systemd user services are not available here; run \"lantern daemon\" under your init system instead"),
-			outputSuffix(out))
+	err = systemctl(ctx, "daemon-reload")
+	reloaded := err == nil
+	if reloaded {
+		err = enableUnit(ctx, changed)
 	}
-	// enable --now returns once the start job is accepted, and Type=simple
-	// reports the unit started before the process has proved it can run. A
-	// daemon that immediately exits — another one holds the identity
-	// directory, the port is taken — therefore shows up here as "not running",
-	// not as a failed command. Ask the journal why rather than make the user
-	// guess.
-	if out, err := commandRunner(ctx, "systemctl", "--user", "enable", "--now", systemdUnitName); err != nil {
-		return Status{}, fmt.Errorf("systemctl --user enable --now %s: %w%s", systemdUnitName, err, outputSuffix(out))
+	if err != nil {
+		// Restore the previous definition on disk and in the manager so
+		// a retry still sees the need for a restart.
+		if changed {
+			if restoreErr := os.WriteFile(path, previous, 0o644); restoreErr != nil {
+				return Status{}, errors.Join(err, fmt.Errorf("restore unit %s: %w", path, restoreErr))
+			}
+			if reloaded {
+				err = errors.Join(err, systemctl(ctx, "daemon-reload"))
+			}
+		}
+		return Status{}, err
 	}
+	// Type=simple can report success before the daemon immediately exits.
 	st, err := Inspect(ctx)
 	if err != nil {
 		return st, err
@@ -73,6 +91,28 @@ func Install(ctx context.Context, opts Options) (Status, error) {
 		st.LogTail = journalTail(ctx)
 	}
 	return st, nil
+}
+
+func enableUnit(ctx context.Context, changed bool) error {
+	if !changed {
+		return systemctl(ctx, "enable", "--now", systemdUnitName)
+	}
+	// enable --now leaves an active process using its old arguments.
+	// restart also starts an inactive unit, so only request one start job.
+	if err := systemctl(ctx, "enable", systemdUnitName); err != nil {
+		return err
+	}
+	return systemctl(ctx, "restart", systemdUnitName)
+}
+
+func systemctl(ctx context.Context, args ...string) error {
+	out, err := commandRunner(ctx, "systemctl", append([]string{"--user"}, args...)...)
+	if err != nil {
+		return fmt.Errorf("systemctl --user %s: %w%s", strings.Join(args, " "),
+			missingCommand(err, "systemctl", "systemd user services are not available here; run \"lantern daemon\" under your init system instead"),
+			outputSuffix(out))
+	}
+	return nil
 }
 
 // journalTail returns the user journal's last lines for the unit, or "" when
@@ -92,22 +132,18 @@ func journalTail(ctx context.Context) string {
 // and system-wide user unit directories, which is where a hand-written unit
 // lives, and needs no bus connection.
 func otherRegistrations() []registration {
-	dirs := []string{"/etc/systemd/user"}
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		dirs = append([]string{filepath.Join(x, "systemd", "user")}, dirs...)
-	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append([]string{filepath.Join(home, ".config", "systemd", "user")}, dirs...)
-	}
 	ours := unitPath()
-	seen := make(map[string]bool)
 	var regs []registration
-	for _, dir := range dirs {
-		paths, _ := filepath.Glob(filepath.Join(dir, "*.service"))
-		for _, path := range paths {
-			if path == ours || seen[path] {
+	for _, dir := range []string{filepath.Dir(ours), systemdUserDir} {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".service") {
 				continue
 			}
-			seen[path] = true
+			path := filepath.Join(dir, entry.Name())
+			if path == ours {
+				continue
+			}
 			body, err := os.ReadFile(path)
 			if err != nil {
 				continue
@@ -126,26 +162,43 @@ func otherRegistrations() []registration {
 
 // runsLanternDaemon reports whether a unit's ExecStart names a lantern binary
 // and the daemon subcommand. The executable may carry systemd's command
-// prefixes ("-", "@", "+", "!") and the path may be quoted, including when it
-// contains spaces.
+// prefixes and the path may be quoted, including when it contains spaces.
 func runsLanternDaemon(body string) bool {
+	body = strings.ReplaceAll(body, "\\\n", " ")
 	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "ExecStart=") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "ExecStart" {
 			continue
 		}
-		fields := splitUnitArgs(strings.TrimPrefix(line, "ExecStart="))
+		fields := splitUnitArgs(strings.TrimSpace(value))
 		if len(fields) < 2 {
 			continue
 		}
-		exe := strings.TrimLeft(fields[0], "-+!@")
+		exe := strings.TrimLeft(fields[0], "-+!@:")
 		base := strings.ToLower(filepath.Base(exe))
 		if base != "lantern" && base != "lantern.exe" {
 			continue
 		}
-		for _, f := range fields[1:] {
+		args := fields[1:]
+		if strings.Contains(strings.TrimSuffix(fields[0], exe), "@") {
+			args = args[1:] // explicit argv[0]
+		}
+		for len(args) > 0 {
+			f := args[0]
+			args = args[1:]
 			if f == "daemon" {
 				return true
+			}
+			// Only the command counts, not a later operand like "help daemon".
+			if !strings.HasPrefix(f, "-") {
+				break
+			}
+			if !strings.Contains(f, "=") && len(args) > 0 {
+				switch strings.TrimLeft(f, "-") {
+				case "", "json", "daemon", "probe-peers", "overwrite", "help", "h":
+				default:
+					args = args[1:] // value of a global flag
+				}
 			}
 		}
 	}
@@ -165,6 +218,10 @@ func splitUnitArgs(s string) []string {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		case c == '\\' && i+1 < len(s):
+			i++
+			cur.WriteByte(s[i])
+			inArg = true
 		case quote != 0:
 			if c == quote {
 				quote = 0
@@ -173,10 +230,6 @@ func splitUnitArgs(s string) []string {
 			cur.WriteByte(c)
 		case c == '\'' || c == '"':
 			quote = c
-			inArg = true
-		case c == '\\' && i+1 < len(s):
-			i++
-			cur.WriteByte(s[i])
 			inArg = true
 		case c == ' ' || c == '\t':
 			if inArg {
@@ -195,23 +248,34 @@ func splitUnitArgs(s string) []string {
 	return args
 }
 
+func unitInstalled(path string) (bool, error) {
+	fi, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("read unit %s: %w", path, err)
+	case fi.IsDir():
+		return false, fmt.Errorf("%s is a directory, not a unit file", path)
+	}
+	return true, nil
+}
+
 // Uninstall stops and disables the unit, then removes it. removed reports
-// whether there was a unit to remove; a second uninstall is not an error.
+// whether the file was removed, even if the final reload failed.
 func Uninstall(ctx context.Context) (removed bool, err error) {
 	path := unitPath()
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("read unit %s: %w", path, err)
+	if installed, err := unitInstalled(path); err != nil || !installed {
+		return false, err
 	}
-	// A unit that is not loaded makes disable fail; the file still has to go.
-	_, _ = commandRunner(ctx, "systemctl", "--user", "disable", "--now", systemdUnitName)
+	// Leave the registration available for a retry if the stop failed.
+	if err := systemctl(ctx, "disable", "--now", systemdUnitName); err != nil {
+		return false, err
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("remove unit %s: %w", path, err)
 	}
-	_, _ = commandRunner(ctx, "systemctl", "--user", "daemon-reload")
-	return true, nil
+	return true, systemctl(ctx, "daemon-reload")
 }
 
 // Inspect reports whether the unit exists, whether it is active, and whether
@@ -219,16 +283,14 @@ func Uninstall(ctx context.Context) (removed bool, err error) {
 // loginctl queries.
 func Inspect(ctx context.Context) (Status, error) {
 	st := Status{Supported: true, Platform: "systemd", UnitPath: unitPath()}
-	fi, err := os.Stat(st.UnitPath)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	installed, err := unitInstalled(st.UnitPath)
+	if err != nil {
+		return st, err
+	}
+	if !installed {
 		st.Detail = "no systemd user unit at " + st.UnitPath
 		st.Fix = "lantern service install"
 		return st, nil
-	case err != nil:
-		return st, fmt.Errorf("read unit %s: %w", st.UnitPath, err)
-	case fi.IsDir():
-		return st, fmt.Errorf("%s is a directory, not a unit file", st.UnitPath)
 	}
 	st.Installed = true
 
@@ -244,10 +306,18 @@ func Inspect(ctx context.Context) (Status, error) {
 		if strings.Contains(text, "failed to connect to bus") || strings.Contains(text, "system has not been booted with systemd") {
 			return st, fmt.Errorf("systemd user manager is not available: %s", strings.TrimSpace(string(out)))
 		}
-		// is-active exits non-zero for inactive and failed units. That is an
-		// answer, not a failure to read one.
+		// is-active exits non-zero for known non-running states. Other
+		// failures, including cancellation, cannot establish service state.
+		switch strings.TrimSpace(string(out)) {
+		case "inactive", "failed", "activating", "deactivating", "maintenance", "unknown":
+		default:
+			return st, fmt.Errorf("systemctl --user is-active %s: %w%s", systemdUnitName, err, outputSuffix(out))
+		}
 	}
-	st.Running = strings.TrimSpace(string(out)) == "active"
+	switch strings.TrimSpace(string(out)) {
+	case "active", "reloading", "refreshing":
+		st.Running = true
+	}
 
 	if st.Running {
 		st.Detail = "systemd user unit at " + st.UnitPath + " is active"
@@ -273,14 +343,24 @@ func lingerEnabled(ctx context.Context) (bool, bool) {
 	if err != nil {
 		return false, false
 	}
-	return strings.TrimSpace(string(out)) == "Linger=yes", true
+	switch strings.TrimSpace(string(out)) {
+	case "Linger=yes":
+		return true, true
+	case "Linger=no":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // Start starts the installed registration with its existing daemon arguments.
 func Start(ctx context.Context) error {
-	out, err := commandRunner(ctx, "systemctl", "--user", "enable", "--now", systemdUnitName)
+	installed, err := unitInstalled(unitPath())
 	if err != nil {
-		return fmt.Errorf("start %s: %w%s", systemdUnitName, err, outputSuffix(out))
+		return err
 	}
-	return nil
+	if !installed {
+		return errors.New("no systemd user unit installed; run \"lantern service install\"")
+	}
+	return enableUnit(ctx, false)
 }

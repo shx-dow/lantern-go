@@ -13,7 +13,6 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 )
 
-// fsPair brings up a provider serving root and a requester, trusting it.
 // fsHost starts a bare libp2p host for fs tests. NewNode also brings up
 // mDNS, a DHT, QUIC, and hole punching, none of which the fs protocol uses;
 // paying for that once per test made this package slow enough to time out
@@ -28,7 +27,13 @@ func fsHost(t *testing.T) *Node {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
-	return &Node{Host: h}
+	journal, err := OpenRecoveryJournal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{Host: h}
+	n.SetRecoveryJournal(journal)
+	return n
 }
 
 // fsPair returns a requester and the provider it may talk to, with the

@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
@@ -44,11 +45,44 @@ func homeDir() (string, error) {
 	return home, nil
 }
 
-// Install writes the launch agent with the operator's daemon arguments, boots
-// out any previous copy, and bootstraps the new one so it runs now and at every
-// login.
+func launchdDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
+func launchdTarget() string { return launchdDomain() + "/" + launchdLabel }
+
+func launchctl(ctx context.Context, args ...string) ([]byte, error) {
+	out, err := commandRunner(ctx, "launchctl", args...)
+	if err != nil {
+		return out, fmt.Errorf("launchctl %s: %w%s", args[0],
+			missingCommand(err, "launchctl", "launchd is not available here"), outputSuffix(out))
+	}
+	return out, nil
+}
+
+// Only treat explicit service absence as an already-unloaded agent. A
+// missing GUI domain or a permission failure must reach the caller.
+func agentNotLoaded(out []byte) bool {
+	text := strings.ToLower(string(out))
+	return strings.Contains(text, "could not find service") || strings.Contains(text, "no such process")
+}
+
+func bootout(ctx context.Context) error {
+	out, err := launchctl(ctx, "bootout", launchdTarget())
+	if err != nil && !agentNotLoaded(out) {
+		return err
+	}
+	return nil
+}
+
+// Install replaces the launch agent with the operator's daemon arguments and
+// bootstraps it so it runs now and at every login.
 func Install(ctx context.Context, opts Options) (Status, error) {
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
 	if err := validateArgs(opts.DaemonArgs); err != nil {
+		return Status{}, err
+	}
+	home, err := homeDir()
+	if err != nil {
 		return Status{}, err
 	}
 	if regs := otherRegistrations(); len(regs) > 0 {
@@ -58,28 +92,45 @@ func Install(ctx context.Context, opts Options) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	home, err := homeDir()
+	path := plistPath()
+	installed, err := launchAgentInstalled(path)
 	if err != nil {
 		return Status{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return Status{}, fmt.Errorf("create LaunchAgents directory: %w", err)
 	}
 	if err := os.MkdirAll(logDir(), 0o755); err != nil {
 		return Status{}, fmt.Errorf("create log directory: %w", err)
 	}
-	if err := os.WriteFile(plistPath(), []byte(launchdPlist(exe, home, opts.DaemonArgs)), 0o644); err != nil {
-		return Status{}, fmt.Errorf("write launch agent %s: %w", plistPath(), err)
+	// Prepare the replacement before stopping a working agent. Keep the old
+	// plist intact until launchd has released the label.
+	f, err := os.CreateTemp(filepath.Dir(path), ".lanternd-*")
+	if err != nil {
+		return Status{}, fmt.Errorf("prepare launch agent %s: %w", path, err)
 	}
-
-	uid := strconv.Itoa(os.Getuid())
-	// A previous copy is booted out first so install is idempotent. A failure
-	// here means nothing was loaded, which is the normal first install.
-	_, _ = commandRunner(ctx, "launchctl", "bootout", "gui/"+uid+"/"+launchdLabel)
-	if out, err := commandRunner(ctx, "launchctl", "bootstrap", "gui/"+uid, plistPath()); err != nil {
-		return Status{}, fmt.Errorf("launchctl bootstrap: %w%s",
-			missingCommand(err, "launchctl", "launchd is not available here"),
-			outputSuffix(out))
+	defer os.Remove(f.Name())
+	if err = f.Chmod(0o644); err == nil {
+		_, err = f.WriteString(launchdPlist(exe, home, opts.DaemonArgs))
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return Status{}, fmt.Errorf("write launch agent %s: %w", path, err)
+	}
+	// A first install has no registration to stop. Don't boot out a job
+	// from another location just because it has the same label.
+	if installed {
+		if err := bootout(ctx); err != nil {
+			return Status{}, err
+		}
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return Status{}, fmt.Errorf("replace launch agent %s: %w", path, err)
+	}
+	if _, err := launchctl(ctx, "bootstrap", launchdDomain(), path); err != nil {
+		return Status{}, err
 	}
 	st, err := Inspect(ctx)
 	if err != nil {
@@ -94,99 +145,152 @@ func Install(ctx context.Context, opts Options) (Status, error) {
 // plistLogTail returns the last lines launchd captured on stderr, which is
 // where the daemon's own reason for exiting lands when a start fails.
 func plistLogTail() string {
-	body, err := os.ReadFile(filepath.Join(logDir(), "lanternd.err.log"))
+	f, err := os.Open(filepath.Join(logDir(), "lanternd.err.log"))
 	if err != nil {
 		return ""
 	}
-	const maxBytes = 8 << 10
-	if len(body) > maxBytes {
-		body = body[len(body)-maxBytes:]
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	size := min(info.Size(), 8<<10)
+	body := make([]byte, size)
+	if _, err := f.ReadAt(body, info.Size()-size); err != nil {
+		return ""
 	}
 	return logTail(string(body), 15)
+}
+
+// Tests redirect the system-wide search as well as the user's home.
+var systemLaunchAgentsDir = "/Library/LaunchAgents"
+
+// The suggested commands contain paths and labels from other users' plists.
+func launchdShellArg(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 // otherRegistrations finds launch agents that already run a Lantern daemon.
 // Two loaded agents compete for the identity directory and the port.
 func otherRegistrations() []registration {
-	home, _ := os.UserHomeDir()
-	dirs := []string{"/Library/LaunchAgents"}
-	if home != "" {
-		dirs = append([]string{filepath.Join(home, "Library", "LaunchAgents")}, dirs...)
-	}
 	ours := plistPath()
-	uid := strconv.Itoa(os.Getuid())
-	seen := make(map[string]bool)
 	var regs []registration
-	for _, dir := range dirs {
-		paths, _ := filepath.Glob(filepath.Join(dir, "*.plist"))
-		for _, path := range paths {
-			if path == ours || seen[path] {
+	for _, dir := range []string{filepath.Dir(ours), systemLaunchAgentsDir} {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			path := filepath.Join(dir, entry.Name())
+			if path == ours || entry.IsDir() || !strings.HasSuffix(path, ".plist") {
 				continue
 			}
-			seen[path] = true
 			body, err := os.ReadFile(path)
 			if err != nil {
 				continue
 			}
-			if !plistRunsLanternDaemon(string(body)) {
+			label, runsDaemon := plistRegistration(body)
+			if !runsDaemon && label != launchdLabel {
 				continue
 			}
-			label := plistLabel(string(body))
 			if label == "" {
 				label = strings.TrimSuffix(filepath.Base(path), ".plist")
 			}
 			regs = append(regs, registration{
 				Path:   path,
-				Remove: "launchctl bootout gui/" + uid + "/" + label + " && rm " + path,
+				Remove: "launchctl bootout " + launchdShellArg(launchdDomain()+"/"+label) + " && rm " + launchdShellArg(path),
 			})
 		}
 	}
 	return regs
 }
 
-// plistRunsLanternDaemon is a deliberately loose match: the file names a
-// lantern binary somewhere and has a program argument that is exactly
-// "daemon". Parsing the plist as XML would be stricter, but launchd accepts
-// more than one shape and a false negative here means two daemons start.
-func plistRunsLanternDaemon(body string) bool {
-	lower := strings.ToLower(body)
-	return strings.Contains(lower, "lantern") && strings.Contains(body, "<string>daemon</string>")
+// Read the top-level XML plist dictionary. A label or log path containing
+// "lantern" says nothing about which program receives the "daemon" argument.
+func plistRegistration(body []byte) (label string, runsDaemon bool) {
+	type field struct {
+		Text string   `xml:",chardata"`
+		Args []string `xml:"string"`
+	}
+	var plist struct {
+		Dict struct {
+			Fields []field `xml:",any"`
+		} `xml:"dict"`
+	}
+	if xml.Unmarshal(body, &plist) != nil {
+		return "", false
+	}
+	var program string
+	var args []string
+	fields := plist.Dict.Fields
+	for i := 0; i+1 < len(fields); i += 2 {
+		switch fields[i].Text {
+		case "Label":
+			label = fields[i+1].Text
+		case "Program":
+			program = fields[i+1].Text
+		case "ProgramArguments":
+			args = fields[i+1].Args
+		}
+	}
+	if len(args) < 2 {
+		return label, false
+	}
+	if program == "" {
+		program = args[0]
+	}
+	// A hand-written plist may use env to resolve lantern on PATH.
+	if filepath.Base(program) == "env" && len(args) >= 3 {
+		args = args[1:]
+		program = args[0]
+	}
+	if !strings.EqualFold(filepath.Base(program), "lantern") {
+		return label, false
+	}
+	// Hand-written agents can put global flags before the subcommand.
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			return label, arg == "daemon"
+		}
+		if !strings.Contains(arg, "=") {
+			switch strings.TrimLeft(arg, "-") {
+			case "json", "daemon", "probe-peers":
+			case "h", "help", "":
+				return label, false
+			default:
+				i++ // skip the value of a global flag, e.g. --out daemon
+			}
+		}
+	}
+	return label, false
 }
 
-// plistLabel reads the Label value, which is what launchctl addresses.
-func plistLabel(body string) string {
-	i := strings.Index(body, "<key>Label</key>")
-	if i < 0 {
-		return ""
+func launchAgentInstalled(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	after := body[i+len("<key>Label</key>"):]
-	start := strings.Index(after, "<string>")
-	if start < 0 {
-		return ""
+	if err != nil {
+		return false, fmt.Errorf("read launch agent %s: %w", path, err)
 	}
-	after = after[start+len("<string>"):]
-	end := strings.Index(after, "</string>")
-	if end < 0 {
-		return ""
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("launch agent %s is not a regular file", path)
 	}
-	return strings.TrimSpace(after[:end])
+	return true, nil
 }
 
 // Uninstall boots the agent out and removes the plist. removed reports
 // whether there was a plist to remove.
 func Uninstall(ctx context.Context) (removed bool, err error) {
-	if _, statErr := os.Stat(plistPath()); statErr != nil {
-		if errors.Is(statErr, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("read launch agent %s: %w", plistPath(), statErr)
+	path := plistPath()
+	if installed, err := launchAgentInstalled(path); err != nil || !installed {
+		return false, err
 	}
-	uid := strconv.Itoa(os.Getuid())
 	// Bootout first: removing the file alone would leave the running daemon
 	// orphaned with no way to stop it through launchd.
-	_, _ = commandRunner(ctx, "launchctl", "bootout", "gui/"+uid+"/"+launchdLabel)
-	if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("remove launch agent %s: %w", plistPath(), err)
+	if err := bootout(ctx); err != nil {
+		return false, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("remove launch agent %s: %w", path, err)
 	}
 	return true, nil
 }
@@ -194,52 +298,62 @@ func Uninstall(ctx context.Context) (removed bool, err error) {
 // Inspect reports whether the plist exists and whether launchd says the agent
 // is running.
 func Inspect(ctx context.Context) (Status, error) {
+	st, _, err := inspectLaunchAgent(ctx)
+	return st, err
+}
+
+// Start needs to distinguish a loaded but idle job from an unloaded one.
+func inspectLaunchAgent(ctx context.Context) (Status, bool, error) {
 	st := Status{Supported: true, Platform: "launchd", UnitPath: plistPath()}
-	if _, err := os.Stat(st.UnitPath); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			st.Detail = "no launch agent at " + st.UnitPath
-			st.Fix = "lantern service install"
-			return st, nil
-		}
-		return st, fmt.Errorf("read launch agent %s: %w", st.UnitPath, err)
+	installed, err := launchAgentInstalled(st.UnitPath)
+	if err != nil {
+		return st, false, err
+	}
+	if !installed {
+		st.Detail = "no launch agent at " + st.UnitPath
+		st.Fix = "lantern service install"
+		return st, false, nil
 	}
 	st.Installed = true
 
-	uid := strconv.Itoa(os.Getuid())
-	out, err := commandRunner(ctx, "launchctl", "print", "gui/"+uid+"/"+launchdLabel)
+	out, err := launchctl(ctx, "print", launchdTarget())
 	if err != nil {
-		if missing := missingCommand(err, "launchctl", "launchd is not available here"); missing != err {
-			return st, missing
+		if !agentNotLoaded(out) {
+			return st, false, err
 		}
 		st.Detail = "launch agent at " + st.UnitPath + " is installed but not loaded"
-		st.Fix = "launchctl bootstrap gui/" + uid + " " + st.UnitPath
-		return st, nil
+		st.Fix = "launchctl bootstrap " + launchdDomain() + " " + launchdShellArg(st.UnitPath)
+		return st, false, nil
 	}
 
-	st.Running = strings.Contains(string(out), "state = running")
+	for line := range strings.Lines(string(out)) {
+		if state, ok := strings.CutPrefix(strings.TrimSpace(line), "state = "); ok {
+			st.Running = state == "running"
+			break
+		}
+	}
 	if st.Running {
 		st.Detail = "launch agent at " + st.UnitPath + " is running"
 	} else {
 		st.Detail = "launch agent at " + st.UnitPath + " is installed but not running"
-		st.Fix = "launchctl kickstart gui/" + uid + "/" + launchdLabel
+		st.Fix = "launchctl kickstart " + launchdTarget()
 	}
-	return st, nil
+	return st, true, nil
 }
 
 // Start starts the installed registration with its existing daemon arguments.
 func Start(ctx context.Context) error {
-	domain := "gui/" + strconv.Itoa(os.Getuid())
-	target := domain + "/" + launchdLabel
-	if _, err := commandRunner(ctx, "launchctl", "print", target); err != nil {
-		out, err := commandRunner(ctx, "launchctl", "bootstrap", domain, plistPath())
-		if err != nil {
-			return fmt.Errorf("launchctl bootstrap: %w%s", err, outputSuffix(out))
-		}
-		return nil
+	st, loaded, err := inspectLaunchAgent(ctx)
+	if err != nil || st.Running {
+		return err
 	}
-	out, err := commandRunner(ctx, "launchctl", "kickstart", target)
-	if err != nil {
-		return fmt.Errorf("launchctl kickstart: %w%s", err, outputSuffix(out))
+	if !st.Installed {
+		return errors.New(st.Detail)
 	}
-	return nil
+	if loaded {
+		_, err = launchctl(ctx, "kickstart", launchdTarget())
+	} else {
+		_, err = launchctl(ctx, "bootstrap", launchdDomain(), st.UnitPath)
+	}
+	return err
 }

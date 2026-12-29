@@ -106,6 +106,19 @@ type WritePolicy struct {
 	Roots []string
 	// MaxBytes caps one write. Zero means DefaultMaxWriteBytes.
 	MaxBytes int64
+	// Publish coordinates final placement with permission changes.
+	// Static policies can leave it nil.
+	Publish func(place func() error) error
+	// Journal records directory replacements before the old tree is moved.
+	// When nil, a node's journal is used; directory replacement requires one.
+	Journal *RecoveryJournal
+}
+
+func (p *WritePolicy) publish(place func() error) error {
+	if p.Publish == nil {
+		return place()
+	}
+	return p.Publish(place)
 }
 
 // Write modes for SetWriteAccess.
@@ -171,6 +184,9 @@ func (n *Node) RegisterListHandler() {
 }
 
 func (n *Node) serveList(s network.Stream) {
+	if rejectLimitedPayload(s) {
+		return
+	}
 	defer s.Close()
 	remote := s.Conn().RemotePeer().String()
 
@@ -212,7 +228,7 @@ func (n *Node) ListRemote(ctx context.Context, pi peer.AddrInfo, dir string) ([]
 	if err := n.Host.Connect(ctx, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	s, err := n.Host.NewStream(ctx, pi.ID, ListProtocolID)
+	s, err := n.openPayloadStream(ctx, pi.ID, ListProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}
@@ -240,7 +256,7 @@ func (n *Node) ListRemote(ctx context.Context, pi peer.AddrInfo, dir string) ([]
 
 func listRootsLocal(roots []string, dir string) ([]ListEntry, error) {
 	clean := filepath.Clean(strings.TrimSpace(dir))
-	if clean == "." || clean == "" {
+	if clean == "." {
 		out := make([]ListEntry, 0, len(roots))
 		for _, r := range roots {
 			abs, err := filepath.Abs(r)

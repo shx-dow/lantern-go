@@ -85,6 +85,39 @@ func TestUpdateAddrsDropsLoopback(t *testing.T) {
 	}
 }
 
+// IPv6 loopback and unspecified addresses are just as useless between
+// machines as their IPv4 counterparts, while global IPv6 addresses must be
+// kept for dual-stack peers.
+func TestUpdateAddrsDropsIPv6LoopbackAndUnspecified(t *testing.T) {
+	s, _ := newPairedStore(t, testPeer)
+	addrs := []string{
+		"/ip6/::1/tcp/4001",
+		"/ip6/::1/udp/4001/quic-v1",
+		"/ip6/::/tcp/4001",
+		"/ip6/::/udp/4001/quic-v1",
+		"/ip6/2001:db8::5/tcp/4001",
+		"/ip6/2001:db8::5/udp/4001/quic-v1",
+		"/ip4/127.0.0.1/tcp/4001",
+		"/ip4/0.0.0.0/tcp/4001",
+	}
+	if err := s.UpdateAddrs(testPeer, addrs); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"/ip6/2001:db8::5/tcp/4001":         true,
+		"/ip6/2001:db8::5/udp/4001/quic-v1": true,
+	}
+	got := s.byID[testPeer].Addrs
+	if len(got) != len(want) {
+		t.Fatalf("stored addrs = %v, want %v", got, want)
+	}
+	for _, a := range got {
+		if !want[a] {
+			t.Fatalf("stored addrs = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestUpdateAddrsIsBounded(t *testing.T) {
 	s, _ := newPairedStore(t, testPeer)
 	var many []string

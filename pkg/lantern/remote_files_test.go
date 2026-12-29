@@ -64,3 +64,48 @@ func TestRemoteFilesNoRoute(t *testing.T) {
 		t.Fatalf("expected lookup failure, got %v", err)
 	}
 }
+
+// A static address must keep peer-ID operations usable when paired discovery
+// returns no route. It must not expand the remote device's shared roots.
+func TestStaticPeerRestoresReadWithoutPairedDiscovery(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.txt")
+	outside := filepath.Join(t.TempDir(), "private.txt")
+	for _, name := range []string{path, outside} {
+		if err := os.WriteFile(name, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender := lanterntest.New(t, root)
+	receiver := lanterntest.New(t)
+	unavailable := errors.New("paired discovery unavailable")
+	calls := 0
+	receiver.Lantern.WithPairedLookup(func(context.Context, peer.ID) (peer.AddrInfo, error) {
+		calls++
+		return peer.AddrInfo{}, unavailable
+	})
+	ctx := lanterntest.Ctx(t)
+	if _, err := receiver.Lantern.ReadRemote(ctx, sender.ID, path, 0, 0); !errors.Is(err, unavailable) {
+		t.Fatalf("without address: %v", err)
+	}
+	var static []string
+	for _, addr := range sender.Addrs {
+		static = append(static, addr+"/p2p/"+sender.ID)
+	}
+	if len(receiver.Node.AddStaticPeers(static)) == 0 {
+		t.Fatal("no static addresses accepted")
+	}
+	got, err := receiver.Lantern.ReadRemote(ctx, sender.ID, path, 0, 0)
+	if err != nil || string(got.Data) != "fixture" {
+		t.Fatalf("static read: %v", err)
+	}
+	if _, err := receiver.Lantern.ReadRemote(ctx, sender.ID, outside, 0, 0); err == nil {
+		t.Fatal("read outside shared root succeeded")
+	}
+	if _, err := receiver.Lantern.ReadRemote(ctx, sender.ID, path, 0, 0); err != nil {
+		t.Fatalf("allowed read after denial: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("paired lookups = %d, want only initial failure", calls)
+	}
+}

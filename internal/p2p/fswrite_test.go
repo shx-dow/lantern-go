@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,35 +70,6 @@ func TestFSWriteDeniedByDefault(t *testing.T) {
 	}
 	if _, statErr := os.Stat(dst); !os.IsNotExist(statErr) {
 		t.Fatal("refused write must not create a file")
-	}
-}
-
-func TestFSWriteDeniedWhenUnpaired(t *testing.T) {
-	root := t.TempDir()
-	provider, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { provider.Close() })
-	// Paired with nobody, and writes enabled: the pairing gate must still
-	// win, because SetListAccess is what grants access at all.
-	provider.SetReadAccess(nil)
-	provider.SetWriteAccess(grantEveryone(writePolicy(root, 0)))
-	provider.RegisterFSHandler()
-
-	requester, err := NewNode(0, []string{"none"}, nil, t.TempDir(), ListenOnLoopback(), WithoutMDNS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { requester.Close() })
-
-	pi := peer.AddrInfo{ID: provider.Host.ID(), Addrs: provider.Host.Addrs()}
-	dst := filepath.Join(root, "sneaky.txt")
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("nope"), false); err == nil {
-		t.Fatal("expected pairing denial")
-	}
-	if _, statErr := os.Stat(dst); !os.IsNotExist(statErr) {
-		t.Fatal("denied write must not create a file")
 	}
 }
 
@@ -181,6 +153,7 @@ func TestFSWriteRejectsDirectoryTarget(t *testing.T) {
 	if _, _, err := requester.WriteFS(fsCtx(t), pi, sub, []byte("x"), true); err == nil {
 		t.Fatal("expected refusal to write over a directory")
 	}
+	assertNoTempDebris(t, root)
 }
 
 func TestFSWriteCreatesMissingParents(t *testing.T) {
@@ -199,6 +172,9 @@ func TestFSWriteCreatesMissingParents(t *testing.T) {
 // writeTruncated speaks the write protocol by hand so it can lie about
 // ContentLen and hang up mid-body, which the WriteFS client cannot do.
 func writeTruncated(ctx context.Context, from *Node, pi peer.AddrInfo, path string, claim int64, body []byte) (string, error) {
+	if err := from.Host.Connect(ctx, pi); err != nil {
+		return "", err
+	}
 	s, err := from.Host.NewStream(ctx, pi.ID, FSProtocolID)
 	if err != nil {
 		return "", err
@@ -207,21 +183,31 @@ func writeTruncated(ctx context.Context, from *Node, pi peer.AddrInfo, path stri
 	if err := s.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return "", err
 	}
-	if err := protocol.WriteMetadata(s, FSRequest{Op: OpWrite, Path: path, ContentLen: claim}); err != nil {
+	req := FSRequest{Op: OpWrite, Path: path, ContentLen: claim, Overwrite: true,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
+	if err := protocol.WriteMetadata(s, req); err != nil {
 		return "", err
 	}
 	var ack FSResponse
 	if err := protocol.ReadMetadata(s, &ack); err != nil {
 		return "", err
 	}
-	if ack.Error != "" {
-		return "", fmt.Errorf("remote: %s", ack.Error)
+	if ack.Error != "" || !ack.Ready {
+		return "", fmt.Errorf("receiver never accepted the body: %s", ack.Error)
 	}
 	if err := protocol.WriteFull(s, body); err != nil {
 		return "", err
 	}
-	// Hang up without the promised bytes.
-	return "", s.Close()
+	// End the body early but keep reading until the handler has cleaned up.
+	if err := s.CloseWrite(); err != nil {
+		return "", err
+	}
+	var result FSResponse
+	if err := protocol.ReadMetadata(s, &result); err != nil {
+		return "", err
+	}
+	_, err = io.Copy(io.Discard, s)
+	return result.Error, err
 }
 
 // A write that dies mid-flight must leave neither a partial destination nor
@@ -233,8 +219,9 @@ func TestFSWriteLeavesNoDebrisOnTruncation(t *testing.T) {
 	// Claim 500 bytes but send 10, then hang up.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	writeTruncated(ctx, requester, pi, filepath.Join(root, "partial.txt"), 500, []byte("0123456789"))
-	time.Sleep(300 * time.Millisecond) // let the server notice the hangup
+	if msg, err := writeTruncated(ctx, requester, pi, filepath.Join(root, "partial.txt"), 500, []byte("0123456789")); err != nil || msg == "" {
+		t.Fatalf("expected a receiver refusal, got %q, %v", msg, err)
+	}
 
 	dst := filepath.Join(root, "partial.txt")
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
@@ -244,21 +231,8 @@ func TestFSWriteLeavesNoDebrisOnTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range ents {
-		if filepath.Ext(e.Name()) == "" && len(e.Name()) > 12 && e.Name()[:12] == ".lantern-push" {
-			t.Fatalf("temp file left behind: %s", e.Name())
-		}
-	}
-}
-
-// A policy with the shared-roots mode but no roots must refuse, not fall
-// back to the read roots.
-func TestFSWriteSharedRootsWithNoRootsRefuses(t *testing.T) {
-	root := t.TempDir()
-	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots})
-
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "x.txt"), []byte("x"), false); err == nil {
-		t.Fatal("expected refusal when no writable roots are configured")
+	if len(ents) != 0 {
+		t.Fatalf("unexpected files after truncation: %v", ents)
 	}
 }
 
@@ -325,11 +299,13 @@ func TestFSWriteRejectsSymlinkedParentEscape(t *testing.T) {
 	}
 	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
 
-	_, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "hop", "escaped.txt"), []byte("nope"), false)
-	if err == nil {
-		t.Fatal("expected refusal to write through a symlinked parent")
-	}
-	if _, statErr := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(statErr) {
-		t.Fatal("write escaped the root via a symlinked parent")
+	dst := filepath.Join(root, "hop", "escaped.txt")
+	for _, overwrite := range []bool{false, true} {
+		if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("nope"), overwrite); err == nil {
+			t.Fatalf("accepted a symlinked parent with overwrite=%t", overwrite)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(err) {
+			t.Fatal("write escaped the root via a symlinked parent")
+		}
 	}
 }

@@ -3,6 +3,7 @@ package p2p
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/libp2p/go-libp2p/p2p/discovery/mdns"
 )
@@ -109,5 +110,49 @@ func TestMDNSLifecycle(t *testing.T) {
 		if service.closes != 1 {
 			t.Errorf("service closed %d times", service.closes)
 		}
+	}
+}
+
+func TestMDNSRefresh(t *testing.T) {
+	service := &fakeMDNS{}
+	stubMDNS(t, service)
+	var state mdnsRefresh
+	n := &Node{}
+	now := time.Now()
+	first := []string{"/ip4/192.0.2.2/tcp/4001"}
+	moved := []string{"/ip4/192.0.2.9/tcp/4001"}
+	for _, step := range []struct {
+		after     time.Duration
+		addresses []string
+		want      int
+	}{
+		{0, first, 1},
+		{5 * time.Second, first, 1},
+		{SeenAddressTTL / 2, first, 2},
+		{SeenAddressTTL/2 + 5*time.Second, moved, 3},
+		{SeenAddressTTL/2 + 10*time.Second, moved, 3},
+	} {
+		state.update(n, now.Add(step.after), step.addresses)
+		if service.starts != step.want || service.closes != step.want-1 {
+			t.Fatalf("at %s: %+v", step.after, service)
+		}
+	}
+}
+
+func TestMDNSRefreshRetriesFailedStart(t *testing.T) {
+	service := &fakeMDNS{startErr: errors.New("offline")}
+	stubMDNS(t, service)
+	var state mdnsRefresh
+	n := &Node{}
+	now := time.Now()
+	state.update(n, now, nil)
+	service.startErr = nil
+	state.update(n, now.Add(5*time.Second), nil)
+	if service.starts != 1 || service.closes != 1 || n.mdnsService != nil {
+		t.Fatalf("failed start: %+v", service)
+	}
+	state.update(n, now.Add(30*time.Second), nil)
+	if service.starts != 2 || n.mdnsService != service {
+		t.Fatal("did not restart discovery")
 	}
 }

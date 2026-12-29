@@ -27,7 +27,7 @@ func fakeDaemon() *httptest.Server {
 		write(w, Status{PeerID: "p1", DeviceName: "laptop", LANOnly: true})
 	})
 	mux.HandleFunc("GET /v1/peers", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, map[string]any{"peers": []PeerInfo{{ID: "p9", Connected: true}}})
+		write(w, map[string]any{"peers": []PeerInfo{{ID: "p9", Connected: true, ObservedPaths: []string{"direct-tcp"}}}})
 	})
 	mux.HandleFunc("GET /v1/trust", func(w http.ResponseWriter, _ *http.Request) {
 		write(w, map[string]any{"trusted": []TrustEntry{{PeerID: "p9", Alias: "desk"}}})
@@ -122,7 +122,7 @@ func TestClientRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.DeviceName != "laptop" || len(peers) != 1 || peers[0].ID != "p9" {
+	if st.DeviceName != "laptop" || len(peers) != 1 || peers[0].ID != "p9" || len(peers[0].ObservedPaths) != 1 || peers[0].ObservedPaths[0] != "direct-tcp" {
 		t.Fatalf("bad discover: %+v %+v", st, peers)
 	}
 	trusted, err := c.TrustList()

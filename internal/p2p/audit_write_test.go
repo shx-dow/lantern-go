@@ -11,7 +11,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,76 +178,9 @@ func TestAuditNegativeContentLenRefused(t *testing.T) {
 	}
 }
 
-// ATTACK: symlinks at the destination, at an ancestor, and as the root
-// itself. None may be written through, in either overwrite mode.
-func TestAuditSymlinkRefusalCoversEveryPosition(t *testing.T) {
-	t.Run("destination", func(t *testing.T) {
-		root := t.TempDir()
-		outside := filepath.Join(t.TempDir(), "precious.txt")
-		if err := os.WriteFile(outside, []byte("original"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		link := filepath.Join(root, "link.txt")
-		if err := os.Symlink(outside, link); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		requester, pi := fsPairWith(t, root, writePolicy(root, 0))
-		if _, _, err := requester.WriteFS(fsCtx(t), pi, link, []byte("pwned"), true); err == nil {
-			t.Fatal("write through a destination symlink was accepted")
-		}
-		if got, _ := os.ReadFile(outside); string(got) != "original" {
-			t.Fatalf("symlink target modified: %q", got)
-		}
-	})
-
-	t.Run("ancestor", func(t *testing.T) {
-		root := t.TempDir()
-		outside := t.TempDir()
-		if err := os.Symlink(outside, filepath.Join(root, "hop")); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		requester, pi := fsPairWith(t, root, writePolicy(root, 0))
-		dst := filepath.Join(root, "hop", "escaped.txt")
-		if _, _, err := requester.WriteFS(fsCtx(t), pi, dst, []byte("pwned"), true); err == nil {
-			t.Fatal("write through a symlinked ancestor was accepted")
-		}
-		if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(err) {
-			t.Fatal("write escaped the root via a symlinked ancestor")
-		}
-	})
-
-	t.Run("root-is-symlink", func(t *testing.T) {
-		// The operator points --writable-dirs at a symlink. That is their
-		// deliberate choice, so it must be allowed rather than refused; this
-		// records that the boundary is the resolved root, not the spelling.
-		target := t.TempDir()
-		linkParent := t.TempDir()
-		link := filepath.Join(linkParent, "linked-root")
-		if err := os.Symlink(target, link); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		requester, pi := fsPairWith(t, rootFor(link), writePolicy(link, 0))
-		if _, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(link, "ok.txt"), []byte("x"), false); err != nil {
-			t.Fatalf("a symlinked root is the operator's choice and must work: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(target, "ok.txt")); err != nil {
-			t.Fatalf("write did not land through the symlinked root: %v", err)
-		}
-	})
-}
-
-// rootFor returns a fresh directory suitable for a read root, kept separate
-// so the symlinked-root case does not accidentally share state.
-func rootFor(path string) string { return filepath.Dir(path) }
-
-// ATTACK: hardlink games. A hardlink to a file outside the root is not a
-// symlink, so containment by path cannot catch it; the point of this test is
-// to document the actual behaviour rather than assert a guarantee the
-// filesystem does not offer.
-func TestAuditHardlinkIsNotDetectedAsEscape(t *testing.T) {
-	if os.Getenv("LANTERN_AUDIT_HARDLINK") == "" {
-		t.Skip("set LANTERN_AUDIT_HARDLINK=1 to observe hardlink behaviour")
-	}
+// Overwrite replaces the destination entry. Other names for the original
+// file must continue to refer to its original contents.
+func TestPushOverwritePreservesOtherHardLink(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "precious.txt")
 	if err := os.WriteFile(outside, []byte("original"), 0600); err != nil {
@@ -259,25 +191,14 @@ func TestAuditHardlinkIsNotDetectedAsEscape(t *testing.T) {
 		t.Skipf("hardlinks unavailable: %v", err)
 	}
 	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
-	_, _, err := requester.WriteFS(fsCtx(t), pi, link, []byte("pwned"), true)
-	t.Logf("write through a hardlink: err=%v", err)
-}
-
-// ATTACK: a refusal must not leave debris. Every early-return path in fsWrite
-// has to clean up the temp file it created, or a peer can fill the disk with
-// empty temporaries by opening and abandoning writes.
-func TestAuditRefusalsLeaveNoTempDebris(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "sub"), 0755); err != nil {
+	if _, _, err := requester.WriteFS(fsCtx(t), pi, link, []byte("replacement"), true); err != nil {
 		t.Fatal(err)
 	}
-	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
-
-	// A directory target, refused before any temp file exists.
-	if _, _, err := requester.WriteFS(fsCtx(t), pi, filepath.Join(root, "sub"), []byte("x"), true); err == nil {
-		t.Fatal("directory target must be refused")
+	for path, want := range map[string]string{outside: "original", link: "replacement"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s: got %q, %v, want %q", path, got, err, want)
+		}
 	}
-	assertNoTempDebris(t, root)
 }
 
 // assertNoTempDebris fails if any .lantern-push-* file survives in dir.
@@ -295,9 +216,7 @@ func assertNoTempDebris(t *testing.T, dir string) {
 	}
 }
 
-// ATTACK: a sender that lies about ContentLen and sends fewer bytes must not
-// leave a partial destination or a temp file, and must not be reported as
-// success. The digest of a truncated body must never match the real content.
+// A short overwrite must preserve the old file and allow a fresh retry.
 func TestAuditTruncatedBodyNeverReportedDelivered(t *testing.T) {
 	root := t.TempDir()
 	requester, pi := fsPairWith(t, root, writePolicy(root, 0))
@@ -305,13 +224,20 @@ func TestAuditTruncatedBodyNeverReportedDelivered(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	writeTruncated(ctx, requester, pi, dst, 4096, []byte("only ten b"))
-	time.Sleep(300 * time.Millisecond)
-
-	if _, err := os.Stat(dst); !os.IsNotExist(err) {
-		t.Fatal("a truncated write must not create the destination")
+	writeFile(t, dst, "original")
+	if msg, err := writeTruncated(ctx, requester, pi, dst, 4096, []byte("only ten b")); err != nil || !strings.Contains(msg, "receive content") {
+		t.Fatalf("expected interrupted body refusal, got %q, %v", msg, err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "original" {
+		t.Fatalf("original changed: %q, %v", got, err)
 	}
 	assertNoTempDebris(t, root)
+	if _, _, err := requester.WriteFS(ctx, pi, dst, []byte("retry"), true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "retry" {
+		t.Fatalf("retry: %q, %v", got, err)
+	}
 }
 
 // ATTACK: concurrent pushes to the same destination. Because the write is
@@ -520,9 +446,11 @@ func TestAuditUnpairedPeerCannotProbeWriteConfig(t *testing.T) {
 	if !strings.Contains(err.Error(), "not paired") {
 		t.Fatalf("refusal should be the pairing gate, got: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(root, "probe.txt")); !os.IsNotExist(err) {
+		t.Fatal("denied write must not create a file")
+	}
 	// The write configuration must not be leaked in the refusal.
-	if strings.Contains(err.Error(), "root") && strings.Contains(err.Error(), "limit") {
+	if strings.Contains(err.Error(), "root") || strings.Contains(err.Error(), "limit") {
 		t.Fatalf("refusal leaks write configuration: %v", err)
 	}
-	fmt.Fprint(os.Stderr, "")
 }

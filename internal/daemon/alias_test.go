@@ -51,7 +51,7 @@ func TestLegacyAmbiguousAlias(t *testing.T) {
 				t.Fatalf("%s: %d %s", method, w.Code, w.Body)
 			}
 		}
-		if _, err := s.SetTier(a, string(TierNone)); err != nil {
+		if _, err := s.Patch(a, TrustPatch{Tier: new(string(TierNone))}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.SetAlias(a, "desktop"); err != nil {

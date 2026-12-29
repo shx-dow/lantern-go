@@ -8,7 +8,6 @@
 package daemonapp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -58,6 +57,7 @@ Flags:
   --lan                       LAN-only: no public DHT bootstraps (default true)
   --no-lan                    use the global DHT instead
   --bootstrap string          comma-separated bootstrap multiaddrs
+  --relay-assist              reserve circuits automatically via configured relays
   --relay string              comma-separated static relay multiaddrs
   --peer string               comma-separated full peer multiaddrs (/p2p/<id>)
                               for devices discovery cannot introduce (WSL2,
@@ -75,18 +75,6 @@ const (
 	httpReadHeaderTimeout = 10 * time.Second
 	httpIdleTimeout       = 60 * time.Second
 )
-
-// mdnsFilter swallows the mDNS multicast warning. A node on a busy network
-// can receive stray announcements for other services, and the warning says
-// so every time; it is noise rather than a fault the operator can act on.
-type mdnsFilter struct{ w io.Writer }
-
-func (f mdnsFilter) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("[WARN] mdns:")) {
-		return len(p), nil
-	}
-	return f.w.Write(p)
-}
 
 // Run starts the daemon and blocks until ctx is cancelled, then shuts down
 // gracefully. All failure modes are returned rather than fatal, so a caller
@@ -118,6 +106,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 		deviceName  = fs.String("device-name", "", "human alias for this device (default config device_name or OS hostname)")
 		sharedDirs  = fs.String("shared-dirs", "", "comma-separated dirs exposed via GET /v1/files (default config shared_dirs)")
 		bootstrapF  = fs.String("bootstrap", "", "comma-separated bootstrap multiaddrs (default config bootstrap_peers; 'none' = LAN-only)")
+		relayAssist = fs.Bool("relay-assist", false, "reserve circuits automatically via configured relays")
 		relayF      = fs.String("relay", "", "comma-separated static relay multiaddrs for NAT traversal (default config relay_addrs)")
 		peerF       = fs.String("peer", "", "comma-separated full peer multiaddrs ending in /p2p/<peer-id> (default config peer_addrs)")
 		allowWrite  = fs.Bool("allow-writes", false, "let paired devices write files into shared-dirs (default: this device is read-only)")
@@ -128,7 +117,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 		return err
 	}
 
-	logger := log.New(mdnsFilter{w: stderr}, "", log.LstdFlags)
+	logger := log.New(stderr, "", log.LstdFlags)
 
 	cfgPath := *configPath
 	if cfgPath == "" {
@@ -156,15 +145,6 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 		return err
 	}
 
-	// Resolve the state directory once, here, rather than letting each
-	// call site fall back on its own. Everything below then works on the same
-	// resolved path, and the path can be shown to the operator instead of
-	// being an empty string they have to guess at.
-	//
-	// Empty means default. An explicit ".", though, means this directory:
-	// that was the behaviour before the identity lock existed and it stays,
-	// because silently redirecting an explicit choice to the default
-	// directory loads the wrong identity, or refuses one that used to work.
 	dir = resolveDataDir(dir)
 
 	// Status reports an absolute state directory. A client running from a
@@ -190,6 +170,26 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	}
 	defer releaseLock()
 
+	// The same writable roots are used for startup recovery and for serving
+	// writes below. Reconcile interrupted directory replacements now, while the
+	// state directory is exclusively ours and before the listener, node, or
+	// HTTP API can accept a write.
+	writableRoots := r.SharedDirs
+	if s := strings.TrimSpace(*writableF); s != "" {
+		writableRoots = daemon.SplitCSV(s)
+	}
+	journal, err := p2p.OpenRecoveryJournal(dir)
+	if err != nil {
+		return fmt.Errorf("recovery journal: %w", err)
+	}
+	report, err := journal.Recover(writableRoots)
+	for _, action := range report.Actions {
+		logger.Printf("directory recovery: %s", action.String())
+	}
+	if err != nil {
+		return fmt.Errorf("recover interrupted directory replacements (journal %s): %w", journal.Path(), err)
+	}
+
 	// Bind here, after the identity lock, so a second daemon on the same
 	// state directory is still refused for that reason rather than for the
 	// port the first one happens to hold. Port 0 resolves to the port the
@@ -201,7 +201,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	defer listener.Close()
 	httpAddr := listener.Addr().String()
 
-	ln, err := lantern.New(lantern.Config{LoopbackOnly: localPeers, Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, StaticPeers: r.PeerAddrs})
+	ln, err := lantern.New(lantern.Config{LoopbackOnly: localPeers, Port: port, DataDir: dir, Bootstrap: r.BootstrapPeers, Relay: r.RelayAddrs, RelayAssist: *relayAssist, StaticPeers: r.PeerAddrs})
 	if err != nil {
 		return fmt.Errorf("init p2p: %w", err)
 	}
@@ -254,17 +254,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, localPeers bool) 
 	// The daemon owns both halves of the access decision: the trust store says
 	// what each paired device may do, and these fields say what this device
 	// offers. The transport asks, per request.
-	d.WritableRoots = d.SharedDirs
-	if s := strings.TrimSpace(*writableF); s != "" {
-		d.WritableRoots = daemon.SplitCSV(s)
-	}
+	d.WritableRoots = writableRoots
 	d.WritesEnabled = *allowWrite
 	d.MaxWriteBytes = *maxWriteF
 	d.PairingName = name
+	d.RecoveryJournal = journal
 
 	if node := ln.Node(); node != nil && node.Host != nil {
 		// Reads and writes are gated per peer, not by pairing alone. A device
 		// paired at tier "none" stays paired and gets nothing.
+		node.SetRecoveryJournal(journal)
 		node.SetReadAccess(d.ReadableRootsFor)
 		node.RegisterListHandler()
 		node.RegisterFSHandler()
@@ -493,11 +492,7 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// resolveDataDir maps the --data-dir flag to the directory everything below
-// works on. Empty means the default; everything else -- including ".",
-// which means this directory, as before the identity lock existed -- is
-// used as given, cleaned. Redirecting an explicit choice to the default
-// would load the wrong identity, or refuse one that used to work.
+// Only an empty flag selects the default. An explicit "." selects the current directory.
 func resolveDataDir(dir string) string {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -506,16 +501,7 @@ func resolveDataDir(dir string) string {
 	return filepath.Clean(dir)
 }
 
-// ShellQuote wraps s for pasting into a shell: single quotes on everything, so
-// the sentence survives spaces -- the default macOS data dir contains
-// "Application Support" and would otherwise split into separate arguments.
-// An embedded single quote is doubled for PowerShell (the default shell on
-// Windows, which reads single quotes literally but has no '\' escape) and
-// '\”d for POSIX shells.
-//
-// Sharing produces a nearly identical form on both families; the difference
-// only shows for a quote inside the value, which for a directory name is not
-// a setup this project needs to make pretty, only correct.
+// ShellQuote quotes one argument for PowerShell on Windows or a POSIX shell elsewhere.
 func ShellQuote(s string) string {
 	q := `'`
 	if runtime.GOOS == "windows" {
@@ -670,6 +656,3 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 	})
 	return set
 }
-
-// Stderr is where the daemon writes when it is run as a subcommand.
-var Stderr io.Writer = os.Stderr

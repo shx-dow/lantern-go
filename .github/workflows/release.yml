@@ -226,7 +226,26 @@ jobs:
           base="lantern_${TAG}_${{ matrix.goos }}-${{ matrix.goarch }}"
           cp LICENSE README.md SECURITY.md "$stage/"
           mkdir -p "$stage/docs" "$stage/api"
-          cp docs/daemon-api.md "$stage/docs/"
+          cp docs/daemon-api.md \
+            docs/installation.md \
+            docs/quickstart.md \
+            docs/transfers.md \
+            docs/permissions.md \
+            docs/agents.md \
+            docs/configuration.md \
+            docs/systemd-lifecycle-lab.md \
+            docs/troubleshooting.md \
+            docs/networking.md \
+            docs/cross-network.md \
+            docs/dual-stack.md \
+            docs/discovery-trials.md \
+            docs/connectivity-validation.md \
+            docs/cross-network-lab.md \
+            docs/two-nat-lab.md \
+            docs/interoperability.md \
+            docs/reliability-baseline.md \
+            docs/cli.md \
+            "$stage/docs/"
           cp api/openapi.yaml "$stage/api/"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             (cd dist && zip -q -r "$base.zip" "${{ matrix.goos }}-${{ matrix.goarch }}")
@@ -263,6 +282,9 @@ jobs:
     needs: [verify, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -318,14 +340,46 @@ jobs:
             find "$tmp" -mindepth 1 -maxdepth 1
             exit 1
           fi
-          # The README links to these by relative path. A download that cannot
-          # follow them is not the documentation the repository publishes.
-          for f in README.md LICENSE SECURITY.md docs/daemon-api.md api/openapi.yaml; do
+          # Include the README's direct and transitive documentation links.
+          for f in \
+            README.md LICENSE SECURITY.md api/openapi.yaml \
+            docs/daemon-api.md \
+            docs/installation.md \
+            docs/quickstart.md \
+            docs/transfers.md \
+            docs/permissions.md \
+            docs/agents.md \
+            docs/configuration.md \
+            docs/systemd-lifecycle-lab.md \
+            docs/troubleshooting.md \
+            docs/networking.md \
+            docs/cross-network.md \
+            docs/dual-stack.md \
+            docs/discovery-trials.md \
+            docs/connectivity-validation.md \
+            docs/cross-network-lab.md \
+            docs/two-nat-lab.md \
+            docs/interoperability.md \
+            docs/reliability-baseline.md \
+            docs/cli.md; do
             if [ ! -f "$top/$f" ]; then
               echo "::error::archive is missing $f"
               exit 1
             fi
           done
+          # Check inline Markdown links against the extracted archive.
+          python3 - "$top" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1]).resolve()
+          for doc in root.rglob("*.md"):
+              content = doc.read_text(encoding="utf-8", errors="replace")
+              for link in re.findall(r"\]\(([^:#?\s)]+\.md)(?=[#?)])", content):
+                  target = (doc.parent / link).resolve()
+                  if not target.is_relative_to(root) or not target.is_file():
+                      sys.exit(f"::error::{doc.relative_to(root)} links to missing archive file {link}")
+          PY
           bin="$(find "$tmp" -type f -name lantern -print -quit)"
           if [ -z "$bin" ]; then
             echo "::error::linux-amd64 archive contains no lantern binary"
@@ -346,6 +400,36 @@ jobs:
             exit 1
           fi
           echo "artifact smoke test passed for $TAG at $COMMIT, built $build_date"
+
+      - name: Package and verify distribution files
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/package-release.sh "$TAG"
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          mkdir -p "$root/var/lib/dpkg"
+          touch "$root/var/lib/dpkg/status"
+          pkg=(dpkg --root="$root" --log="$root/dpkg.log" --force-not-root)
+          "${pkg[@]}" --install "dist/lantern_${TAG}_linux-amd64.deb"
+          "$root/usr/bin/lantern" version
+          "${pkg[@]}" --remove lantern-go
+          test ! -e "$root/usr/bin/lantern"
+          cd dist
+          ruby -c lantern-go.rb
+          sha256sum ./*.deb ./lantern-go.rb ./shx-dow.Lantern-*.yaml >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distribution
+          path: |
+            dist/*.deb
+            dist/lantern-go.rb
+            dist/shx-dow.Lantern-*.yaml
+            dist/SHA256SUMS
+          if-no-files-found: error
 
   # The only job with a write token. It is skipped unless the verify job said
   # publish=true, which for a dispatch means dry_run was explicitly false and
@@ -379,13 +463,12 @@ jobs:
           fi
           echo "publish requested for $TAG"
 
-      - name: Checksums
+      - name: Verify release checksums
         run: |
           set -euo pipefail
           cd dist
           ls -l
-          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Create release
         env:
@@ -415,7 +498,7 @@ jobs:
           # ever lands there the glob hands gh a directory to upload. Caught by
           # running the extracted steps with the staging directories still
           # present -- which is exactly what dist/* picked up.
-          assets=(dist/*.tar.gz dist/*.zip dist/SHA256SUMS)
+          assets=(dist/*.tar.gz dist/*.zip dist/*.deb dist/lantern-go.rb dist/shx-dow.Lantern-*.yaml dist/SHA256SUMS)
           for a in "${assets[@]}"; do
             if [ ! -f "$a" ]; then
               echo "::error::missing release asset $a"

@@ -26,8 +26,8 @@ import (
 	"github.com/shx-dow/lantern-go/internal/protocol"
 )
 
-// withShareHandshakeTimeout shortens the package setting for one test. No test
-// in this package calls t.Parallel, so the global is safe to move.
+// withShareHandshakeTimeout shortens the package setting for one test. Callers
+// must remain sequential because this setting is shared.
 func withShareHandshakeTimeout(t *testing.T, d time.Duration) {
 	t.Helper()
 	old := shareHandshakeTimeout

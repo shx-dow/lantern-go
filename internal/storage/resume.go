@@ -17,15 +17,11 @@ type ResumeState struct {
 	Offset   int64  `json:"offset"`
 }
 
-// Permissions: resume state and advertisements hold transfer codes, which
-// are the capability to fetch the file, so they are owner-only. Data
-// directories and received files stay world-readable to match umask
-// expectations for shared downloads.
+// Resume state and advertisements contain transfer codes and must stay private.
 const (
 	PrivateFilePerm = 0600
 	PublicFilePerm  = 0644
 	PrivateDirPerm  = 0700
-	PublicDirPerm   = 0755
 )
 
 // CheckFileName rejects empty names, dot entries, and anything with a

@@ -266,6 +266,9 @@ func (n *Node) RegisterFSHandler() {
 }
 
 func (n *Node) serveFS(raw network.Stream) {
+	if rejectLimitedPayload(raw) {
+		return
+	}
 	defer raw.Close()
 	remote := raw.Conn().RemotePeer().String()
 
@@ -416,7 +419,7 @@ func (n *Node) ResolveShare(ctx context.Context, pi peer.AddrInfo, code string) 
 	if err := n.Host.Connect(ctx, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	s, err := n.Host.NewStream(ctx, pi.ID, FSProtocolID)
+	s, err := n.openPayloadStream(ctx, pi.ID, FSProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}
@@ -836,6 +839,18 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		_ = protocol.WriteMetadata(s, fail(msg))
 	}
 
+	policy := *pol
+	if policy.Journal == nil {
+		policy.Journal = n.RecoveryJournal()
+	}
+	pol = &policy
+	if pol.Journal != nil {
+		if _, err := pol.Journal.Recover(nil); err != nil {
+			reject(fmt.Sprintf("directory recovery needs attention before new writes: %v", err))
+			return
+		}
+	}
+
 	// Windows resolves device names, treats ':' as the start of a stream, and
 	// strips trailing dots and spaces, so a peer-supplied name can land
 	// somewhere other than it says. Refuse on the platform that does that; the
@@ -999,7 +1014,7 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		// had landed was answered with a failure, and a retry then met
 		// "destination exists".
 		var entries []FSEntry
-		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, func(listed []FSEntry) error {
+		_, err := expandArchive(tmpPath, resolved, perm, req.Overwrite, pol, func(listed []FSEntry) error {
 			entries = listed
 			return nil
 		})
@@ -1014,20 +1029,21 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
-	if req.Overwrite {
-		if err := os.Rename(tmpPath, resolved); err != nil {
-			_ = protocol.WriteMetadata(s, fail(err.Error()))
-			return
+	err = pol.publish(func() error {
+		if req.Overwrite {
+			return os.Rename(tmpPath, resolved)
 		}
-		renamed = true
-	} else if err := storage.PublishFileIfAbsent(tmpPath, resolved); err != nil {
-		if errors.Is(err, os.ErrExist) {
+		return storage.PublishFileIfAbsent(tmpPath, resolved)
+	})
+	if err != nil {
+		if !req.Overwrite && errors.Is(err, os.ErrExist) {
 			reject("destination exists; set overwrite to replace it")
 		} else {
 			reject(err.Error())
 		}
 		return
 	}
+	renamed = req.Overwrite
 	fi, err := os.Stat(resolved)
 	if err != nil {
 		_ = protocol.WriteMetadata(s, fail(err.Error()))
@@ -1102,6 +1118,32 @@ var afterReadHash = func(string) {}
 // overwrite:false write has to survive. Nothing sets it outside tests.
 var beforePlace = func(string) {}
 
+// Isolated subprocess tests interrupt the final move after backup.
+var publishExpandedTree = storage.PublishDirIfAbsent
+
+// UnpackZip flushes each file. Flush directories from the leaves up so
+// their entries are durable before publishing the root or recording its ID.
+func syncStagedDirectories(stage string) error {
+	var dirs []string
+	if err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := storage.SyncDirectory(dirs[i]); err != nil {
+			return err
+		}
+	}
+	return storage.SyncDirectory(filepath.Dir(stage))
+}
+
 // expandArchive expands the verified archive at zipPath into the directory
 // dest, and returns what landed.
 //
@@ -1115,7 +1157,7 @@ var beforePlace = func(string) {}
 // touched. A caller that has to answer with that listing uses it to prove the
 // answer can be sent, so a reply that does not fit fails while nothing has
 // been placed.
-func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validateReceipt func([]FSEntry) error) ([]FSEntry, error) {
+func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *WritePolicy, validateReceipt func([]FSEntry) error) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
 	before, err := os.Lstat(dest)
@@ -1145,7 +1187,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 		before = opened
 	}
 
-	stage, err := os.MkdirTemp(dir, ".lantern-unpack-*")
+	stage, err := os.MkdirTemp(dir, replacementStagePrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("stage expansion: %w", err)
 	}
@@ -1176,56 +1218,146 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, validat
 	if err := validateReceipt(entries); err != nil {
 		return nil, err
 	}
+	if err := syncStagedDirectories(stage); err != nil {
+		return nil, fmt.Errorf("sync expanded tree: %w", err)
+	}
 
-	current, err := os.Lstat(dest)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
-		return nil, fmt.Errorf("destination %s changed while the push was staged; retry", dest)
-	}
-	var replaced string
-	if before != nil {
-		replaced, err = os.MkdirTemp(dir, ".lantern-replaced-*")
+	err = pol.publish(func() error {
+		replacementMu.Lock()
+		defer replacementMu.Unlock()
+
+		current, err := os.Lstat(dest)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if (before == nil) != (current == nil) || (before != nil && !os.SameFile(before, current)) {
+			return fmt.Errorf("destination %s changed while the push was staged; retry", dest)
+		}
+		if before == nil {
+			if err := publishExpandedTree(stage, dest); err != nil {
+				return fmt.Errorf("place expanded tree: %w", err)
+			}
+			done = true
+			return storage.SyncDirectory(dir)
+		}
+
+		journal := pol.Journal
+		if journal == nil {
+			return fmt.Errorf("cannot replace directory %s: no recovery journal is configured", dest)
+		}
+		replaced, err := os.MkdirTemp(dir, replacementBackupPrefix+"*")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := os.Remove(replaced); err != nil {
-			return nil, err
+			return err
 		}
+
+		original, err := identifyTree(dest)
+		if err != nil {
+			return fmt.Errorf("identify destination before replacement: %w", err)
+		}
+		afterOriginal, err := os.Lstat(dest)
+		if err != nil {
+			return fmt.Errorf("destination %s changed while replacement was prepared: %w", dest, err)
+		}
+		if !afterOriginal.IsDir() || !os.SameFile(before, afterOriginal) {
+			return fmt.Errorf("destination %s changed while replacement was prepared; retry", dest)
+		}
+		staged, err := identifyTree(stage)
+		if err != nil {
+			return fmt.Errorf("identify staged tree: %w", err)
+		}
+		roots, err := normalizeRecoveryRoots(pol.Roots)
+		if err != nil {
+			return err
+		}
+		id, err := journal.record(recoveryEntry{
+			Dest:     dest,
+			Backup:   replaced,
+			Stage:    stage,
+			Roots:    roots,
+			Original: original,
+			Staged:   staged,
+		})
+		if err != nil {
+			return fmt.Errorf("record directory replacement: %w", err)
+		}
+
 		if err := storage.PublishDirIfAbsent(dest, replaced); err != nil {
-			return nil, fmt.Errorf("replace destination: %w", err)
+			if forgetErr := journal.forget(id); forgetErr != nil {
+				return fmt.Errorf("replace destination: %w; recovery journal %s could not be updated: %v", err, journal.Path(), forgetErr)
+			}
+			return fmt.Errorf("replace destination: %w", err)
 		}
 		// A writer can swap the destination between Lstat and Rename.
 		// Check the object actually moved before allowing its removal.
-		moved, err := os.Lstat(replaced)
-		if err != nil || !os.SameFile(before, moved) {
-			return nil, restoreExpandedTree(dest, replaced, fmt.Errorf("destination %s changed during replacement; retry", dest))
+		moved, movedErr := os.Lstat(replaced)
+		if movedErr != nil || !os.SameFile(before, moved) {
+			cause := fmt.Errorf("destination %s changed during replacement; retry", dest)
+			if movedErr != nil {
+				cause = fmt.Errorf("destination %s changed during replacement; retry: %v", dest, movedErr)
+			}
+			if restoreErr := storage.PublishDirIfAbsent(replaced, dest); restoreErr != nil {
+				return fmt.Errorf("%w; the previous tree remains at %s: %v; recovery journal %s retained", cause, replaced, restoreErr, journal.Path())
+			}
+			if forgetErr := journal.forget(id); forgetErr != nil {
+				return fmt.Errorf("%w; restored the displaced tree but recovery journal %s could not be updated: %v", cause, journal.Path(), forgetErr)
+			}
+			return cause
 		}
-	}
+		if err := requireTreeIdentity(replaced, original); err != nil {
+			return fmt.Errorf("previous tree at %s changed after being moved aside: %w; recovery journal %s retained", replaced, err, journal.Path())
+		}
 
-	if err := storage.PublishDirIfAbsent(stage, dest); err != nil {
-		err = fmt.Errorf("place expanded tree: %w", err)
-		if replaced != "" {
-			err = restoreExpandedTree(dest, replaced, err)
+		restoreOriginal := func(cause error) error {
+			if err := storage.PublishDirIfAbsent(replaced, dest); err != nil {
+				return fmt.Errorf("%w; the previous tree remains at %s: %v; recovery journal %s retained", cause, replaced, err, journal.Path())
+			}
+			if err := requireTreeIdentity(dest, original); err != nil {
+				return fmt.Errorf("%w; restored original at %s could not be verified: %v; recovery journal %s retained", cause, dest, err, journal.Path())
+			}
+			if err := journal.forget(id); err != nil {
+				return fmt.Errorf("%w; original tree was restored but recovery journal %s could not be updated: %v", cause, journal.Path(), err)
+			}
+			return cause
 		}
+
+		if err := journal.syncDir(dir); err != nil {
+			return restoreOriginal(fmt.Errorf("sync original backup: %w", err))
+		}
+		if err := publishExpandedTree(stage, dest); err != nil {
+			return restoreOriginal(fmt.Errorf("place expanded tree: %w", err))
+		}
+		done = true
+		if err := journal.syncDir(dir); err != nil {
+			return fmt.Errorf("sync replacement at %s: %w; backup and journal retained", dest, err)
+		}
+
+		if err := requireTreeIdentity(dest, staged); err != nil {
+			return fmt.Errorf("published tree at %s changed while it was placed: %w; previous tree remains at %s; recovery journal %s retained",
+				dest, err, replaced, journal.Path())
+		}
+		if err := requireTreeIdentity(replaced, original); err != nil {
+			return fmt.Errorf("previous tree at %s changed before cleanup: %w; recovery journal %s retained",
+				replaced, err, journal.Path())
+		}
+		if err := os.RemoveAll(replaced); err != nil {
+			return fmt.Errorf("completed replacement at %s but the previous tree %s could not be removed: %w; recovery journal %s retained",
+				dest, replaced, err, journal.Path())
+		}
+		if err := journal.forget(id); err != nil {
+			return fmt.Errorf("directory replacement at %s completed but recovery journal %s could not be updated: %w",
+				dest, journal.Path(), err)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	done = true
-	if replaced != "" {
-		_ = os.Chmod(replaced, perm.dir)
-		_ = os.RemoveAll(replaced)
-	}
 
 	return entries, nil
-}
-
-// restoreExpandedTree keeps the backup if the destination is occupied.
-func restoreExpandedTree(dest, backup string, cause error) error {
-	if err := storage.PublishDirIfAbsent(backup, dest); err != nil {
-		return fmt.Errorf("%w; the previous tree remains at %s: %v", cause, backup, err)
-	}
-	return cause
 }
 
 // listTree describes the tree under root, relative to it. It is a variable so a
@@ -1401,7 +1533,7 @@ func readReceipt(s io.Reader) (FSResponse, error) {
 		}
 		var frame FSResponse
 		if err := protocol.ReadMetadata(s, &frame); err != nil {
-			return all, fmt.Errorf("read response: %w", err)
+			return all, fmt.Errorf("push unconfirmed. The receiver may have saved the data. Check the destination before retrying. Could not read the full receipt: %w", err)
 		}
 		if frame.Error != "" {
 			return all, fmt.Errorf("remote: %s", frame.Error)
@@ -1426,7 +1558,7 @@ func (n *Node) openFSStream(ctx context.Context, pi peer.AddrInfo) (network.Stre
 	if err := n.Host.Connect(setup, pi); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	stream, err := n.Host.NewStream(setup, pi.ID, FSProtocolID)
+	stream, err := n.openPayloadStream(setup, pi.ID, FSProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -18,7 +19,9 @@ const launchdLabel = "com.lantern.lanternd"
 // extra arguments. A user unit (not a system one) is deliberate: it runs as the
 // user who owns the identity and the shared roots, and needs no elevation.
 func systemdUnit(exe string, args []string) string {
-	execStart := systemdQuote(exe) + " daemon"
+	// The executable path is looked up literally, before environment
+	// expansion of arguments. Doubling a dollar there changes the filename.
+	execStart := systemdWord(exe) + " daemon"
 	for _, a := range args {
 		execStart += " " + systemdQuote(a)
 	}
@@ -36,15 +39,14 @@ WantedBy=default.target
 `
 }
 
-// systemdQuote quotes one ExecStart argument for systemd. systemd expands
-// "%" specifiers even inside quotes, so a literal percent is doubled; a
-// backslash and a double quote are escaped so a path containing either still
-// names one argument.
+// systemdWord uses systemd's C-style escapes and protects literal specifiers.
+func systemdWord(s string) string {
+	return strconv.Quote(strings.ReplaceAll(s, "%", "%%"))
+}
+
+// systemd expands environment variables even inside quoted arguments.
 func systemdQuote(s string) string {
-	s = strings.ReplaceAll(s, "%", "%%")
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return `"` + s + `"`
+	return systemdWord(strings.ReplaceAll(s, "$", "$$"))
 }
 
 // launchdPlist returns the launch agent that runs the daemon at login and

@@ -158,16 +158,22 @@ func extractEntry(f *zip.File, target string, perm ExtractPerm) error {
 		_ = os.Remove(target)
 		return err
 	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(target)
-		return err
-	}
 	// Honour the executable bit the archive recorded, but only the owner's,
 	// and only as an addition. Taking the recorded mode wholesale would let a
 	// peer hand itself a world-writable script; taking nothing would quietly
 	// strip the bit off a script the owner meant to run.
 	if f.Mode().Perm()&0o100 != 0 {
-		_ = os.Chmod(target, perm.File|0o100)
+		_ = out.Chmod(perm.File | 0o100)
+	}
+	// A directory rename alone cannot make its children's bytes durable.
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(target)
+		return fmt.Errorf("sync extracted file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(target)
+		return err
 	}
 	return nil
 }

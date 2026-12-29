@@ -1,6 +1,8 @@
 package doctor
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -22,6 +24,19 @@ func init() {
 			return nil, errors.New("live multicast disabled for this test run")
 		}
 	}
+}
+
+func TestCanceledDiagnosticsSkipHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request after cancellation: %s", r.URL)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client := lanternclient.New(srv.URL, "tok")
+	Run(ctx, client, Options{ConfigPath: filepath.Join(t.TempDir(), "config.json")})
+	checkDevices(ctx, client, true)
 }
 
 // stubDaemon serves the subset of the v1 API doctor reads, so the checks can
@@ -532,8 +547,6 @@ func TestRunDoesNotOfferATokenFixWithoutADaemon(t *testing.T) {
 	}
 }
 
-// osStat is only exercised for its not-exist path in these tests; this keeps
-// the real implementation honest if it is ever called against a real path.
 func TestOsStatReportsRealDirectories(t *testing.T) {
 	dir := t.TempDir()
 	ok, err := osStat(dir)
@@ -691,7 +704,8 @@ func TestCheckConfigAcceptsAValidFile(t *testing.T) {
 
 func TestCheckConfigNamesAMalformedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
-	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+	original := []byte("{nope")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := checkConfig(path)
@@ -701,8 +715,16 @@ func TestCheckConfigNamesAMalformedFile(t *testing.T) {
 	if !strings.Contains(c.Detail, path) {
 		t.Errorf("detail does not name the file: %+v", c)
 	}
-	if c.Fix == "" {
-		t.Errorf("failure has no fix: %+v", c)
+	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun the same doctor command."
+	if c.Fix != want {
+		t.Errorf("fix = %q, want %q", c.Fix, want)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, original) {
+		t.Errorf("config bytes changed from %q to %q", original, data)
 	}
 }
 
@@ -780,5 +802,27 @@ func TestRunReportsRemoteAuthFailure(t *testing.T) {
 	c := find(t, r, "daemon")
 	if c.Status != Fail || !contains(c.Fix, "on the daemon host") || contains(c.Fix, "$(cat") {
 		t.Fatalf("remote auth failure should point to the daemon host's token file: %+v", c)
+	}
+}
+
+func TestDeviceObservations(t *testing.T) {
+	for _, tc := range []struct {
+		device      lanternclient.Device
+		warn        bool
+		detail, fix string
+	}{
+		{lanternclient.Device{KnownAddresses: 1}, false, "idle", ""},
+		{lanternclient.Device{}, true, "no known address", "--peer"},
+		{lanternclient.Device{KnownAddresses: 1, Reachable: boolp(false), Error: "dial timeout"}, true, "probe failed: dial timeout", "firewall"},
+		{lanternclient.Device{Online: true, ObservedPaths: []string{"limited-circuit"}, Reachable: boolp(true)}, true, "coordination only", "direct connection"},
+		{lanternclient.Device{Online: true, ObservedPaths: []string{"direct-quic", "limited-circuit"}}, false, "direct-quic", ""},
+	} {
+		s := &stubDaemon{devices: []lanternclient.Device{tc.device}}
+		srv := s.start(t)
+		got := checkDevices(t.Context(), lanternclient.New(srv.URL, "tok"), tc.device.Reachable != nil)
+		srv.Close()
+		if (got.Status == Warn) != tc.warn || !contains(got.Detail, tc.detail) || (tc.warn && !contains(got.Fix, tc.fix)) {
+			t.Errorf("%+v: %+v", tc.device, got)
+		}
 	}
 }

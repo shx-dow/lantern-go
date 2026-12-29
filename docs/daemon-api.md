@@ -3,6 +3,10 @@
 Use the [OpenAPI contract](../api/openapi.yaml) for routes, request fields,
 response schemas, and limits.
 
+The [beta compatibility policy](../SECURITY.md#version-compatibility) covers
+HTTP v1 and MCP. Ignore unfamiliar response fields and send only documented
+request fields. Use matching client and daemon versions during normal operation.
+
 Set the bearer token for these loopback examples using the token file in your
 daemon's data directory:
 
@@ -61,6 +65,13 @@ curl -s -X POST -H "Authorization: Bearer $LANTERN_DAEMON_TOKEN" \
   -d '{"to":"<receiver-peer-id>","path":"./report.txt"}' \
   http://127.0.0.1:43782/v1/pushes
 ```
+
+If a push reports `push unconfirmed`, the receiver may already have saved
+the file or directory. Check the remote contents against the source before
+retrying. For a directory, compare the full listing and individual file
+digests. Avoid enabling overwrite just to bypass an existing destination.
+The CLI exits with an error, HTTP returns 502 and MCP sets `isError` when
+the receipt cannot be read in full.
 
 ## MCP
 

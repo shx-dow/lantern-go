@@ -488,13 +488,18 @@ func TestFSDirOverwriteKeepsTheTreeSwappedInDuringTheWalk(t *testing.T) {
 // receipt is sent in pages instead, so the sender gets the whole listing and
 // the answer agrees with the filesystem.
 func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	requester, pi := fsPairWith(t, root, &WritePolicy{Mode: WriteSharedRoots, Roots: []string{root}, MaxBytes: 1 << 20})
 
-	// Enough long names to put the listing well over the 64 KiB frame.
-	files := make(map[string]string, 900)
-	for i := 0; i < 900; i++ {
-		files[fmt.Sprintf("entry-%03d-%s.txt", i, strings.Repeat("x", 30))] = "x"
+	// JSON escapes each ampersand as six bytes. Reach the frame limit
+	// without paying for hundreds of extra file creates and flushes.
+	const count = 128
+	files := make(map[string]string, count)
+	var last string
+	for i := range count {
+		last = fmt.Sprintf("entry-%03d-%s.txt", i, strings.Repeat("&", 88))
+		files[last] = "x"
 	}
 	staged, err := storage.ZipDirToTemp(writeTree(t, files))
 	if err != nil {
@@ -507,7 +512,8 @@ func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
 	}
 
 	dest := filepath.Join(root, "big")
-	entries, digest, _, err := requester.WriteDirFS(fsCtx(t), pi, dest, archive, false)
+	// Let the normal stream idle timeout bound the wait for the receipt.
+	entries, digest, _, err := requester.WriteDirFS(t.Context(), pi, dest, archive, false)
 	if err != nil {
 		t.Fatalf("a tree whose receipt needs more than one frame should still land: %v", err)
 	}
@@ -520,7 +526,7 @@ func TestFSDirWritePagesAReceiptThatDoesNotFitOneFrame(t *testing.T) {
 	if digest == "" {
 		t.Fatal("a paged receipt must still carry the digest")
 	}
-	if _, err := os.Stat(filepath.Join(dest, "entry-899-"+strings.Repeat("x", 30)+".txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(dest, last)); err != nil {
 		t.Fatalf("the tree did not land: %v", err)
 	}
 }
@@ -533,7 +539,7 @@ func TestFSDirOverwriteChecksDestinationAfterReceiptValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer staged.Close()
-	_, err = expandArchive(staged.Path, dest, writePerm{dir: 0o700, file: 0o600}, true, func([]FSEntry) error {
+	_, err = expandArchive(staged.Path, dest, writePerm{dir: 0o700, file: 0o600}, true, &WritePolicy{}, func([]FSEntry) error {
 		return os.Mkdir(dest, 0o700)
 	})
 	if err == nil || !strings.Contains(err.Error(), "changed while the push was staged") {

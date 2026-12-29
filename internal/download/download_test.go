@@ -357,6 +357,7 @@ func TestFileRefusesATruncatedFile(t *testing.T) {
 		set  func(*readServer)
 	}{
 		{"eof before the reported size", func(s *readServer) { s.total = 12 }},
+		{"range past the reported size", func(s *readServer) { s.total = 3 }},
 		{"no bytes and no eof", func(s *readServer) { s.stopAt = 4 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

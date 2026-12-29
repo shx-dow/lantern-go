@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/shx-dow/lantern-go/internal/download"
+
+	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
 // getUsage is the one-line form repeated in errors, so a user who got the
@@ -44,7 +46,7 @@ func parseGetTarget(arg string) (device, path string, err error) {
 // runGet copies one file from a paired device to local disk. It is the read
 // path with a destination: the daemon dials the peer, the CLI verifies and
 // places what arrives.
-func runGet(ctx context.Context, c *daemonClient, opts cliOptions) {
+func runGet(ctx context.Context, c *lanternclient.Client, opts cliOptions) {
 	if len(opts.positional) < 1 || len(opts.positional) > 2 {
 		fatal(opts.jsonOut, fmt.Errorf("%s", getUsage))
 	}
@@ -59,7 +61,7 @@ func runGet(ctx context.Context, c *daemonClient, opts cliOptions) {
 
 	res, err := download.File(ctx, c, device, path, dest)
 	if err != nil {
-		fatal(opts.jsonOut, err)
+		fatalCommand(opGet, opts, err)
 	}
 	if opts.jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{

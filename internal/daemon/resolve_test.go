@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -83,6 +84,33 @@ func TestResolvePeerFlagBeatsFile(t *testing.T) {
 	f.Peer = "/ip4/9.9.9.9/tcp/4001/p2p/QmZ, /ip4/8.8.8.8/tcp/4001/p2p/QmW"
 	if r := Resolve(file, f); len(r.PeerAddrs) != 2 || r.PeerAddrs[0] != "/ip4/9.9.9.9/tcp/4001/p2p/QmZ" {
 		t.Fatalf("flag peer addrs did not win: %+v", r.PeerAddrs)
+	}
+}
+
+func TestResolveBootstrapSelection(t *testing.T) {
+	const addr = "/ip4/127.0.0.1/tcp/4001"
+	none := []string{"none"}
+	for _, tc := range []struct {
+		name         string
+		noLAN        bool
+		flag         string
+		config, want []string
+	}{
+		{"LAN default", false, "", nil, none},
+		{"public opt-in", true, "", nil, nil},
+		{"commas on LAN", false, ",,", nil, none},
+		{"blanks override config", true, " , , ", []string{addr}, none},
+		{"whitespace", true, "  ", nil, none},
+		{"explicit none", true, "none", nil, none},
+		{"mixed", false, ", " + addr + ",,bad,", nil, []string{addr, "bad"}},
+		{"custom config", true, "", []string{"bad"}, []string{"bad"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Resolve(ConfigFile{BootstrapPeers: tc.config}, Flags{LAN: true, LANNeg: tc.noLAN, Bootstrap: tc.flag})
+			if !slices.Equal(got.BootstrapPeers, tc.want) {
+				t.Fatalf("bootstrap = %q, want %q", got.BootstrapPeers, tc.want)
+			}
+		})
 	}
 }
 

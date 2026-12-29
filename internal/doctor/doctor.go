@@ -21,6 +21,7 @@ import (
 	"github.com/shx-dow/lantern-go/internal/daemon"
 	"github.com/shx-dow/lantern-go/internal/paths"
 	"github.com/shx-dow/lantern-go/internal/service"
+	"github.com/shx-dow/lantern-go/internal/version"
 	"github.com/shx-dow/lantern-go/pkg/lanternclient"
 )
 
@@ -112,7 +113,7 @@ func Run(ctx context.Context, client *lanternclient.Client, opts Options) Report
 	// The daemon check gates the rest: without it every later call fails for
 	// the same single reason, and the state directory needed to name a token
 	// path is unknown. It comes before the token check for that reason.
-	status, err := client.Status()
+	status, err := client.StatusContext(ctx)
 	if err != nil {
 		add(daemonCheck(host, err, local))
 		add(Check{
@@ -164,7 +165,7 @@ func checkBinary() Check {
 	return Check{
 		Name:   "binary",
 		Status: Pass,
-		Detail: fmt.Sprintf("lantern %s on %s/%s", versionString(), runtime.GOOS, runtime.GOARCH),
+		Detail: fmt.Sprintf("lantern %s on %s/%s", version.Get().Version, runtime.GOOS, runtime.GOARCH),
 	}
 }
 
@@ -200,7 +201,7 @@ func checkConfig(path string) Check {
 			Name:   "config",
 			Status: Fail,
 			Detail: err.Error(),
-			Fix:    fmt.Sprintf("repair the JSON in %s, or run \"lantern setup --force\" to replace it", path),
+			Fix:    fmt.Sprintf("Back up %s privately, repair the JSON in the original file, then rerun the same doctor command.", path),
 		}
 	}
 	return Check{Name: "config", Status: Pass, Detail: fmt.Sprintf("read %s", path)}
@@ -286,12 +287,12 @@ func checkDataDir(dir string, local bool) Check {
 // APIError carries the status code.
 func daemonCheck(host string, err error, local bool) Check {
 	var api *lanternclient.APIError
-	if asAPIError(err, &api) {
+	if errors.As(err, &api) {
 		switch api.Code {
 		case 401:
 			fix := remoteTokenFix
 			if local {
-				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclientTokenPath())
+				fix = fmt.Sprintf("export LANTERN_DAEMON_TOKEN=$(cat %s)", lanternclient.TokenPath())
 			}
 			return Check{
 				Name:   "daemon",
@@ -634,7 +635,7 @@ func checkFirewall(addrs []string, local bool) Check {
 // checkDevices reports each paired device: whether it has any known address,
 // whether it is connected, and — when probing — whether a dial succeeds.
 func checkDevices(ctx context.Context, client *lanternclient.Client, probe bool) Check {
-	devices, err := client.Devices(probe)
+	devices, err := client.DevicesContext(ctx, probe)
 	if err != nil {
 		return Check{
 			Name:   "paired-devices",
@@ -652,37 +653,50 @@ func checkDevices(ctx context.Context, client *lanternclient.Client, probe bool)
 		}
 	}
 
-	bad := 0
-	var details []string
+	var missing, failed, limited bool
+	var details, fixes []string
 	for _, d := range devices {
 		name := orDash(d.Alias)
+		var detail string
 		switch {
-		// Probed: the dial is the answer, and it is authoritative.
 		case d.Reachable != nil && !*d.Reachable:
-			bad++
-			details = append(details, fmt.Sprintf("%s unreachable (%s)", name, orDash(d.Error)))
+			failed = true
+			detail = fmt.Sprintf("%s unreachable (probe failed: %s)", name, orDash(d.Error))
+			if !d.Online && len(d.ObservedPaths) == 0 && d.KnownAddresses == 0 {
+				missing = true
+				detail += ", no known address"
+			}
 		case d.Reachable != nil:
-			details = append(details, fmt.Sprintf("%s reachable", name))
-		// Not probed: no address at all is the failure mode that matters. An
-		// address with no live connection is not one, because connections
-		// happen on demand and an idle device is the expected state.
-		case d.KnownAddresses == 0:
-			bad++
-			details = append(details, fmt.Sprintf("%s has no known address yet", name))
-		case d.Online:
-			details = append(details, fmt.Sprintf("%s online", name))
+			detail = name + " probe succeeded"
+		case d.Online || len(d.ObservedPaths) > 0:
+			detail = name + " online"
+		case d.KnownAddresses > 0:
+			detail = fmt.Sprintf("%s idle (%d addresses, dials on demand)", name, d.KnownAddresses)
 		default:
-			details = append(details, fmt.Sprintf("%s idle (%d addresses, dials on demand)", name, d.KnownAddresses))
+			missing = true
+			detail = name + " has no known address yet"
 		}
+		if len(d.ObservedPaths) > 0 {
+			detail += " (connections: " + strings.Join(d.ObservedPaths, ", ") + ")"
+			if len(d.ObservedPaths) == 1 && d.ObservedPaths[0] == "limited-circuit" {
+				limited = true
+				detail += " coordination only"
+			}
+		}
+		details = append(details, detail)
 	}
-	c := Check{
-		Name:   "paired-devices",
-		Status: Pass,
-		Detail: strings.Join(details, "; "),
+	if failed {
+		fixes = append(fixes, "Confirm the remote daemon is running and check its current port and firewall rules.")
 	}
-	if bad > 0 {
+	if limited {
+		fixes = append(fixes, "For transfers, establish a direct connection on a shared network or allow the peer's TCP or QUIC (UDP) port.")
+	}
+	if missing {
+		fixes = append(fixes, "Check LAN discovery or supply the peer's current address with lantern daemon --peer /ip4/<other-device-ip>/tcp/<port>/p2p/<peer-id>")
+	}
+	c := Check{Name: "paired-devices", Status: Pass, Detail: strings.Join(details, "; "), Fix: strings.Join(fixes, " ")}
+	if len(fixes) > 0 {
 		c.Status = Warn
-		c.Fix = "lantern daemon --peer /ip4/<other-device-ip>/tcp/<port>/p2p/<peer-id>   # and confirm the other device's daemon is running"
 	}
 	return c
 }

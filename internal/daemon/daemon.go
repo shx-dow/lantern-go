@@ -124,6 +124,10 @@ type Daemon struct {
 	// PairingName is this device's name, reported to a peer that redeems an
 	// invitation so the pairing needs no manual naming step.
 	PairingName string
+	// RecoveryJournal records directory replacements so an interrupted
+	// overwrite can be reconciled on restart. When nil the node's journal is
+	// used.
+	RecoveryJournal *p2p.RecoveryJournal
 
 	subsMu  sync.Mutex
 	subs    map[uint64]chan EventDTO
@@ -301,12 +305,11 @@ func (d *Daemon) PeerAddrs(peerID string) []string {
 	if d.Trust == nil {
 		return nil
 	}
-	for _, e := range d.Trust.List() {
-		if e.PeerID == peerID {
-			return e.Addrs
-		}
+	e, ok := d.Trust.Get(peerID)
+	if !ok {
+		return nil
 	}
-	return nil
+	return append([]string(nil), e.Addrs...)
 }
 
 // FindPairedPeer resolves a paired device through the rendezvous name the
@@ -629,6 +632,8 @@ type PeerInfo struct {
 	ID        string   `json:"id"`
 	Addrs     []string `json:"addrs"`
 	Connected bool     `json:"connected"`
+	// ObservedPaths lists live connections by kind, independent of stream selection.
+	ObservedPaths []string `json:"observed_paths,omitempty"`
 }
 
 // Peers lists currently connected peers (excluding self) with their known
@@ -645,7 +650,7 @@ func (d *Daemon) Peers() []PeerInfo {
 		for _, a := range host.Peerstore().Addrs(id) {
 			addrs = append(addrs, a.String())
 		}
-		out = append(out, PeerInfo{ID: id.String(), Addrs: addrs, Connected: true})
+		out = append(out, PeerInfo{ID: id.String(), Addrs: addrs, Connected: true, ObservedPaths: observedPaths(host.Network().ConnsToPeer(id))})
 	}
 	return out
 }

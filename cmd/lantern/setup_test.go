@@ -37,7 +37,7 @@ func TestSetupWritesConfigFromFlags(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "lanternd.json")
 
 	var out bytes.Buffer
-	err := runSetup([]string{
+	err := runSetupContext(t.Context(), []string{
 		"--config-only",
 		"--config", path,
 		"--device-name", "laptop",
@@ -93,7 +93,7 @@ func TestSetupPromptsForMissingValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config-only", "--config", path}, strings.NewReader("desk\n"+share+"\n"), &out); err != nil {
+	if err := runSetupContext(t.Context(), []string{"--config-only", "--config", path}, strings.NewReader("desk\n"+share+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,7 +115,7 @@ func TestSetupAcceptsTheDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config-only", "--config", path}, strings.NewReader("\n\n"), &out); err != nil {
+	if err := runSetupContext(t.Context(), []string{"--config-only", "--config", path}, strings.NewReader("\n\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,7 +138,7 @@ func TestSetupExpandsHomeAndDropsDuplicates(t *testing.T) {
 	setHome(t, home)
 	path := filepath.Join(t.TempDir(), "lanternd.json")
 
-	if err := runSetup([]string{
+	if err := runSetupContext(t.Context(), []string{
 		"--config-only",
 		"--config", path,
 		"--device-name", "laptop",
@@ -166,7 +166,7 @@ func TestSetupRefusesToReplaceConfigWithoutForce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runSetup([]string{
+	err := runSetupContext(t.Context(), []string{
 		"--config-only",
 		"--config", path,
 		"--device-name", "replacement",
@@ -191,7 +191,7 @@ func TestSetupForceReplacesTheConfig(t *testing.T) {
 	}
 	share := t.TempDir()
 
-	if err := runSetup([]string{
+	if err := runSetupContext(t.Context(), []string{
 		"--config-only",
 		"--config", path,
 		"--force",
@@ -225,7 +225,7 @@ func TestSetupForceKeepsOtherSettings(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runSetup([]string{"--config-only", "--config", path, "--force"}, strings.NewReader("\n\n"), &out); err != nil {
+	if err := runSetupContext(t.Context(), []string{"--config-only", "--config", path, "--force"}, strings.NewReader("\n\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -258,6 +258,36 @@ func TestSetupForceKeepsOtherSettings(t *testing.T) {
 	}
 }
 
+func TestSetupForceRefusesMalformedConfigAndPreservesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lanternd.json")
+	original := []byte("{nope")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runSetupContext(t.Context(), []string{
+		"--config-only",
+		"--config", path,
+		"--force",
+		"--device-name", "replacement",
+		"--shared-dirs", t.TempDir(),
+	}, strings.NewReader(""), io.Discard)
+	if err == nil {
+		t.Fatal("setup --force accepted a malformed config")
+	}
+	want := "Back up " + path + " privately, repair the JSON in the original file, then rerun setup"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %q, want recovery advice %q", err, want)
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(data, original) {
+		t.Errorf("failed forced setup changed the file from %q to %q", original, data)
+	}
+}
+
 func TestSetupUsesTheDefaultConfigPath(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
@@ -267,7 +297,7 @@ func TestSetupUsesTheDefaultConfigPath(t *testing.T) {
 	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 
 	var out bytes.Buffer
-	if err := runSetup([]string{
+	if err := runSetupContext(t.Context(), []string{
 		"--config-only",
 		"--device-name", "laptop",
 		"--shared-dirs", filepath.Join(home, "share"),
@@ -291,8 +321,8 @@ func TestSetupRejectsArgumentsItCannotUse(t *testing.T) {
 		{"--config", filepath.Join(t.TempDir(), "c.json"), "--device-name", "n", "--shared-dirs", ","},
 		{"--not-a-flag"},
 	} {
-		if err := runSetup(append([]string{"--config-only"}, args...), strings.NewReader(""), io.Discard); err == nil {
-			t.Errorf("runSetup(%v) accepted arguments it should refuse", args)
+		if err := runSetupContext(t.Context(), append([]string{"--config-only"}, args...), strings.NewReader(""), io.Discard); err == nil {
+			t.Errorf("setup(%v) accepted arguments it should refuse", args)
 		}
 	}
 }
@@ -329,7 +359,7 @@ func TestSetupDefaultsToCheckingTheRunningDaemon(t *testing.T) {
 	}
 	for range 2 {
 		var out bytes.Buffer
-		if err := runSetup([]string{"--config", config, "--json"}, strings.NewReader(""), &out); err != nil {
+		if err := runSetupContext(t.Context(), []string{"--config", config, "--json"}, strings.NewReader(""), &out); err != nil {
 			t.Fatalf("setup: %v; output: %s", err, &out)
 		}
 		var result struct {
