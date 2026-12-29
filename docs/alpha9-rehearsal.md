@@ -49,7 +49,8 @@ Recheck the exact final bytes if the workflow rebuilds them.
    device. Under the [release policy](../SECURITY.md#dependency-advisory-review),
    the maintainer must explicitly accept the availability risk or verify
    a mitigation before publication. This rehearsal grants no acceptance.
-2. **Phase 4.4.3** should exercise the actual packages with disposable
+2. **Phase 4.4.3** recorded [packaged installation trials](alpha9-install-trials.md)
+   on Windows and Ubuntu WSL amd64. For remaining targets, use disposable
    profiles on each claimed platform. Record OS, architecture, hashes
    and network. Test clean install, first read, pairing in both directions,
    verified transfer, restart, upgrade from alpha.8, rollback and uninstall.
