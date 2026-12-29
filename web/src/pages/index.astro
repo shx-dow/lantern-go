@@ -1,0 +1,100 @@
+---
+import '@fontsource-variable/inter/index.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '../style.css'
+import { ArrowUpRight, Sun, Moon } from 'lucide-react'
+import githubUrl from '../github.svg?url'
+import favicon from '../lantern.svg?url'
+import { repo } from '../links.js'
+import { Hero, Why, Questions, Closing } from '../Sections.jsx'
+import Transfer from '../Transfer.jsx'
+import Quickstart from '../Quickstart.jsx'
+
+const docs = repo + '#readme'
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090a0b" />
+    <script is:inline>
+      // Apply the saved palette before the first paint.
+      try {
+        if (localStorage.getItem('lantern-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          document.querySelector('meta[name="theme-color"]').content = '#ffffff'
+        }
+      } catch { /* Storage may be unavailable in private browsing. */ }
+    </script>
+    <meta name="description" content="Search, preview and copy files across paired devices from your terminal or AI agent. Lantern is an open-source CLI and MCP server." />
+    <link rel="icon" href={favicon} />
+    <title>Lantern — Search files across devices with your AI agent or terminal</title>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="./"><span class="mark" aria-hidden="true"/>Lantern</a>
+        <nav aria-label="Primary">
+          <a href="#why">Features</a>
+          <a href="#features">Demos</a>
+          <a href="#how">Quickstart</a>
+          <a href="#questions">FAQ</a>
+          <a href={docs}>Docs <ArrowUpRight size={13}/></a>
+        </nav>
+        <div class="header-tools">
+          <button type="button" class="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
+            <Sun/><Moon/>
+          </button>
+          <a class="github" href={repo}><img src={githubUrl} alt="" />GitHub</a>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <Hero />
+      <Why />
+      <Transfer client:visible />
+      <Quickstart client:visible />
+      <Questions />
+      <Closing />
+    </main>
+    <footer>
+      <div class="wrap">
+        <div class="footer-top">
+          <a class="brand" href="#"><span class="mark" aria-hidden="true"/>Lantern</a>
+          <div class="resources">
+            <a href={repo + '/releases'}>Releases</a>
+            <a href={docs}>Docs</a>
+            <a href={repo + '/blob/main/docs/daemon-api.md'}>HTTP API</a>
+            <a href={repo + '/security'}>Security</a>
+            <a href={repo}>GitHub</a>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <p>Lantern is open source and in pre-alpha. The write path hasn’t been independently audited.</p>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      const toggle = document.querySelector<HTMLButtonElement>('.theme-toggle')!
+      const root = document.documentElement
+      function updateLabel() {
+        const label = root.dataset.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'
+        toggle.title = label
+        toggle.setAttribute('aria-label', label)
+      }
+      updateLabel()
+      toggle.addEventListener('click', () => {
+        const theme = root.dataset.theme === 'light' ? 'dark' : 'light'
+        root.dataset.theme = theme
+        document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content =
+          theme === 'light' ? '#ffffff' : '#090a0b'
+        updateLabel()
+        try {
+          localStorage.setItem('lantern-theme', theme)
+        } catch { /* The switch still works for this visit. */ }
+      })
+    </script>
+  </body>
+</html>
