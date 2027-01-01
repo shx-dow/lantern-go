@@ -21,6 +21,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/p2p/discovery/mdns"
+	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	"github.com/multiformats/go-multiaddr"
 	"github.com/shx-dow/lantern-go/internal/paths"
@@ -45,6 +46,11 @@ var DefaultBootstrapPeers = []string{
 // Construct via NewNode; Host and DHT stay exported for dialing and
 // providing until the transport seam is extracted.
 type Node struct {
+	// Bounded hint only. A hit always requires a fresh version check.
+	lastTrees [32]struct {
+		key [32]byte
+		sum string
+	}
 	Host        host.Host
 	DHT         *dht.IpfsDHT
 	ctx         context.Context
@@ -169,7 +175,13 @@ func NewNode(port int, bootstrapPeers []string, key crypto.PrivKey, dataDir stri
 		}
 	}
 
+	// One 256 KiB block plus its digest exceeds the default initial
+	// window. Advertise room for several frames on a fresh TCP stream.
+	// Keep the libp2p cap, resource accounting and QUIC settings intact.
+	mux := *yamux.DefaultTransport
+	mux.InitialStreamWindowSize = 1 << 20
 	hostOpts := []libp2p.Option{
+		libp2p.Muxer(yamux.ID, &mux),
 		libp2p.Identity(priv),
 		libp2p.NoListenAddrs,
 	}

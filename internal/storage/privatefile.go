@@ -41,3 +41,7 @@ func WritePrivateFile(path string, data []byte) error {
 	}
 	return nil
 }
+
+// ReplaceStagedFile publishes a closed sibling temporary file atomically.
+// Windows retries transient sharing conflicts without deleting the old file.
+func ReplaceStagedFile(src, dst string) error { return publishPrivateFile(src, dst) }

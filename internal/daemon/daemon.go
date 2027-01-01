@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,8 +15,10 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/shx-dow/lantern-go/internal/change"
 	"github.com/shx-dow/lantern-go/internal/p2p"
 	"github.com/shx-dow/lantern-go/internal/storage"
+	"github.com/shx-dow/lantern-go/internal/treewire"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 )
 
@@ -745,8 +748,7 @@ func (d *Daemon) PushFile(ctx context.Context, ref, path, remotePath string, ove
 	}
 	// A file's size is known before anything is read, so an oversize source is
 	// refused as the caller's mistake rather than after a transfer is under way.
-	// A directory's size is only known once it is archived, so that check
-	// belongs with the archiving.
+	// Directory budgets are checked during manifest or ZIP creation.
 	if !info.IsDir() && info.Size() > p2p.DefaultMaxWriteBytes {
 		return PushResult{}, badRequest("file is %d bytes, over the %d byte push limit", info.Size(), p2p.DefaultMaxWriteBytes)
 	}
@@ -769,7 +771,11 @@ func (d *Daemon) PushFile(ctx context.Context, ref, path, remotePath string, ove
 	// verifies against this digest before placing anything, so a corrupted copy
 	// cannot be reported as delivered, and the push itself never holds the whole
 	// file in memory.
-	localDigest, err := digestFile(f)
+	var indexDir string
+	if d.RecoveryJournal != nil && info.Size() >= 64<<10 && info.Mode().IsRegular() {
+		indexDir = filepath.Dir(filepath.Dir(d.RecoveryJournal.Path()))
+	}
+	localDigest, err := change.UploadDigest(indexDir, f, func() (string, error) { return digestFile(f) })
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -794,15 +800,19 @@ func (d *Daemon) PushFile(ctx context.Context, ref, path, remotePath string, ove
 	}, nil
 }
 
-// pushDir archives a local directory and sends it as one write, which the
-// receiving device verifies and then expands into a directory.
-//
-// The archive is built in a temporary directory and removed afterwards; nothing
-// is left in the source tree, and a failure part-way through leaves the source
-// untouched. The digest that is verified is the archive's, which is the thing
-// that crossed the wire — the receiver reports the digest of what it received
-// and stored, not of the tree it expanded from it.
+// pushDir streams a directory when supported. Legacy peers and oversized
+// manifests use the original verified ZIP transport.
 func (d *Daemon) pushDir(ctx context.Context, ref, path, remotePath string, overwrite bool) (PushResult, error) {
+	streamed, local, err := d.ln.PushTreeRemote(ctx, ref, path, remotePath, overwrite)
+	if !errors.Is(err, treewire.ErrLegacy) {
+		if err != nil {
+			return PushResult{}, err
+		}
+		if err := verifyRemoteDigest(local, streamed.SHA256); err != nil {
+			return PushResult{}, err
+		}
+		return PushResult{Entries: streamed.Entries, Truncated: streamed.Truncated, Bytes: streamed.Bytes, SHA256: streamed.SHA256, LocalSHA256: local}, nil
+	}
 	staged, err := storage.ZipDirToTemp(path)
 	if err != nil {
 		return PushResult{}, badRequest("archive directory: %w", err)

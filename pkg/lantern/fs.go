@@ -361,3 +361,29 @@ func (l *Lantern) ListRemoteEntries(ctx context.Context, ref, dir string) ([]Ent
 	}
 	return entries, nil
 }
+
+// ErrDownloadUnsupported identifies peers that only support range reads.
+var ErrDownloadUnsupported = p2p.ErrDownloadUnsupported
+
+// StreamDownload relays a framed binary download to consume. The reader
+// must be consumed before the callback returns.
+func (l *Lantern) StreamDownload(ctx context.Context, ref, path string, consume func(int64, string, io.Reader) error) error {
+	pi, err := l.resolvePeer(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return l.node.DownloadFS(ctx, pi, path, consume)
+}
+
+// PushTreeRemote sends a local directory and returns the verified receipt and sender digest.
+func (l *Lantern) PushTreeRemote(ctx context.Context, ref, src, path string, overwrite bool) (PushResult, string, error) {
+	pi, err := l.resolvePeer(ctx, ref)
+	if err != nil {
+		return PushResult{}, "", err
+	}
+	resp, sum, err := l.node.PushTreeFS(ctx, pi, src, path, overwrite)
+	if err != nil {
+		return PushResult{}, "", err
+	}
+	return PushResult{Entries: resp.Entries, Truncated: resp.Truncated, Bytes: resp.Bytes, SHA256: resp.SHA256}, sum, nil
+}

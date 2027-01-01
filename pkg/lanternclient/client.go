@@ -824,6 +824,10 @@ func (c *Client) readContext(ctx context.Context, peer, path string, offset, len
 	if err != nil {
 		return ReadChunk{}, err
 	}
+	return decodeReadChunk(chunk, path, peer)
+}
+
+func decodeReadChunk(chunk ReadChunk, path, peer string) (ReadChunk, error) {
 	switch chunk.Encoding {
 	case "", "utf-8":
 		chunk.Data = []byte(chunk.Content)

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -749,14 +750,18 @@ func treeDigest(root string) (string, int, int64, error) {
 	h := sha256.New()
 	entries := 0
 	var total int64
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
-		}
+	// Hash independent files concurrently but serialize the exact v1
+	// digest stream in walk order. Bound both handles and queued metadata.
+	type item struct {
+		path string
+		info os.FileInfo
+		sum  []byte
+		n    int64
+		err  error
+	}
+	batch := make([]item, 0, 64)
+	appendEntry := func(it item) error {
+		path, fi := it.path, it.info
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
@@ -786,20 +791,11 @@ func treeDigest(root string) (string, int, int64, error) {
 		}
 		switch kind {
 		case 'f':
-			fh, err := os.Open(path)
-			if err != nil {
-				return err
+			if it.err != nil {
+				return it.err
 			}
-			sum := sha256.New()
-			n, copyErr := io.Copy(sum, fh)
-			closeErr := fh.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			writeDigestBytes(h, sum.Sum(nil))
+			n := it.n
+			writeDigestBytes(h, it.sum)
 			var size [8]byte
 			binary.BigEndian.PutUint64(size[:], uint64(n))
 			if _, err := h.Write(size[:]); err != nil {
@@ -816,7 +812,59 @@ func treeDigest(root string) (string, int, int64, error) {
 			writeDigestString(h, mode.String())
 		}
 		return nil
+	}
+	flush := func() error {
+		workers := min(len(batch), runtime.GOMAXPROCS(0), 8)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Go(func() {
+				var scratch []byte
+				for j := i; j < len(batch); j += workers {
+					it := &batch[j]
+					if !it.info.Mode().IsRegular() {
+						continue
+					}
+					f, e := os.Open(it.path)
+					if e != nil {
+						it.err = e
+						return
+					}
+					if scratch == nil {
+						scratch = make([]byte, 64<<10)
+					}
+					h := sha256.New()
+					it.n, it.err = io.CopyBuffer(h, struct{ io.Reader }{f}, scratch)
+					it.err = errors.Join(it.err, f.Close())
+					it.sum = h.Sum(nil)
+				}
+			})
+		}
+		wg.Wait()
+		for _, it := range batch {
+			if err := appendEntry(it); err != nil {
+				return err
+			}
+		}
+		batch = batch[:0]
+		return nil
+	}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		batch = append(batch, item{path: path, info: fi})
+		if len(batch) == cap(batch) {
+			return flush()
+		}
+		return nil
 	})
+	if err == nil {
+		err = flush()
+	}
 	if err != nil {
 		return "", 0, 0, fmt.Errorf("hash directory tree %s: %w", root, err)
 	}
