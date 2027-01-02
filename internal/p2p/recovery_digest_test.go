@@ -59,6 +59,10 @@ func TestRecoveryMemberReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, path, "new")
+	// Match all metadata checked by checkRecoveryMember except file identity.
+	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)

@@ -321,3 +321,31 @@ func TestSnapshotRechecksEveryMember(t *testing.T) {
 		})
 	}
 }
+
+func TestManifestAccountingRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "data"), []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	plan, err := Build(t.Context(), root, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Size() != plan.ManifestSize()+3 {
+		t.Fatal("incorrect payload length")
+	}
+	for _, delta := range []int64{-1, 0, 1} {
+		_, err := parse(plan.manifest, plan.Size()+delta)
+		if (err == nil) != (delta == 0) {
+			t.Fatalf("size adjustment %d: %v", delta, err)
+		}
+	}
+}

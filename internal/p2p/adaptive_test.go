@@ -119,3 +119,29 @@ func TestStripeCost(t *testing.T) {
 		t.Fatal("rejected short handshake")
 	}
 }
+
+func TestAdaptiveShortFinalFrameOnEitherLane(t *testing.T) {
+	t.Setenv("LANTERN_DOWNLOAD_STREAMS", "2")
+	for _, full := range []int{1, 2} {
+		primary := bytes.Repeat([]byte{1}, probeWire+frameSize)
+		secondary := bytes.Repeat([]byte{2}, frameSize)
+		tail := bytes.Repeat([]byte{3}, 32+37)
+		want := append([]byte(nil), primary...)
+		if full == 1 {
+			secondary = tail
+		} else {
+			primary = append(primary, tail...)
+			want = append(want, secondary...)
+		}
+		want = append(want, tail...)
+		a := newAdaptiveReader(duplex{bytes.NewReader(primary), io.Discard}, func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(secondary)), nil
+		})
+		a.remainingBytes = int64(full*filewire.Block + 37)
+		got, err := io.ReadAll(io.LimitReader(a, int64(len(want))))
+		a.Close()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%d full frames before tail: got %d bytes, %v", full, len(got), err)
+		}
+	}
+}
