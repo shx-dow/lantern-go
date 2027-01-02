@@ -176,7 +176,13 @@ func TestResolveShareRefusesSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "link.txt")
-	if err := os.Symlink(outside, link); err != nil {
+	// Keep the target outside the allowed root without traversing an
+	// absolute Windows mount point when the share is registered.
+	target, err := filepath.Rel(root, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
