@@ -77,7 +77,13 @@ jobs:
       - name: Check MCP and daemon client dependencies
         run: |
           set -euo pipefail
+          # The shared HTTP framing codec may only depend on the standard library.
+          external=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/filewire)
           module=$(go list -m)
+          if [ "$external" != "$module/internal/filewire" ]; then
+            printf 'Unexpected dependencies in filewire:\n%s\n' "$external"
+            exit 1
+          fi
           for package in ./internal/mcpserver ./pkg/lanternclient; do
             dependencies=$(go list -deps "$package")
             unexpected=$(printf '%s\n' "$dependencies" |
@@ -85,7 +91,7 @@ jobs:
                 index($0, prefix) == 1 {
                   path = substr($0, length(prefix) + 1)
                   if (target == "./internal/mcpserver" && path ~ /^internal\/(filesearch|lineread)$/) next
-                  if (path !~ /^(internal\/(mcpserver|paths|version)|pkg\/lanternclient)$/) print $0
+                  if (path !~ /^(internal\/(mcpserver|paths|version|filewire)|pkg\/lanternclient)$/) print $0
                 }')
             if [ -n "$unexpected" ]; then
               printf '%s imports packages outside the daemon API client boundary:\n%s\n' "$package" "$unexpected"

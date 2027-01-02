@@ -16,7 +16,7 @@ import (
 )
 
 // Handler exposes the daemon over localhost HTTP for the CLI, GUI, and
-// future MCP shim. All responses are JSON; bytes never flow through here.
+// future MCP shim. Downloads can negotiate a binary response.
 type Handler struct {
 	daemon     *Daemon
 	peerID     string

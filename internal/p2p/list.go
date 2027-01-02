@@ -375,6 +375,10 @@ func resolveWithinRoots(roots []string, path string) (string, error) {
 		if err != nil {
 			continue
 		}
+		// A direct child write resolves its parent, often the root itself.
+		if rabs == abs {
+			return resolved, nil
+		}
 		rres, err := filepath.EvalSymlinks(rabs)
 		if err != nil {
 			// Unresolvable root (missing dir): compare against abs path.

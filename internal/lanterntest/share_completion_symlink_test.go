@@ -24,8 +24,10 @@ func TestASymlinkedShareRootStillReportsCompletion(t *testing.T) {
 	const name = "notes.txt"
 	writeShared(t, real, name, "through a symlink")
 
-	link := filepath.Join(t.TempDir(), "linked")
-	if err := os.Symlink(real, link); err != nil {
+	// A relative link avoids crossing a Windows mount point on traversal.
+	link := filepath.Join(filepath.Dir(real), "linked")
+	t.Cleanup(func() { _ = os.Remove(link) })
+	if err := os.Symlink(filepath.Base(real), link); err != nil {
 		t.Skipf("this platform will not make a symlink here: %v", err)
 	}
 

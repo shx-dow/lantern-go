@@ -16,6 +16,8 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/shx-dow/lantern-go/internal/blockwire"
+	"github.com/shx-dow/lantern-go/internal/delta"
 	"github.com/shx-dow/lantern-go/internal/protocol"
 	"github.com/shx-dow/lantern-go/internal/storage"
 )
@@ -107,8 +109,12 @@ func (c idleStream) Write(p []byte) (int, error) {
 // Overwrite says whether replacing an existing file is permitted. The caller
 // cannot widen scope and cannot force a replace it was not granted.
 type FSRequest struct {
-	Op   Op     `json:"op"`
-	Path string `json:"path"`
+	TreeSum  string `json:"tree_sum_v1,omitempty"`
+	Delta    bool   `json:"delta_v1,omitempty"`
+	Snappy   bool   `json:"snappy_v1,omitempty"`
+	Adaptive bool   `json:"adaptive,omitempty"`
+	Op       Op     `json:"op"`
+	Path     string `json:"path"`
 	// PathB64 carries Path when Path is not valid UTF-8, which encoding/json
 	// cannot represent exactly. Empty when Path is representable, so the
 	// common case costs nothing on the wire. See protocol.Base64Of.
@@ -181,10 +187,14 @@ func (e *FSEntry) restoreName() error {
 // frame. When Op was OpRead and Err is empty, exactly Bytes of raw file
 // content follow the frame on the stream.
 type FSResponse struct {
-	Entries []FSEntry `json:"entries,omitempty"`
-	Entry   *FSEntry  `json:"entry,omitempty"`
-	Bytes   int64     `json:"bytes,omitempty"`
-	EOF     bool      `json:"eof,omitempty"`
+	Same     bool      `json:"same,omitempty"`
+	Delta    bool      `json:"delta_v1,omitempty"`
+	Snappy   bool      `json:"snappy_v1,omitempty"`
+	Adaptive bool      `json:"adaptive,omitempty"`
+	Entries  []FSEntry `json:"entries,omitempty"`
+	Entry    *FSEntry  `json:"entry,omitempty"`
+	Bytes    int64     `json:"bytes,omitempty"`
+	EOF      bool      `json:"eof,omitempty"`
 	// PathB64 carries Path when Path is not valid UTF-8, which encoding/json
 	// would silently replace with U+FFFD. Only OpResolveShare sets it, and a
 	// fetch is built from it, so a lost byte there asks for the wrong file.
@@ -242,7 +252,9 @@ type FSResponse struct {
 // peer may omit a digest and content with no digest cannot be verified, so this
 // build refuses to place it rather than storing bytes it cannot vouch for.
 // Refusing is deliberate and is a break: upgrade both ends of the pair.
-const FSProtocolVersion = 4
+// Revision 5 adds the optional download-v1 operation with framed binary blocks.
+// Revision 6 adds optional two-stream downloads negotiated by both endpoints.
+const FSProtocolVersion = 6
 
 // fail builds a refusal. It stamps the protocol version so the peer can be told
 // which revision it was talking to, which is the difference between an
@@ -262,6 +274,7 @@ func stamped(r FSResponse) FSResponse {
 func (n *Node) RegisterFSHandler() {
 	n.fsOnce.Do(func() {
 		n.Host.SetStreamHandler(FSProtocolID, n.serveFS)
+		n.Host.SetStreamHandler(treeProtocolID, n.serveFS)
 	})
 }
 
@@ -281,6 +294,10 @@ func (n *Node) serveFS(raw network.Stream) {
 	var req FSRequest
 	if err := protocol.ReadMetadata(s, &req); err != nil {
 		_ = protocol.WriteMetadata(s, fail("bad request"))
+		return
+	}
+	if raw.Protocol() == treeProtocolID && (req.Op != OpWrite || !req.Unpack) {
+		_ = protocol.WriteMetadata(s, fail("expected directory write"))
 		return
 	}
 	// A path that JSON could not carry arrives in PathB64. Restore it before
@@ -327,7 +344,7 @@ func (n *Node) serveFS(raw network.Stream) {
 		_ = protocol.WriteMetadata(s, n.fsStat(roots, req.Path))
 	case OpList:
 		_ = protocol.WriteMetadata(s, n.fsList(roots, req.Path))
-	case OpRead:
+	case OpRead, opDownload, opStripe:
 		n.fsRead(s, remote, roots, req)
 	case OpResolveShare:
 		n.fsResolveShare(s, remote, req)
@@ -567,8 +584,26 @@ func (n *Node) fsRead(s network.Stream, remote string, roots []string, req FSReq
 	// hashed, serving it would splice foreign bytes into the transfer and only
 	// fail at the receiver's final hash check, after the whole source had been
 	// read. Refusing here keeps a fetch to the file that was advertised.
-	if pin := n.pinnedShare(remote, resolved); pin != nil && (!os.SameFile(pin.fileInfo, fi) || fi.Size() != pin.fileSize) {
+	pin := n.pinnedShare(remote, resolved)
+	if pin != nil && (!os.SameFile(pin.fileInfo, fi) || fi.Size() != pin.fileSize) {
 		_ = protocol.WriteMetadata(s, fail("the file behind this share changed on disk after it was advertised; nothing was read"))
+		return
+	}
+
+	if req.Op == opStripe {
+		if pin != nil || !fi.Mode().IsRegular() || fi.Size() != req.ContentLen || fi.Size() < parallelMinimum {
+			_ = protocol.WriteMetadata(s, fail("invalid stripe source"))
+			return
+		}
+		if protocol.WriteMetadata(s, stamped(FSResponse{Bytes: fi.Size(), Adaptive: true})) == nil {
+			_ = sendStripe(s, f.File, fi.Size(), 1)
+		}
+		return
+	}
+	if req.Op == opDownload {
+		if serveDownload(s, f.File, fi, resolved, req.Adaptive && pin == nil, req.Snappy) == nil {
+			n.maybeCompleteShareRead(remote, resolved, true, 0, fi.Size(), fi.Size())
+		}
 		return
 	}
 
@@ -882,7 +917,9 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
-	if fi, err := os.Lstat(resolved); err == nil {
+	existing, err := os.Lstat(resolved)
+	if err == nil {
+		fi := existing
 		// A file push needs a file-shaped destination; an archive expands into
 		// a directory, so a directory is the right shape of thing to find
 		// there. Either way a mismatched shape is refused rather than replaced,
@@ -905,6 +942,11 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
+	var candidate os.FileInfo
+	if existing != nil && req.Overwrite && req.Delta && !req.Unpack && existing.Size() == req.ContentLen {
+		candidate = repeatCandidate(existing)
+	}
+
 	// A peer that offers no digest cannot be verified, so its content is not
 	// stored. This is the last pre-content refusal rather than the first: a peer
 	// that is already ineligible for a write should hear why that is, and not be
@@ -919,6 +961,10 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	}
 
 	dir := filepath.Dir(resolved)
+	// A confirmed identical file has no new permissions to inherit.
+	if candidate != nil && s.Protocol() != treeProtocolID && useDelta(req.ContentLen) && n.confirmSame(s, remote, req, resolved, candidate, pol) {
+		return
+	}
 	// A push takes its permissions from the directory it lands in, rather than
 	// hardcoding a mode. An operator who chose 0700 for a shared root must not
 	// get 0755 directories and 0644 files from a paired peer: the root stays
@@ -929,6 +975,20 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	if err != nil {
 		reject(err.Error())
 		return
+	}
+	// A verified no-op only reads existing files. Avoid staging, creating
+	// parents and opening the block cache. Any real write still runs the
+	// parent creation and containment recheck below.
+	tree := s.Protocol() == treeProtocolID
+	deltaEnabled := req.Delta && useDelta(req.ContentLen) && (tree || !req.Unpack)
+	if deltaEnabled && existing != nil && req.Overwrite {
+		if tree && pol.Journal != nil && validTreeLength(req) && len(req.TreeSum) == 64 && req.ContentLen <= 20<<20 {
+			roots := n.rootsFor(remote)
+			path, err := resolveRequestedPath(roots, resolved)
+			if err == nil && path == resolved && confirmTree(s, req, resolved, perm, pol, roots) {
+				return
+			}
+		}
 	}
 	if err := os.MkdirAll(dir, perm.dir); err != nil {
 		reject(err.Error())
@@ -941,6 +1001,21 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 		return
 	}
 
+	var cache *delta.Cache
+	if deltaEnabled && pol.Journal != nil {
+		state := filepath.Dir(filepath.Dir(pol.Journal.Path()))
+		cache = delta.Open(state, remote, resolved)
+		defer cache.Close()
+	}
+	if tree {
+		check := false
+		if existing != nil && cache != nil && req.Overwrite {
+			path, err := resolveRequestedPath(n.rootsFor(remote), resolved)
+			check = err == nil && path == resolved
+		}
+		receiveTree(s, req, resolved, perm, pol, cache, check)
+		return
+	}
 	tmp, err := os.CreateTemp(dir, ".lantern-push-*")
 	if err != nil {
 		reject(err.Error())
@@ -961,12 +1036,30 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 
 	// Agree to receive before a single content byte moves, so a sender is
 	// never asked to push a payload that was going to be refused anyway.
-	if err := protocol.WriteMetadata(s, stamped(FSResponse{Ready: true})); err != nil {
+	compressed := req.Snappy && useCompression(req.ContentLen) && !req.Unpack
+	seed := cache.Empty()
+	if err := protocol.WriteMetadata(s, stamped(FSResponse{Ready: true, Snappy: compressed, Delta: cache != nil && !seed})); err != nil {
 		return
 	}
 
 	hasher := sha256.New()
-	written, copyErr := io.CopyN(io.MultiWriter(tmp, hasher), s, req.ContentLen)
+	var payload io.Reader = s
+	if compressed {
+		payload = &blockwire.Reader{R: s, Remaining: req.ContentLen, Tree: cache != nil && !seed}
+	}
+	var written int64
+	var copyErr error
+	dst := io.MultiWriter(tmp, hasher)
+	if seed {
+		written, copyErr = cache.SeedFile(payload, dst, req.ContentLen)
+	} else if cache != nil {
+		written, copyErr = cache.ReceiveFile(struct {
+			io.Reader
+			io.Writer
+		}{payload, s}, dst, req.ContentLen)
+	} else {
+		written, copyErr = io.CopyN(dst, payload, req.ContentLen)
+	}
 	if copyErr != nil {
 		reject(fmt.Sprintf("receive content: %v", copyErr))
 		return
@@ -1031,7 +1124,7 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 
 	err = pol.publish(func() error {
 		if req.Overwrite {
-			return os.Rename(tmpPath, resolved)
+			return storage.ReplaceStagedFile(tmpPath, resolved)
 		}
 		return storage.PublishFileIfAbsent(tmpPath, resolved)
 	})
@@ -1121,25 +1214,18 @@ var beforePlace = func(string) {}
 // Isolated subprocess tests interrupt the final move after backup.
 var publishExpandedTree = storage.PublishDirIfAbsent
 
-// UnpackZip flushes each file. Flush directories from the leaves up so
-// their entries are durable before publishing the root or recording its ID.
-func syncStagedDirectories(stage string) error {
-	var dirs []string
-	if err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+// The receipt walk already lists parents before descendants. Reverse it to
+// flush each directory after its children, without scanning the tree again.
+func syncStagedDirectories(stage string, entries []FSEntry) error {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].IsDir {
+			if err := storage.SyncDirectory(filepath.Join(stage, filepath.FromSlash(entries[i].Name))); err != nil {
+				return err
+			}
 		}
-		if d.IsDir() {
-			dirs = append(dirs, path)
-		}
-		return nil
-	}); err != nil {
-		return err
 	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := storage.SyncDirectory(dirs[i]); err != nil {
-			return err
-		}
+	if err := storage.SyncDirectory(stage); err != nil {
+		return err
 	}
 	return storage.SyncDirectory(filepath.Dir(stage))
 }
@@ -1158,6 +1244,13 @@ func syncStagedDirectories(stage string) error {
 // answer can be sent, so a reply that does not fit fails while nothing has
 // been placed.
 func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *WritePolicy, validateReceipt func([]FSEntry) error) ([]FSEntry, error) {
+	return stageTree(dest, perm, overwrite, false, pol, validateReceipt, func(stage string, _ os.FileInfo) error {
+		return storage.UnpackZip(zipPath, stage, storage.ExtractPerm{Dir: perm.dir, File: perm.file})
+	})
+}
+
+// Both transports share the same staging, receipt, publication and recovery rules.
+func stageTree(dest string, perm writePerm, overwrite, reuse bool, pol *WritePolicy, validateReceipt func([]FSEntry) error, populate func(string, os.FileInfo) error) ([]FSEntry, error) {
 	dir := filepath.Dir(dest)
 
 	before, err := os.Lstat(dest)
@@ -1204,7 +1297,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 	if err := os.Chmod(stage, perm.dir); err != nil {
 		return nil, err
 	}
-	if err := storage.UnpackZip(zipPath, stage, storage.ExtractPerm{Dir: perm.dir, File: perm.file}); err != nil {
+	if err := populate(stage, before); err != nil {
 		return nil, err
 	}
 
@@ -1218,7 +1311,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 	if err := validateReceipt(entries); err != nil {
 		return nil, err
 	}
-	if err := syncStagedDirectories(stage); err != nil {
+	if err := syncStagedDirectories(stage, entries); err != nil {
 		return nil, fmt.Errorf("sync expanded tree: %w", err)
 	}
 
@@ -1267,6 +1360,16 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 		staged, err := identifyTree(stage)
 		if err != nil {
 			return fmt.Errorf("identify staged tree: %w", err)
+		}
+		// A complete match includes paths, modes, file contents and empty
+		// directories. Return real destination metadata and discard the
+		// private stage instead of journaling a redundant replacement.
+		if reuse && original.Digest == staged.Digest && original.Entries == staged.Entries && original.Bytes == staged.Bytes {
+			entries, err = listTree(dest)
+			if err != nil {
+				return err
+			}
+			return requireTreeIdentity(dest, original)
 		}
 		roots, err := normalizeRecoveryRoots(pol.Roots)
 		if err != nil {
@@ -1355,8 +1458,7 @@ func expandArchive(zipPath, dest string, perm writePerm, overwrite bool, pol *Wr
 	if err != nil {
 		return nil, err
 	}
-	done = true
-
+	// Only actual publication transfers ownership of the stage.
 	return entries, nil
 }
 
@@ -1469,6 +1571,8 @@ func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string,
 
 	req := FSRequest{
 		Op:         OpWrite,
+		Snappy:     !unpack && useCompression(size),
+		Delta:      !unpack && useDelta(size),
 		Path:       path,
 		PathB64:    protocol.Base64Of(path),
 		ContentLen: size,
@@ -1496,7 +1600,37 @@ func (n *Node) writeStreamFS(ctx context.Context, pi peer.AddrInfo, path string,
 	// single Write carrying the whole file blocks inside the transport and
 	// never gives the idle wrapper a chance to refresh the deadline, so a
 	// slow but healthy receiver would still time out here.
-	sent, err := io.CopyBuffer(s, io.LimitReader(body, size), make([]byte, fsContentChunk))
+	var payload io.Writer = s
+	if ack.Snappy {
+		if !req.Snappy {
+			return FSEntry{}, nil, "", false, errors.New("unexpected compressed upload")
+		}
+		payload = &blockwire.Writer{W: s}
+	}
+	var sent int64
+	switch {
+	case ack.Same:
+		if !req.Delta || !overwrite || !ack.Delta {
+			return FSEntry{}, nil, "", false, errors.New("unexpected unchanged upload")
+		}
+		sent = size
+		delta.Stats{Total: size}.Trace()
+	case ack.Delta:
+		if !req.Delta {
+			return FSEntry{}, nil, "", false, errors.New("unexpected delta upload")
+		}
+		var stats delta.Stats
+		sent, err = stats.SendFile(struct {
+			io.Reader
+			io.Writer
+		}{s, payload}, body, size)
+		stats.Trace()
+	default:
+		sent, err = io.CopyBuffer(payload, io.LimitReader(body, size), make([]byte, fsContentChunk))
+		if req.Delta {
+			delta.Stats{Total: size, Sent: sent}.Trace()
+		}
+	}
 	if err != nil {
 		return FSEntry{}, nil, "", false, fmt.Errorf("send content: %w", err)
 	}
@@ -1555,10 +1689,7 @@ func readReceipt(s io.Reader) (FSResponse, error) {
 func (n *Node) openFSStream(ctx context.Context, pi peer.AddrInfo) (network.Stream, error) {
 	setup, cancel := context.WithTimeout(ctx, fsiOTimeout)
 	defer cancel()
-	if err := n.Host.Connect(setup, pi); err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
-	}
-	stream, err := n.openPayloadStream(setup, pi.ID, FSProtocolID)
+	stream, err := n.openPeerPayload(setup, pi, FSProtocolID)
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
 	}

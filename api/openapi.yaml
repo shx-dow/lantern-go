@@ -13,9 +13,8 @@ info:
       the p2p data plane. (Exception: POST /v1/uploads accepts browser
       drop-zone bytes and stores them daemon-side for sharing.)
     - GET /v1/peers/{id}/read IS an exception to the rule above, and
-      deliberately so: it is the agent-native read path, capped at 8 MiB
-      per call and scoped to the remote's shared_dirs. Large payloads
-      belong on the share-code transfer path, not through a JSON body.
+      scoped to the remote shared_dirs. JSON reads are capped at 8 MiB
+      per call. Clients can negotiate a framed binary file download.
     - Transfer IDs ARE share codes (`Session.ID()`), so one identifier
       addresses a share, its fetch, and its history entry.
     - Progress is streamed over SSE (`GET /v1/events`); unary polling
@@ -566,7 +565,17 @@ paths:
         otherwise; the `encoding` field says which. Binary payloads are
         not decoded for the caller.
 
-        Reads are capped at 8 MiB per call (default 256 KiB). When the
+        For a complete file, send Accept: application/vnd.lantern.download.v1
+        with offset=0, length=8388608 and want_file_sha256=true. The length
+        parameter limits only the fallback JSON range. Check Content-Type
+        before decoding. A legacy daemon or peer may return JSON instead.
+        The binary response contains blocks of 262144 bytes (last may be
+        shorter), each prefixed by its raw 32-byte SHA-256. An empty file
+        has no blocks. Verify each block, total payload size and whole-file
+        digest before publishing. Reject incomplete streams without retrying
+        as JSON.
+
+        JSON reads are capped at 8 MiB per call (default 256 KiB). When the
         response is partial, `warning` names the offset to resume from.
         For downloads, request `want_file_sha256=true` at offset zero.
         Verify each range against `sha256`. If the first response is partial,
@@ -611,8 +620,17 @@ paths:
           description: Bytes to return. 0 means the protocol default.
       responses:
         '200':
-          description: The requested byte range.
+          description: A JSON range or a complete framed binary file.
+          headers:
+            Lantern-Size:
+              description: Binary response payload bytes excluding digest prefixes.
+              schema: {type: integer, format: int64, minimum: 0}
+            Lantern-SHA256:
+              description: Hex SHA-256 of the complete unframed file for binary responses.
+              schema: {type: string}
           content:
+            application/vnd.lantern.download.v1:
+              schema: {type: string, format: binary}
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadResponse'
@@ -674,14 +692,11 @@ paths:
         Only paths and metadata cross this API; the bytes move p2p, so
         pushing a large file costs the same request as a small one.
 
-        A directory source is archived into a zip on the sending side and
-        sent as one write. The receiving device verifies the digest first,
-        then expands the archive into a directory it creates itself, inside
-        its writable roots. Symbolic links in an archive are refused, and
-        every entry is checked to resolve inside the destination, so a
-        crafted archive cannot write outside it or plant a link that
-        redirects a later write. Expanding a tree replaces it whole; two
-        pushes never merge.
+        Compatible devices stream a directory as a manifest and bounded
+        file batches. Legacy peers and sources outside the streaming limits
+        use ZIP. Both transports validate paths and digests and stage the
+        entire tree inside a writable root before publication. Overwriting
+        replaces the whole destination tree without merging its contents.
 
         The digest is required, not optional. A write that arrives without
         one is refused rather than stored unverified, so a receiving device
@@ -696,14 +711,12 @@ paths:
         writable root. Existing files and directories are never replaced
         unless `overwrite` is set.
 
-        `sha256` is the digest the receiver computed over what it stored
-        and `local_sha256` the digest of what was sent. For a directory
-        push the digest is over the archive, which is the thing that
-        crossed the wire; the tree is created from it afterwards. The
-        receiver has already compared the two before placing anything, so a
-        mismatch is reported by the device that received the bytes; the
-        daemon repeats the comparison and reports a mismatch rather than a
-        success.
+        `sha256` and `local_sha256` are the receiver and sender digests.
+        A streamed directory hashes the manifest digest followed by the
+        ordered piece digests using SHA-256. Its `bytes` counts manifest
+        and payload bytes, excluding framing and retries. A ZIP transfer
+        reports the archive digest and length. The receiver verifies the
+        digest before publication and the sender checks the receipt.
 
         A file push returns `entry`. A directory push returns `entries`,
         a listing of the tree the receiver created, and omits `entry`.
@@ -724,7 +737,7 @@ paths:
                     receiving device's trust decides whether the write lands.
                 path:
                   type: string
-                  description: Local file or directory to send. A directory is archived and expanded on the receiver.
+                  description: Local file or directory to send. Directories are verified and published as a complete tree.
                 remote_path:
                   type: string
                   description: Destination on the target device. Defaults to the source base name.

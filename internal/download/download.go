@@ -90,61 +90,15 @@ func File(ctx context.Context, c *lanternclient.Client, peer, path, dest string)
 		return Result{}, fmt.Errorf("set permissions on the staging file: %w", err)
 	}
 
-	var written int64
-	total := int64(-1)
-	var fileDigest string
-	whole := sha256.New()
-	for {
-		chunk, err := c.ReadDownloadContext(ctx, peer, path, written, ChunkSize)
+	written, first, err := c.StartDownload(ctx, peer, path, tmp)
+	if err != nil {
+		return Result{}, err
+	}
+	if first != nil {
+		written, err = downloadRanges(ctx, c, peer, path, tmp, *first)
 		if err != nil {
 			return Result{}, err
 		}
-		if chunk.SHA256 == "" {
-			return Result{}, fmt.Errorf("%s: the device sent no digest, so this copy cannot be verified; upgrade Lantern on that device and try again", path)
-		}
-		if chunk.Offset != written {
-			return Result{}, fmt.Errorf("%s: device answered for offset %d when %d was asked for", path, chunk.Offset, written)
-		}
-		if chunk.Total < written || int64(len(chunk.Data)) > chunk.Total-written {
-			return Result{}, fmt.Errorf("%s: range at offset %d exceeds the reported file size %d", path, written, chunk.Total)
-		}
-		if written == 0 {
-			total = chunk.Total
-			if !chunk.EOF {
-				fileDigest = chunk.FileSHA256
-				if fileDigest == "" {
-					return Result{}, fmt.Errorf("%s: multi-range download requires a whole-file digest; upgrade Lantern on both devices and try again", path)
-				}
-			}
-		} else if chunk.Total != total {
-			return Result{}, fmt.Errorf("%s: size changed from %d to %d bytes during the download; nothing was written", path, total, chunk.Total)
-		}
-		sum := sha256.Sum256(chunk.Data)
-		if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, chunk.SHA256) {
-			return Result{}, fmt.Errorf("%s: digest mismatch at offset %d: the device sent %s, the bytes arrived as %s; nothing was written", path, written, chunk.SHA256, got)
-		}
-		if len(chunk.Data) > 0 {
-			if _, err := tmp.Write(chunk.Data); err != nil {
-				return Result{}, fmt.Errorf("write %s: %w", tmpName, err)
-			}
-			written += int64(len(chunk.Data))
-			if fileDigest != "" {
-				whole.Write(chunk.Data)
-			}
-		}
-		if chunk.EOF {
-			if written != total {
-				return Result{}, fmt.Errorf("%s: download ended at %d of %d bytes; nothing was written", path, written, total)
-			}
-			break
-		}
-		if len(chunk.Data) == 0 {
-			return Result{}, fmt.Errorf("%s: device returned no bytes without saying the file ended; nothing was written", path)
-		}
-	}
-
-	if fileDigest != "" && !strings.EqualFold(hex.EncodeToString(whole.Sum(nil)), fileDigest) {
-		return Result{}, fmt.Errorf("%s: whole-file digest mismatch; the source may have changed during download", path)
 	}
 	if err := tmp.Close(); err != nil {
 		return Result{}, fmt.Errorf("finish the staging file: %w", err)
@@ -206,4 +160,66 @@ func inheritedFilePerm(dir os.FileMode) os.FileMode {
 
 func occupiedDestination(path string) error {
 	return fmt.Errorf("%s already exists; move it aside or choose a different destination, then run the command again", path)
+}
+
+// downloadRanges continues the first JSON response from an older daemon or peer.
+func downloadRanges(ctx context.Context, c *lanternclient.Client, peer, path string, tmp *os.File, chunk lanternclient.ReadChunk) (int64, error) {
+	var written int64
+	total := int64(-1)
+	var fileDigest string
+	whole := sha256.New()
+	for {
+		if chunk.SHA256 == "" {
+			return 0, fmt.Errorf("%s: the device sent no digest, so this copy cannot be verified; upgrade Lantern on that device and try again", path)
+		}
+		if chunk.Offset != written {
+			return 0, fmt.Errorf("%s: device answered for offset %d when %d was asked for", path, chunk.Offset, written)
+		}
+		if chunk.Total < written || int64(len(chunk.Data)) > chunk.Total-written {
+			return 0, fmt.Errorf("%s: range at offset %d exceeds the reported file size %d", path, written, chunk.Total)
+		}
+		if written == 0 {
+			total = chunk.Total
+			if !chunk.EOF {
+				fileDigest = chunk.FileSHA256
+				if fileDigest == "" {
+					return 0, fmt.Errorf("%s: multi-range download requires a whole-file digest; upgrade Lantern on both devices and try again", path)
+				}
+			}
+		} else if chunk.Total != total {
+			return 0, fmt.Errorf("%s: size changed from %d to %d bytes during the download; nothing was written", path, total, chunk.Total)
+		}
+		sum := sha256.Sum256(chunk.Data)
+		if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, chunk.SHA256) {
+			return 0, fmt.Errorf("%s: digest mismatch at offset %d: the device sent %s, the bytes arrived as %s; nothing was written", path, written, chunk.SHA256, got)
+		}
+		if len(chunk.Data) > 0 {
+			if _, err := tmp.Write(chunk.Data); err != nil {
+				return 0, fmt.Errorf("write %s: %w", tmp.Name(), err)
+			}
+			written += int64(len(chunk.Data))
+			if fileDigest != "" {
+				whole.Write(chunk.Data)
+			}
+		}
+		if chunk.EOF {
+			if written != total {
+				return 0, fmt.Errorf("%s: download ended at %d of %d bytes; nothing was written", path, written, total)
+			}
+			break
+		}
+		if len(chunk.Data) == 0 {
+			return 0, fmt.Errorf("%s: device returned no bytes without saying the file ended; nothing was written", path)
+		}
+		var err error
+		chunk, err = c.ReadDownloadContext(ctx, peer, path, written, ChunkSize)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	if fileDigest != "" && !strings.EqualFold(hex.EncodeToString(whole.Sum(nil)), fileDigest) {
+		return 0, fmt.Errorf("%s: whole-file digest mismatch; the source may have changed during download", path)
+	}
+	return written, nil
 }

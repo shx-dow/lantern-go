@@ -48,7 +48,18 @@ func (d *Daemon) WritePolicyFor(peerID string) (*p2p.WritePolicy, error) {
 	if !tier.CanWrite() {
 		return nil, fmt.Errorf("this device is paired at tier %q, which does not allow writes (it must be %q)", tier, TierReadWrite)
 	}
-	roots := confineToDeviceRoots(entry.WriteScope(d.WritableRoots), d.WritableRoots)
+	var roots []string
+	if len(entry.WritableRoots) == 0 {
+		// Inherited device roots have no narrower peer scope to intersect.
+		// Resolve the destination against them at request time as usual.
+		for _, r := range d.WritableRoots {
+			if abs, err := filepath.Abs(r); err == nil {
+				roots = append(roots, abs)
+			}
+		}
+	} else {
+		roots = confineToDeviceRoots(entry.WritableRoots, d.WritableRoots)
+	}
 	if len(roots) == 0 {
 		return nil, fmt.Errorf("no writable roots are configured on this device")
 	}
@@ -82,10 +93,14 @@ func (d *Daemon) recoveryJournal() *p2p.RecoveryJournal {
 // because a path that was lexically inside when it was stored can later become
 // a symlink to somewhere else.
 func confineToDeviceRoots(roots, deviceRoots []string) []string {
+	// Reuse canonicalization only within this policy decision. The default
+	// scope and device roots frequently contain the very same directory.
+	resolved := make(map[string]string, len(deviceRoots))
 	allowed := make([]string, 0, len(deviceRoots))
 	for _, r := range deviceRoots {
 		if abs, err := filepath.Abs(r); err == nil {
-			allowed = append(allowed, canonicalPath(abs))
+			resolved[abs] = canonicalPath(abs)
+			allowed = append(allowed, resolved[abs])
 		}
 	}
 	var kept []string
@@ -94,7 +109,10 @@ func confineToDeviceRoots(roots, deviceRoots []string) []string {
 		if err != nil {
 			continue
 		}
-		canonical := canonicalPath(abs)
+		canonical, ok := resolved[abs]
+		if !ok {
+			canonical = canonicalPath(abs)
+		}
 		for _, a := range allowed {
 			if pathInside(canonical, a) {
 				kept = append(kept, abs)

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/shx-dow/lantern-go/internal/filewire"
 	"github.com/shx-dow/lantern-go/pkg/lantern"
 )
 
@@ -144,6 +146,36 @@ func (h *Handler) getRemoteRead(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("offset must not be negative"))
 		return
+	}
+
+	w.Header().Add("Vary", "Accept")
+	if r.Header.Get("Accept") == filewire.MediaType && offset == 0 && length == 8<<20 && r.URL.Query().Get("want_file_sha256") == "true" && h.daemon.ln != nil {
+		started := false
+		err := h.daemon.ln.StreamDownload(r.Context(), ref, path, func(size int64, digest string, body io.Reader) error {
+			length, err := filewire.Length(size)
+			if err != nil {
+				return err
+			}
+			w.Header().Set("Content-Type", filewire.MediaType)
+			w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+			w.Header().Set("Lantern-Size", strconv.FormatInt(size, 10))
+			w.Header().Set("Lantern-SHA256", digest)
+			started = true
+			w.WriteHeader(http.StatusOK)
+			_, err = io.CopyN(w, body, length)
+			return err
+		})
+		switch {
+		case err == nil:
+			h.daemon.RememberPeer(peerIDOf(ref))
+			return
+		case started:
+			// Never append an error document or retry after committing a body.
+			panic(http.ErrAbortHandler)
+		case !errors.Is(err, lantern.ErrDownloadUnsupported):
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
 	}
 
 	res, err := h.daemon.readFile(r.Context(), ref, path, offset, length, r.URL.Query().Get("want_file_sha256") == "true")
