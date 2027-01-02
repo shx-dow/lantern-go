@@ -105,7 +105,12 @@ func TestTreeBadDigestPreservesDestination(t *testing.T) {
 }
 
 func TestConfirmTreeRejectsAncestorEscape(t *testing.T) {
-	parent := t.TempDir()
+	// Production passes a resolved destination. CI temp paths can contain
+	// symlinks on macOS or short directory names on Windows.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	shared := filepath.Join(parent, "shared")
 	outside := filepath.Join(parent, "outside", "tree")
 	for _, dir := range []string{shared, outside} {
@@ -129,7 +134,10 @@ func TestConfirmTreeRejectsAncestorEscape(t *testing.T) {
 	}
 	req := FSRequest{ContentLen: plan.Size(), Length: plan.ManifestSize(), SHA256: plan.Digest(), TreeSum: plan.QuickDigest(root, perm.file, nil)}
 	var reply bytes.Buffer
-	if req.TreeSum == "" || !confirmTree(&reply, req, outside, perm, writePolicy(parent, 0), []string{parent}) {
+	if req.TreeSum == "" {
+		t.Fatal("control digest unavailable")
+	}
+	if !confirmTree(&reply, req, outside, perm, writePolicy(parent, 0), []string{parent}) {
 		t.Fatal("control receipt failed")
 	}
 	if err := os.Symlink(filepath.Join("..", "outside"), filepath.Join(shared, "alias")); err != nil {
