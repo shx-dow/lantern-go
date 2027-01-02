@@ -181,6 +181,7 @@ func (n *Node) PushTreeFS(ctx context.Context, pi peer.AddrInfo, src, dest strin
 // verified. Any uncertainty falls back to normal staged publication.
 func verifiedTreeReceipt(snapshot *treewire.Snapshot, dest, stage string, before os.FileInfo, perm writePerm, pol *WritePolicy) ([]FSEntry, error) {
 	committed := false
+	stale := errors.New("destination changed during incremental publication")
 	var matched []FSEntry
 	err := pol.publish(func() error {
 		replacementMu.Lock()
@@ -209,12 +210,27 @@ func verifiedTreeReceipt(snapshot *treewire.Snapshot, dest, stage string, before
 		if e != nil || !after.IsDir() || !os.SameFile(before, after) || !current.ModTime().Equal(after.ModTime()) || after.Mode().Perm() != perm.dir {
 			return errors.New("destination changed")
 		}
+		validate := func() error {
+			if !snapshot.Unchanged(root, perm.file) {
+				return stale
+			}
+			now, e := os.Lstat(dest)
+			if e != nil || !os.SameFile(before, now) || now.Mode().Perm() != perm.dir || !current.ModTime().Equal(now.ModTime()) {
+				return stale
+			}
+			return nil
+		}
+		if len(edits) == 0 {
+			if e := validate(); e != nil {
+				return e
+			}
+		}
 		if len(edits) > 1 {
 			if len(edits) > 16 || len(edits) >= len(entries) {
 				return errors.New("use complete replacement")
 			}
 			var err error
-			committed, err = publishEdits(dest, stage, before, edits, perm.file)
+			committed, err = publishEdits(dest, stage, before, edits, perm.file, validate)
 			if err != nil {
 				return err
 			}
@@ -256,6 +272,9 @@ func verifiedTreeReceipt(snapshot *treewire.Snapshot, dest, stage string, before
 				return e
 			}
 			defer parent.Close()
+			if e = validate(); e != nil {
+				return e
+			}
 			if e = parent.Rename(filepath.Join(filepath.Base(stage), filepath.Base(tmp)), filepath.Join(filepath.Base(dest), name)); e != nil {
 				return e
 			}
@@ -268,10 +287,17 @@ func verifiedTreeReceipt(snapshot *treewire.Snapshot, dest, stage string, before
 				return e
 			}
 		}
+		if committed {
+			remaining, ok := snapshot.Edits(root, perm.file)
+			now, e := os.Lstat(dest)
+			if !ok || len(remaining) != 0 || e != nil || !os.SameFile(before, now) {
+				return stale
+			}
+		}
 		matched = entries
 		return nil
 	})
-	if committed {
+	if committed || errors.Is(err, stale) {
 		return matched, err
 	}
 	if err != nil {
@@ -282,13 +308,24 @@ func verifiedTreeReceipt(snapshot *treewire.Snapshot, dest, stage string, before
 
 // Rebuild the destination manifest under its own rooted handle. Only an
 // authorized reader may learn that the complete tree already matches.
-func confirmTree(s io.Writer, req FSRequest, dest string, perm writePerm, pol *WritePolicy) bool {
-	before, err := os.Lstat(dest)
+func confirmTree(s io.Writer, req FSRequest, dest string, perm writePerm, pol *WritePolicy, reads []string) bool {
+	base, rel, err := openContainingRoot(reads, dest)
+	if err != nil {
+		return false
+	}
+	defer base.Close()
+	before, err := base.Lstat(rel)
 	if err != nil || !before.IsDir() || before.Mode().Perm() != perm.dir {
 		return false
 	}
-	root, err := os.OpenRoot(dest)
+	root, err := base.OpenRoot(rel)
 	if err != nil {
+		return false
+	}
+	opened, err := root.Stat(".")
+	writable, e := statRooted(pol.Roots, dest)
+	if err != nil || e != nil || !os.SameFile(before, opened) || !os.SameFile(opened, writable) {
+		root.Close()
 		return false
 	}
 	defer root.Close()
@@ -307,8 +344,9 @@ func confirmTree(s io.Writer, req FSRequest, dest string, perm writePerm, pol *W
 		}) != req.TreeSum {
 			return errors.New("different tree")
 		}
-		after, e := os.Lstat(dest)
-		if e != nil || !after.IsDir() || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || after.Mode().Perm() != perm.dir {
+		after, e := base.Lstat(rel)
+		writable, e2 := statRooted(pol.Roots, dest)
+		if e2 != nil || !os.SameFile(opened, writable) || e != nil || !after.IsDir() || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || after.Mode().Perm() != perm.dir {
 			return errors.New("tree changed")
 		}
 		return nil

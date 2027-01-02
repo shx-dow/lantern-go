@@ -278,3 +278,46 @@ func TestCloneStagingIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotRechecksEveryMember(t *testing.T) {
+	for _, name := range []string{"edited", "sibling"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			var v Snapshot
+			for _, member := range []string{"edited", "sibling"} {
+				data := []byte("new")
+				sum := sha256.Sum256(data)
+				v.parts = append(v.parts, piece{entry: entry{name: member, size: 3}, frame: append(sum[:], data...)})
+				if member == "edited" {
+					data = []byte("old")
+				}
+				if err := os.WriteFile(filepath.Join(dir, member), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			info, err := root.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			perm := info.Mode().Perm()
+			if edits, ok := v.Edits(root, perm); !ok || len(edits) != 1 || !v.Unchanged(root, perm) {
+				t.Fatal("invalid initial snapshot")
+			}
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, []byte("zzz"), perm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if v.Unchanged(root, perm) {
+				t.Fatal("accepted changed content")
+			}
+		})
+	}
+}

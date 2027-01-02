@@ -28,7 +28,7 @@ func TestGroupCommit(t *testing.T) {
 	}
 	bad := append([]treewire.Edit(nil), edits...)
 	bad[1].Name = "blocked"
-	ok, err := publishEdits(dest, stage, before, bad, 0600)
+	ok, err := publishEdits(dest, stage, before, bad, 0600, func() error { return nil })
 	if ok {
 		t.Fatalf("committed with blocked second rename: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestGroupCommit(t *testing.T) {
 		}
 	}
 	t.Log("rollback", err)
-	ok, err = publishEdits(dest, stage, before, edits, 0600)
+	ok, err = publishEdits(dest, stage, before, edits, 0600, func() error { return nil })
 	if !ok {
 		t.Skip("filesystem fallback", err)
 	}

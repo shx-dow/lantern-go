@@ -8,6 +8,6 @@ import (
 )
 
 // The existing recovery journal handles filesystems without group commit.
-func publishEdits(string, string, os.FileInfo, []treewire.Edit, os.FileMode) (bool, error) {
+func publishEdits(string, string, os.FileInfo, []treewire.Edit, os.FileMode, func() error) (bool, error) {
 	return false, nil
 }

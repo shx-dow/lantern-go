@@ -99,3 +99,16 @@ func TestLargeFrameAccounting(t *testing.T) {
 		}
 	}
 }
+
+func TestPipelineJoinsCommitBeforePrepareError(t *testing.T) {
+	// A prior commit failure takes precedence over a later prepare error.
+	err := pipeline(Block+1, func(_ []byte, offset int64) error {
+		if offset != 0 {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
+	}, func([]byte) error { return io.ErrClosedPipe })
+	if err != io.ErrClosedPipe {
+		t.Fatalf("lost previous commit error: %v", err)
+	}
+}

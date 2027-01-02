@@ -103,3 +103,40 @@ func TestTreeBadDigestPreservesDestination(t *testing.T) {
 		t.Fatal("residual staging files", all, err)
 	}
 }
+
+func TestConfirmTreeRejectsAncestorEscape(t *testing.T) {
+	parent := t.TempDir()
+	shared := filepath.Join(parent, "shared")
+	outside := filepath.Join(parent, "outside", "tree")
+	for _, dir := range []string{shared, outside} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(outside, "member"), "private")
+	perm, err := inheritedPerm(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	plan, err := treewire.Build(t.Context(), root, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := FSRequest{ContentLen: plan.Size(), Length: plan.ManifestSize(), SHA256: plan.Digest(), TreeSum: plan.QuickDigest(root, perm.file, nil)}
+	var reply bytes.Buffer
+	if req.TreeSum == "" || !confirmTree(&reply, req, outside, perm, writePolicy(parent, 0), []string{parent}) {
+		t.Fatal("control receipt failed")
+	}
+	if err := os.Symlink(filepath.Join("..", "outside"), filepath.Join(shared, "alias")); err != nil {
+		t.Skip(err)
+	}
+	reply.Reset()
+	if confirmTree(&reply, req, filepath.Join(shared, "alias", "tree"), perm, writePolicy(shared, 0), []string{shared}) || reply.Len() != 0 {
+		t.Fatal("confirmed an escaped destination")
+	}
+}

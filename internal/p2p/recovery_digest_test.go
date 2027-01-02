@@ -46,3 +46,25 @@ func TestRecoveryDigestOrder(t *testing.T) {
 		t.Fatalf("incompatible recovery digest %s %d %d %v", digest, count, size, err)
 	}
 }
+
+func TestRecoveryMemberReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	writeFile(t, path, "old")
+	before, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, before) {
+		t.Fatal("missing original identity", err)
+	}
+	if err = os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "new")
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if checkRecoveryMember(f, before) == nil {
+		t.Fatal("accepted replacement")
+	}
+}

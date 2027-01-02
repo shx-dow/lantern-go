@@ -712,6 +712,17 @@ func sameRecoveryPath(a, b string) bool {
 	return paths.Within(a, b) || paths.Within(b, a)
 }
 
+func checkRecoveryMember(f *os.File, before os.FileInfo) error {
+	now, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, now) || before.Mode() != now.Mode() || before.Size() != now.Size() || !before.ModTime().Equal(now.ModTime()) {
+		return errors.New("recovery member changed")
+	}
+	return nil
+}
+
 // identifyTree captures the persistent identity and complete content digest
 // of the directory at root. Symlinks inside the tree are recorded as links and
 // never followed.
@@ -829,12 +840,16 @@ func treeDigest(root string) (string, int, int64, error) {
 						it.err = e
 						return
 					}
+					if e = checkRecoveryMember(f, it.info); e != nil {
+						it.err = errors.Join(e, f.Close())
+						return
+					}
 					if scratch == nil {
 						scratch = make([]byte, 64<<10)
 					}
 					h := sha256.New()
 					it.n, it.err = io.CopyBuffer(h, struct{ io.Reader }{f}, scratch)
-					it.err = errors.Join(it.err, f.Close())
+					it.err = errors.Join(it.err, checkRecoveryMember(f, it.info), f.Close())
 					it.sum = h.Sum(nil)
 				}
 			})
@@ -855,6 +870,10 @@ func treeDigest(root string) (string, int, int64, error) {
 		fi, err := d.Info()
 		if err != nil {
 			return err
+		}
+		// Force Windows to capture the file ID before queueing the path.
+		if fi.Mode().IsRegular() && !os.SameFile(fi, fi) {
+			return errors.New("recovery member identity unavailable")
 		}
 		batch = append(batch, item{path: path, info: fi})
 		if len(batch) == cap(batch) {

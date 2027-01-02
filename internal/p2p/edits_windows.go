@@ -42,7 +42,7 @@ func pinEditDir(path string, expected os.FileInfo) (*os.File, error) {
 // Use one filesystem transaction only where all renames can participate.
 // An unsupported filesystem falls back before publication. An ambiguous
 // commit is terminal and must never trigger a second publication.
-func publishEdits(dest, stage string, before os.FileInfo, edits []treewire.Edit, perm os.FileMode) (bool, error) {
+func publishEdits(dest, stage string, before os.FileInfo, edits []treewire.Edit, perm os.FileMode, validate func() error) (bool, error) {
 	if beginTx.Find() != nil || commitTx.Find() != nil || abortTx.Find() != nil || moveTx.Find() != nil {
 		return false, nil
 	}
@@ -90,6 +90,9 @@ func publishEdits(dest, stage string, before os.FileInfo, edits []treewire.Edit,
 		return false, nil
 	}
 	defer windows.CloseHandle(windows.Handle(tx))
+	if err := validate(); err != nil {
+		return false, err
+	}
 	for i, edit := range edits {
 		src, _ := windows.UTF16PtrFromString(sources[i])
 		dst, _ := windows.UTF16PtrFromString(filepath.Join(dest, edit.Name))

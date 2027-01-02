@@ -983,8 +983,9 @@ func (n *Node) fsWrite(s network.Stream, remote string, req FSRequest) {
 	deltaEnabled := req.Delta && useDelta(req.ContentLen) && (tree || !req.Unpack)
 	if deltaEnabled && existing != nil && req.Overwrite {
 		if tree && pol.Journal != nil && validTreeLength(req) && len(req.TreeSum) == 64 && req.ContentLen <= 20<<20 {
-			path, err := resolveRequestedPath(n.rootsFor(remote), resolved)
-			if err == nil && path == resolved && confirmTree(s, req, resolved, perm, pol) {
+			roots := n.rootsFor(remote)
+			path, err := resolveRequestedPath(roots, resolved)
+			if err == nil && path == resolved && confirmTree(s, req, resolved, perm, pol, roots) {
 				return
 			}
 		}

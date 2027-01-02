@@ -543,6 +543,27 @@ func ReceiveDelta(s io.ReadWriter, stage string, perm storage.ExtractPerm, size,
 type Snapshot struct {
 	parts  []piece
 	source string
+	prior  map[string]memberVersion
+}
+
+type memberVersion struct {
+	info os.FileInfo
+	sum  [sha256.Size]byte
+}
+
+// Unchanged checks every sibling, including files about to be replaced.
+func (v *Snapshot) Unchanged(root *os.Root, perm os.FileMode) bool {
+	check := Snapshot{parts: v.parts}
+	if _, ok := check.Edits(root, perm); !ok || len(v.prior) != len(check.prior) {
+		return false
+	}
+	for name, old := range v.prior {
+		now, ok := check.prior[name]
+		if !ok || !os.SameFile(old.info, now.info) || !old.info.ModTime().Equal(now.info.ModTime()) || old.sum != now.sum {
+			return false
+		}
+	}
+	return true
 }
 
 // Edit holds one changed file in a verified flat upload.
@@ -564,6 +585,7 @@ func (v *Snapshot) Edits(root *os.Root, perm os.FileMode) ([]Edit, bool) {
 			return nil, false
 		}
 	}
+	v.prior = make(map[string]memberVersion, len(v.parts))
 	var edits []Edit
 	var mu sync.Mutex
 	err = parallel(v.parts, func(p piece) error {
@@ -576,21 +598,23 @@ func (v *Snapshot) Edits(root *os.Root, perm os.FileMode) ([]Edit, bool) {
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != perm {
 			return errors.New("file metadata changed")
 		}
-		equal := fi.Size() == p.size
-		if equal {
-			h := sha256.New()
-			if _, err = io.CopyN(h, f, p.size); err != nil {
-				return err
-			}
-			equal = bytes.Equal(h.Sum(nil), p.frame[:sha256.Size])
+		if fi.Size() > batchBytes {
+			return errors.New("use staged replacement")
 		}
+		h := sha256.New()
+		if _, err = io.CopyN(h, f, fi.Size()); err != nil {
+			return err
+		}
+		sum := [sha256.Size]byte(h.Sum(nil))
+		equal := fi.Size() == p.size && bytes.Equal(sum[:], p.frame[:sha256.Size])
 		after, err := root.Lstat(p.name)
 		if err != nil || !after.Mode().IsRegular() || !os.SameFile(fi, after) || after.Size() != fi.Size() || !after.ModTime().Equal(fi.ModTime()) {
 			return errors.New("file changed while checking")
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		v.prior[p.name] = memberVersion{fi, sum}
 		if !equal {
-			mu.Lock()
-			defer mu.Unlock()
 			edits = append(edits, Edit{p.name, p.data()})
 		}
 		return nil
